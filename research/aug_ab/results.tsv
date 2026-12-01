@@ -1,0 +1,4 @@
+name	seed	steps	val_cer	en	hi	bn	ta	macs_M	bytes	D	train_loss	sec	vram_mb	set	note
+ab_mild_train	0	2000	0.0696	0.0497	0.1096	0.0748	0.0441	278.4	135526	112	0.238	673	1360	mixer=retnet opt=adam abits=8 D=112 lr=2e-3 lrL=1e-1	 [aug=mild data=train val_scan=0.0760]
+ab_strong_train	0	2000	0.1202	0.0656	0.1688	0.1553	0.0910	278.4	135526	112	0.522	735	1360	mixer=retnet opt=adam abits=8 D=112 lr=2e-3 lrL=1e-1	 [aug=strong data=train val_scan=0.1154]
+ab_strong_train2	0	2000	0.1563	0.0657	0.2136	0.2172	0.1288	278.4	135526	112	0.792	684	1365	mixer=retnet opt=adam abits=8 D=112 lr=2e-3 lrL=1e-1	 [aug=strong data=train2 val_scan=0.1469]

@@ -1,0 +1,1241 @@
+// Pure C++20 multi-core streaming HTTP server & frontend host for BiNN-OCR.
+// Zero external HTTP dependencies; handles arbitrarily large PDF books with bounded RAM.
+// Usage: binnocr-server [--port 8080] [--models-dir models] [--web-dir web] [--threads N]
+#include <arpa/inet.h>
+#include <netinet/in.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include "emit/emitters.h"
+#include "emit/ir.h"
+#include "input/pdf_bbox.h"
+#include "structure/reading_order.h"
+#include "structure/table_detect.h"
+#include "vision/line_detect.h"
+#include "vision/math_rec.h"
+#include "vision/page_net.h"
+#include "vision/recognizer.h"
+
+namespace fs = std::filesystem;
+using namespace binnocr;
+
+namespace {
+
+std::string json_escape(std::string_view s) {
+    std::string out;
+    out.reserve(s.size() + 16);
+    for (unsigned char c : s) {
+        if (c == '"') out += "\\\"";
+        else if (c == '\\') out += "\\\\";
+        else if (c == '\n') out += "\\n";
+        else if (c == '\r') out += "\\r";
+        else if (c == '\t') out += "\\t";
+        else if (c < 0x20) {
+            char buf[8];
+            std::snprintf(buf, sizeof(buf), "\\u%04x", c);
+            out += buf;
+        } else {
+            out.push_back(static_cast<char>(c));
+        }
+    }
+    return out;
+}
+
+std::string url_decode(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (s[i] == '+') {
+            out.push_back(' ');
+        } else if (s[i] == '%' && i + 2 < s.size()) {
+            auto hex = [](char c) -> int {
+                if (c >= '0' && c <= '9') return c - '0';
+                if (c >= 'a' && c <= 'f') return 10 + c - 'a';
+                if (c >= 'A' && c <= 'F') return 10 + c - 'A';
+                return -1;
+            };
+            int h1 = hex(s[i + 1]), h2 = hex(s[i + 2]);
+            if (h1 >= 0 && h2 >= 0) {
+                out.push_back(static_cast<char>((h1 << 4) | h2));
+                i += 2;
+                continue;
+            }
+            out.push_back(s[i]);
+        } else {
+            out.push_back(s[i]);
+        }
+    }
+    return out;
+}
+
+std::map<std::string, std::string> parse_query(std::string_view qs) {
+    std::map<std::string, std::string> m;
+    size_t p = 0;
+    while (p < qs.size()) {
+        size_t amp = qs.find('&', p);
+        if (amp == std::string_view::npos) amp = qs.size();
+        auto kv = qs.substr(p, amp - p);
+        size_t eq = kv.find('=');
+        if (eq != std::string_view::npos) {
+            m[url_decode(kv.substr(0, eq))] = url_decode(kv.substr(eq + 1));
+        }
+        p = amp + 1;
+    }
+    return m;
+}
+
+std::string read_file_str(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    if (!f) return "";
+    std::ostringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+bool send_all(int fd, const char* data, size_t len) {
+    size_t sent = 0;
+    while (sent < len) {
+        ssize_t n = ::send(fd, data + sent, len - sent, MSG_NOSIGNAL);
+        if (n <= 0) return false;
+        sent += static_cast<size_t>(n);
+    }
+    return true;
+}
+
+void send_http(int fd, int code, const char* status, const char* ctype, const std::string& body) {
+    std::ostringstream hdr;
+    hdr << "HTTP/1.1 " << code << " " << status << "\r\n"
+        << "Content-Type: " << ctype << "\r\n"
+        << "Content-Length: " << body.size() << "\r\n"
+        << "Connection: close\r\n\r\n";
+    std::string h = hdr.str();
+    send_all(fd, h.data(), h.size());
+    if (!body.empty()) send_all(fd, body.data(), body.size());
+}
+
+// Run a subprocess safely via fork+execvp and capture stdout.
+bool run_exec_capture(const std::vector<std::string>& args, std::string& stdout_out) {
+    int pipefd[2];
+    if (::pipe(pipefd) < 0) return false;
+    std::vector<char*> argv;
+    for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
+    argv.push_back(nullptr);
+
+    pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(pipefd[0]); ::close(pipefd[1]);
+        return false;
+    }
+    if (pid == 0) {
+        ::close(pipefd[0]);
+        ::dup2(pipefd[1], STDOUT_FILENO);
+        ::close(pipefd[1]);
+        ::execvp(argv[0], argv.data());
+        ::_exit(127);
+    }
+    ::close(pipefd[1]);
+    stdout_out.clear();
+    char buf[4096];
+    for (ssize_t n; (n = ::read(pipefd[0], buf, sizeof(buf))) > 0;) {
+        stdout_out.append(buf, static_cast<size_t>(n));
+    }
+    ::close(pipefd[0]);
+    int status = 0;
+    return ::waitpid(pid, &status, 0) >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+int get_pdf_page_count(const std::string& pdf_path) {
+    std::string out;
+    if (!run_exec_capture({"pdfinfo", pdf_path}, out)) return 0;
+    std::istringstream ss(out);
+    for (std::string line; std::getline(ss, line);) {
+        if (line.rfind("Pages:", 0) == 0) return std::atoi(line.c_str() + 6);
+    }
+    return 0;
+}
+
+std::string extract_pdf_bbox_xml(const std::string& pdf_path, int max_pages) {
+    std::string out_xml = pdf_path + ".xml";
+    std::vector<std::string> args = {"pdftotext", "-bbox-layout"};
+    if (max_pages > 0) {
+        args.push_back("-f"); args.push_back("1");
+        args.push_back("-l"); args.push_back(std::to_string(max_pages));
+    }
+    args.push_back(pdf_path);
+    args.push_back(out_xml);
+    std::string dummy;
+    if (!run_exec_capture(args, dummy)) return "";
+    return read_file_str(out_xml);
+}
+
+// Render a single PDF page (1-based `page_num`) to PNG using pdftoppm.
+bool render_pdf_page_png(const std::string& pdf_path, int page_num, int dpi,
+                         const std::string& prefix, std::string& out_png) {
+    std::vector<std::string> args = {
+        "pdftoppm", "-png", "-gray", "-r", std::to_string(std::clamp(dpi, 100, 300)),
+        "-f", std::to_string(page_num), "-l", std::to_string(page_num),
+        pdf_path, prefix
+    };
+    std::string dummy;
+    if (!run_exec_capture(args, dummy)) return false;
+    // pdftoppm names output <prefix>-<padded_page>.png
+    fs::path dir = fs::path(prefix).parent_path();
+    std::string stem = fs::path(prefix).filename().string() + "-";
+    for (const auto& e : fs::directory_iterator(dir)) {
+        const std::string fn = e.path().filename().string();
+        if (fn.rfind(stem, 0) == 0 && e.path().extension() == ".png") {
+            out_png = e.path().string();
+            return true;
+        }
+    }
+    return false;
+}
+
+struct ParseJob {
+    std::string id;
+    std::string filename;
+    std::string format;
+    std::string model_name;
+    double model_kb = 0.0;
+    int threads = 8;
+
+    std::atomic<int> total_pages{0};
+    std::atomic<int> pages_done{0};
+    std::atomic<int> lines_done{0};
+    std::chrono::steady_clock::time_point t_start;
+
+    std::mutex mu;
+    std::string status = "running";  // running, done, error
+    std::string error;
+    std::string output;
+    std::string download_name;
+    int blocks = 0;
+    double total_ms = 0.0;
+};
+
+struct ServerState {
+    std::string models_dir;
+    std::string web_dir;
+    std::string default_model;
+    int threads = 8;
+    std::mutex mu;
+    std::map<std::string, std::shared_ptr<Recognizer>> cache;
+    std::shared_ptr<MathRecognizer> math_rec;
+    std::shared_ptr<PageNet> page_net;
+
+    std::mutex job_mu;
+    std::map<std::string, std::shared_ptr<ParseJob>> jobs;
+    std::atomic<uint64_t> job_seq{1};
+
+    std::vector<std::pair<std::string, double>> list_models() const {
+        std::vector<std::pair<std::string, double>> out;
+        if (!fs::exists(models_dir)) return out;
+        for (const auto& entry : fs::directory_iterator(models_dir)) {
+            if (!entry.is_regular_file()) continue;
+            auto p = entry.path();
+            const std::string fn = p.filename().string();
+            if (p.extension() == ".binn" && fn.rfind("math_", 0) != 0 && fn.rfind("pagenet_", 0) != 0) {
+                out.emplace_back(fn, static_cast<double>(entry.file_size()) / 1024.0);
+            }
+        }
+        std::sort(out.begin(), out.end());
+        return out;
+    }
+
+    std::shared_ptr<Recognizer> get_model(const std::string& name, std::string& err) {
+        if (name.empty() || name.find('/') != std::string::npos || name.find("..") != std::string::npos) {
+            err = "invalid model name";
+            return nullptr;
+        }
+        std::lock_guard<std::mutex> lk(mu);
+        auto it = cache.find(name);
+        if (it != cache.end()) return it->second;
+        auto rec = std::make_shared<Recognizer>();
+        const std::string full = (fs::path(models_dir) / name).string();
+        if (!rec->load(full, &err)) return nullptr;
+        cache[name] = rec;
+        return rec;
+    }
+};
+
+std::string pick_best_model(const std::string& models_dir) {
+    static const char* kPrefs[] = {
+        "best.binn",
+        "rec_retnet_13lang_40k.binn",
+        "rec_retnet_13lang_38k.binn",
+        "rec_retnet_13lang_36k.binn",
+        "rec_retnet_13lang_26k.binn",
+        "rec_retnet_w1a8_30k.binn",
+    };
+    for (const char* p : kPrefs) {
+        if (fs::exists(fs::path(models_dir) / p)) return p;
+    }
+    if (fs::exists(models_dir)) {
+        for (const auto& e : fs::directory_iterator(models_dir)) {
+            if (e.path().extension() == ".binn") return e.path().filename().string();
+        }
+    }
+    return "";
+}
+
+// Execute a streaming multi-core book parsing job. Cleans up tdir on completion.
+void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload_path,
+                   bool is_pdf, int max_pages, int dpi, std::string pdf_mode,
+                   std::shared_ptr<Recognizer> rec,
+                   std::shared_ptr<MathRecognizer> math_rec,
+                   std::shared_ptr<PageNet> page_net) {
+    struct Cleanup { fs::path p; ~Cleanup() { std::error_code ec; fs::remove_all(p, ec); } } cleanup{tdir};
+
+    auto fail = [&](const std::string& msg) {
+        std::lock_guard<std::mutex> lk(job->mu);
+        job->status = "error";
+        job->error = msg;
+        job->total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job->t_start).count();
+    };
+
+    try {
+        std::string stem = fs::path(job->filename).stem().string();
+        if (stem.empty()) stem = "parsed";
+        std::string ext = (job->format == "latex" || job->format == "tex") ? ".tex"
+                        : (job->format == "json") ? ".json" : ".md";
+
+        // 1. Fast path for born-digital PDFs when pdf_mode == "auto":
+        //    pdftotext -bbox-layout -> exact word/line boxes -> table_detect -> flow_link_order (99.99% F1!)
+        if (is_pdf && pdf_mode == "auto") {
+            std::string xml = extract_pdf_bbox_xml(upload_path.string(), max_pages);
+            auto bpages = parse_pdftotext_bbox(xml);
+            size_t total_chars = 0, valid_cps = 0, pua_cps = 0;
+            for (const auto& bp : bpages) {
+                for (const auto& l : bp.lines) {
+                    total_chars += l.text.size();
+                    const std::string& s = l.text;
+                    for (size_t i = 0; i < s.size();) {
+                        unsigned char c = static_cast<unsigned char>(s[i]);
+                        uint32_t cp = c;
+                        size_t len = 1;
+                        if ((c & 0xE0) == 0xC0 && i + 1 < s.size()) {
+                            cp = ((c & 0x1F) << 6) | (static_cast<unsigned char>(s[i + 1]) & 0x3F);
+                            len = 2;
+                        } else if ((c & 0xF0) == 0xE0 && i + 2 < s.size()) {
+                            cp = ((c & 0x0F) << 12) | ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 6) |
+                                 (static_cast<unsigned char>(s[i + 2]) & 0x3F);
+                            len = 3;
+                        } else if ((c & 0xF8) == 0xF0 && i + 3 < s.size()) {
+                            cp = ((c & 0x07) << 18) | ((static_cast<unsigned char>(s[i + 1]) & 0x3F) << 12) |
+                                 ((static_cast<unsigned char>(s[i + 2]) & 0x3F) << 6) |
+                                 (static_cast<unsigned char>(s[i + 3]) & 0x3F);
+                            len = 4;
+                        }
+                        if (cp > 0x20) {
+                            ++valid_cps;
+                            if ((cp >= 0xE000 && cp <= 0xF8FF) || cp == 0xFFFD) ++pua_cps;
+                        }
+                        i += len;
+                    }
+                }
+            }
+            const bool text_layer_ok = (total_chars >= 40) && (valid_cps > 0) && (pua_cps * 10 < valid_cps);
+            if (text_layer_ok) {
+                std::vector<LineBox> all_boxes;
+                std::vector<DocLine> all_lines;
+                std::vector<DocBlock> all_tables;
+                int total_lines = 0;
+                for (auto& bp : bpages) {
+                    total_lines += static_cast<int>(bp.lines.size());
+                    auto split = extract_page_tables(bp.lines, bp.page_idx);
+                    for (auto& tbl : split.tables) all_tables.push_back(std::move(tbl));
+                    std::map<std::string, LineBox> bmap;
+                    for (auto& b : bp.boxes) bmap[b.id] = std::move(b);
+
+                    // Optional BiMathNet routing for born-digital display math lines (e.g. arXiv PDFs)
+                    if (math_rec && math_rec->loaded() && !split.non_table.empty()) {
+                        std::vector<float> hs;
+                        hs.reserve(split.non_table.size());
+                        for (const auto& l : split.non_table) hs.push_back(std::max(1.f, l.y1 - l.y0));
+                        std::sort(hs.begin(), hs.end());
+                        const float med_h = hs[hs.size() / 2];
+                        std::vector<bool> is_m(split.non_table.size(), false);
+                        int m_count = 0;
+                        for (size_t li = 0; li < split.non_table.size(); ++li) {
+                            const auto& l = split.non_table[li];
+                            if (is_likely_math_line(l.text, static_cast<int>(l.x1 - l.x0),
+                                                    static_cast<int>(l.y1 - l.y0), med_h)) {
+                                is_m[li] = true;
+                                ++m_count;
+                            }
+                        }
+
+                        if (m_count > 0) {
+                            // Group vertically/horizontally adjacent display math lines (stacked fractions, limits)
+                            std::vector<bool> used(split.non_table.size(), false);
+                            struct MathGroup { size_t anchor; float x0, y0, x1, y1; std::vector<size_t> members; };
+                            std::vector<MathGroup> groups;
+                            for (size_t li = 0; li < split.non_table.size(); ++li) {
+                                if (!is_m[li] || used[li]) continue;
+                                MathGroup g{li, split.non_table[li].x0, split.non_table[li].y0,
+                                            split.non_table[li].x1, split.non_table[li].y1, {li}};
+                                used[li] = true;
+                                bool grew = true;
+                                while (grew) {
+                                    grew = false;
+                                    for (size_t lj = 0; lj < split.non_table.size(); ++lj) {
+                                        if (used[lj]) continue;
+                                        const auto& o = split.non_table[lj];
+                                        // Only absorb other math lines OR short fraction numerator/denominator fragments
+                                        bool short_frag = (o.text.size() <= 18 && o.x1 - o.x0 < 0.45f * bp.width);
+                                        if (!is_m[lj] && !short_frag) continue;
+                                        const float vgap = std::max(0.f, std::max(g.y0 - o.y1, o.y0 - g.y1));
+                                        const float hgap = std::max(0.f, std::max(g.x0 - o.x1, o.x0 - g.x1));
+                                        const float new_h = std::max(g.y1, o.y1) - std::min(g.y0, o.y0);
+                                        if (vgap <= 0.85f * med_h && hgap <= 2.2f * med_h && new_h <= 4.5f * med_h) {
+                                            g.x0 = std::min(g.x0, o.x0); g.y0 = std::min(g.y0, o.y0);
+                                            g.x1 = std::max(g.x1, o.x1); g.y1 = std::max(g.y1, o.y1);
+                                            g.members.push_back(lj);
+                                            used[lj] = true;
+                                            grew = true;
+                                        }
+                                    }
+                                }
+                                groups.push_back(std::move(g));
+                            }
+                            std::string png_path;
+                            std::string pref = (tdir / ("m_" + std::to_string(bp.page_idx))).string();
+                            GrayImage pimg;
+                            if (render_pdf_page_png(upload_path.string(), bp.page_idx + 1, 200, pref, png_path) &&
+                                load_gray_image(png_path, pimg, nullptr)) {
+                                const float sx = static_cast<float>(pimg.w) / std::max(1.f, bp.width);
+                                const float sy = static_cast<float>(pimg.h) / std::max(1.f, bp.height);
+                                auto is_clean_math = [](const MathResult& mr, float min_conf) {
+                                    if (mr.tokens < 2 || mr.tokens >= 95 || mr.avg_conf < min_conf || mr.latex.empty()) return false;
+                                    size_t n_brace = 0, n_acc = 0;
+                                    for (char ch_c : mr.latex) if (ch_c == '{' || ch_c == '}') ++n_brace;
+                                    for (size_t k = 0; k + 3 < mr.latex.size(); ++k) {
+                                        if (mr.latex.compare(k, 4, "\\bar") == 0 ||
+                                            mr.latex.compare(k, 4, "\\hat") == 0 ||
+                                            mr.latex.compare(k, 4, "\\dot") == 0) ++n_acc;
+                                    }
+                                    if (n_brace > 22 || n_acc >= 5) return false;
+                                    if (mr.latex.find("{{{") != std::string::npos ||
+                                        mr.latex.find("{}{}") != std::string::npos ||
+                                        mr.latex.find("IIII") != std::string::npos) return false;
+                                    return true;
+                                };
+                                for (const auto& g : groups) {
+                                    LineBox pxb;
+                                    pxb.x0 = g.x0 * sx; pxb.y0 = g.y0 * sy;
+                                    pxb.x1 = g.x1 * sx; pxb.y1 = g.y1 * sy;
+                                    if ((pxb.x1 - pxb.x0) < 40.f) continue;
+                                    GrayImage crop = crop_line(pimg, pxb, 8);
+                                    MathResult mr = math_rec->recognize(crop.px.data(), crop.w, crop.h);
+                                    if (is_clean_math(mr, 0.55f)) {
+                                        split.non_table[g.anchor].text = "$$" + mr.latex + "$$";
+                                        for (size_t lj : g.members) {
+                                            if (lj != g.anchor) split.non_table[lj].text.clear();
+                                        }
+                                    }
+                                }
+                            }
+                            if (!png_path.empty()) { std::error_code ec; fs::remove(png_path, ec); }
+                        }
+                    }
+
+                    for (auto& l : split.non_table) {
+                        if (auto it = bmap.find(l.id); it != bmap.end()) all_boxes.push_back(std::move(it->second));
+                        all_lines.push_back(std::move(l));
+                    }
+                }
+                auto links = flow_link_order(all_boxes);
+                Document doc = assemble_document(all_lines, links, std::max(1, static_cast<int>(bpages.size())));
+                for (auto& tbl : all_tables) doc.blocks.push_back(std::move(tbl));
+                std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
+                                   : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);
+                job->total_pages = doc.num_pages;
+                job->pages_done = doc.num_pages;
+                job->lines_done = total_lines;
+                std::lock_guard<std::mutex> lk(job->mu);
+                job->model_name = "pdf-bbox + flow_link_order";
+                job->model_kb = 0.0;
+                job->blocks = static_cast<int>(doc.blocks.size());
+                job->download_name = stem + ext;
+                job->output = std::move(parsed);
+                job->total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job->t_start).count();
+                job->status = "done";
+                std::fprintf(stderr, "[binnocr-server] %s -> %d pages, %d lines, %zu tables, %.1f ms (pdf-bbox)\n",
+                             job->filename.c_str(), doc.num_pages, total_lines, all_tables.size(), job->total_ms);
+                return;
+            }
+        }
+
+        // 2. Determine page count
+        int num_pages = 1;
+        if (is_pdf) {
+            num_pages = get_pdf_page_count(upload_path.string());
+            if (num_pages <= 0) { fail("could not read PDF page count (is this a valid PDF?)"); return; }
+            if (max_pages > 0 && num_pages > max_pages) num_pages = max_pages;
+        }
+        job->total_pages = num_pages;
+
+        struct PageOut {
+            std::vector<LineBox> boxes;
+            std::vector<DocLine> lines;
+            std::string err;
+        };
+        std::vector<PageOut> page_outs(num_pages);
+        const int n_threads = std::max(1, job->threads);
+
+        // Helper: process one page image (auto-rotate 90/270 -> deskew -> detect -> recognize). If line_workers > 1, parallelize lines!
+        auto process_page_image = [&](int pi, GrayImage& img, int line_workers) {
+            if (is_page_rotated_90(img)) {
+                // Score 90 deg CCW vs 90 deg CW using top-3 detected lines' recognizer confidence (<30 ms)
+                auto score_rot = [&](const GrayImage& cand) -> float {
+                    auto cboxes = detect_text_lines(cand, pi, "rot");
+                    if (cboxes.empty()) return -1.f;
+                    std::sort(cboxes.begin(), cboxes.end(), [](const LineBox& a, const LineBox& b) {
+                        return (a.x1 - a.x0) > (b.x1 - b.x0);
+                    });
+                    float sum_c = 0.f;
+                    int k = std::min<int>(3, static_cast<int>(cboxes.size()));
+                    for (int i = 0; i < k; ++i) {
+                        GrayImage cr = crop_line(cand, cboxes[i], 3);
+                        RecResult rr = rec->recognize(cr.px.data(), cr.w, cr.h);
+                        sum_c += rr.confidence * std::min<float>(1.f, static_cast<float>(rr.text.size()) / 12.f);
+                    }
+                    return sum_c / std::max(1, k);
+                };
+                GrayImage ccw = rotate_90(img, false);
+                GrayImage cw  = rotate_90(img, true);
+                img = (score_rot(ccw) >= score_rot(cw)) ? std::move(ccw) : std::move(cw);
+            }
+            deskew_image(img);
+            auto boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
+            // 8-head BiPageUNet-Multi neural layout:
+            //   ch 7 (gutter): split lines that accidentally bridged a column gutter
+            //   ch 4+5 (tbl + tgrid): split table rows into clean cells & tag role="table"
+            //   ch 6 (math), ch 3 (hf), ch 2 (head): semantic routing & tagging
+            std::vector<bool> neural_math;
+            if (page_net && page_net->loaded() && page_net->num_channels() >= 8 && !boxes.empty()) {
+                PageMasks pm = page_net->predict_masks(img);
+                auto split_by_mask_cols = [&](const LineBox& b, int ch, float min_vfrac, int min_gap_px) -> std::vector<LineBox> {
+                    const int W1 = pm.w, H1 = pm.h;
+                    const int mx0 = std::clamp(static_cast<int>(std::floor(b.x0 * W1 / img.w)), 0, W1 - 1);
+                    const int mx1 = std::clamp(static_cast<int>(std::ceil(b.x1 * W1 / img.w)), mx0 + 1, W1);
+                    const int my0 = std::clamp(static_cast<int>(std::floor(b.y0 * H1 / img.h)), 0, H1 - 1);
+                    const int my1 = std::clamp(static_cast<int>(std::ceil(b.y1 * H1 / img.h)), my0 + 1, H1);
+                    const int mh = std::max(1, my1 - my0);
+                    const int mw = mx1 - mx0;
+                    if (mw < 12) return {b};
+                    const uint8_t* m = pm.masks.data() + static_cast<size_t>(ch) * W1 * H1;
+                    std::vector<float> splits_x;
+                    int run_start = -1;
+                    for (int x = mx0 + 3; x < mx1 - 3; ++x) {
+                        int hit = 0;
+                        for (int y = my0; y < my1; ++y) hit += m[y * W1 + x];
+                        bool is_sep = (static_cast<float>(hit) / static_cast<float>(mh) >= min_vfrac);
+                        if (is_sep && run_start < 0) run_start = x;
+                        else if (!is_sep && run_start >= 0) {
+                            if (x - run_start >= min_gap_px) {
+                                splits_x.push_back(0.5f * (run_start + x) * static_cast<float>(img.w) / static_cast<float>(W1));
+                            }
+                            run_start = -1;
+                        }
+                    }
+                    if (splits_x.empty()) return {b};
+                    std::vector<LineBox> out;
+                    float cur_x = b.x0;
+                    int part = 0;
+                    for (float sx : splits_x) {
+                        if (sx - cur_x >= 16.f) {
+                            LineBox nb = b;
+                            nb.id = b.id + "_s" + std::to_string(part++);
+                            nb.x0 = cur_x; nb.x1 = sx;
+                            out.push_back(std::move(nb));
+                        }
+                        cur_x = sx;
+                    }
+                    if (b.x1 - cur_x >= 16.f) {
+                        LineBox nb = b;
+                        nb.id = b.id + "_s" + std::to_string(part++);
+                        nb.x0 = cur_x; nb.x1 = b.x1;
+                        out.push_back(std::move(nb));
+                    }
+                    return out.empty() ? std::vector<LineBox>{b} : out;
+                };
+
+                // Only allow ch=7 (column gutter) splitting on pages that actually have a page-spanning vertical gutter
+                bool page_has_gutter = false;
+                {
+                    const int W1 = pm.w, H1 = pm.h;
+                    const uint8_t* gm = pm.masks.data() + static_cast<size_t>(7) * W1 * H1;
+                    for (int x = W1 / 5; x < (4 * W1) / 5; ++x) {
+                        int col_hits = 0;
+                        for (int y = 0; y < H1; ++y) col_hits += gm[y * W1 + x];
+                        if (col_hits * 2 >= H1) { page_has_gutter = true; break; }
+                    }
+                }
+
+                std::vector<LineBox> refined;
+                refined.reserve(boxes.size() + 16);
+                for (const auto& b : boxes) {
+                    const float tbl_cov = pm.box_coverage(4, b.x0, b.y0, b.x1, b.y1, img.w, img.h);
+                    if (tbl_cov >= 0.45f) {
+                        // Split table rows along neural tgrid vertical separators (ch=5)
+                        auto cells = split_by_mask_cols(b, 5, 0.50f, 1);
+                        for (auto& c : cells) refined.push_back(std::move(c));
+                    } else if (page_has_gutter) {
+                        // Split non-table lines that accidentally crossed a neural column gutter (ch=7)
+                        auto cols = split_by_mask_cols(b, 7, 0.55f, 2);
+                        for (auto& c : cols) refined.push_back(std::move(c));
+                    } else {
+                        refined.push_back(b);
+                    }
+                }
+                boxes = std::move(refined);
+
+                // Extract full 2D display_math boxes from BiPageUNet ch=6; split tall stacked equation
+                // blocks (e.g. Tables of Integrals) along horizontal whitespace valleys into 1-eq-per-crop!
+                auto raw_mboxes = page_net->extract_channel_boxes(
+                    pm, 6, img.w, img.h, pi, "p" + std::to_string(pi) + "_m", "body");
+                std::vector<LineBox> mboxes;
+                for (const auto& mb : raw_mboxes) {
+                    const int x0 = std::clamp(static_cast<int>(mb.x0), 0, img.w - 1);
+                    const int x1 = std::clamp(static_cast<int>(mb.x1), x0 + 1, img.w);
+                    const int y0 = std::clamp(static_cast<int>(mb.y0), 0, img.h - 1);
+                    const int y1 = std::clamp(static_cast<int>(mb.y1), y0 + 1, img.h);
+                    const int ch = y1 - y0, cw = x1 - x0;
+                    if (ch <= 96 || cw < 36) {
+                        mboxes.push_back(mb);
+                        continue;
+                    }
+                    // Estimate local paper background in this math block
+                    int sum_b = 0, cnt_b = 0;
+                    for (int y = y0; y < y1; y += 3)
+                        for (int x = x0; x < x1; x += 6) { sum_b += img.px[static_cast<size_t>(y) * img.w + x]; ++cnt_b; }
+                    const int bg_est = cnt_b > 0 ? sum_b / cnt_b : 230;
+                    const int thr = std::max(18, bg_est / 9);
+                    std::vector<int> r_ink(ch, 0);
+                    for (int y = 0; y < ch; ++y) {
+                        const uint8_t* row = img.px.data() + static_cast<size_t>(y0 + y) * img.w;
+                        int cnt = 0;
+                        for (int x = x0; x < x1; ++x) if (row[x] + thr < bg_est) ++cnt;
+                        r_ink[y] = cnt;
+                    }
+                    int s_y = -1, sub_idx = 0;
+                    for (int y = 0; y <= ch; ++y) {
+                        bool active = (y < ch) && (r_ink[y] >= 2);
+                        if (active && s_y < 0) s_y = y;
+                        else if (!active && s_y >= 0) {
+                            // Require >= 5px clean whitespace valley before splitting
+                            int gap = 0;
+                            while (y + gap < ch && r_ink[y + gap] < 2) ++gap;
+                            if (gap >= 5 || y == ch) {
+                                if (y - s_y >= 16) {
+                                    LineBox sb = mb;
+                                    sb.id = mb.id + "_e" + std::to_string(sub_idx++);
+                                    sb.y0 = static_cast<float>(y0 + s_y);
+                                    sb.y1 = static_cast<float>(y0 + y);
+                                    mboxes.push_back(std::move(sb));
+                                }
+                                s_y = -1;
+                                y += std::max(0, gap - 1);
+                            }
+                        }
+                    }
+                }
+                std::vector<bool> absorbed(boxes.size(), false);
+                std::vector<LineBox> merged_boxes;
+                std::vector<bool> merged_math;
+                merged_boxes.reserve(boxes.size() + mboxes.size());
+                merged_math.reserve(boxes.size() + mboxes.size());
+
+                for (const auto& mb : mboxes) {
+                    const float mw = mb.x1 - mb.x0, mh = mb.y1 - mb.y0;
+                    if (mw < 36.f || mh < 22.f || mh > 0.25f * img.h) continue;
+                    LineBox u = mb;
+                    int hits = 0;
+                    for (size_t i = 0; i < boxes.size(); ++i) {
+                        if (absorbed[i]) continue;
+                        const float cx = 0.5f * (boxes[i].x0 + boxes[i].x1);
+                        const float cy = 0.5f * (boxes[i].y0 + boxes[i].y1);
+                        if (cx >= mb.x0 - 8.f && cx <= mb.x1 + 8.f && cy >= mb.y0 - 8.f && cy <= mb.y1 + 8.f) {
+                            u.x0 = std::min(u.x0, boxes[i].x0); u.y0 = std::min(u.y0, boxes[i].y0);
+                            u.x1 = std::max(u.x1, boxes[i].x1); u.y1 = std::max(u.y1, boxes[i].y1);
+                            absorbed[i] = true;
+                            ++hits;
+                        }
+                    }
+                    if (hits > 0) {
+                        u.role = "body";
+                        merged_boxes.push_back(std::move(u));
+                        merged_math.push_back(true);
+                    }
+                }
+                for (size_t i = 0; i < boxes.size(); ++i) {
+                    if (absorbed[i]) continue;
+                    auto b = boxes[i];
+                    bool is_nm = false;
+                    if (pm.box_coverage(6, b.x0, b.y0, b.x1, b.y1, img.w, img.h) >= 0.55f) {
+                        is_nm = true;
+                        b.role = "body";
+                    } else if (pm.box_coverage(3, b.x0, b.y0, b.x1, b.y1, img.w, img.h) >= 0.45f) {
+                        b.role = "header";
+                    } else if (pm.box_coverage(2, b.x0, b.y0, b.x1, b.y1, img.w, img.h) >= 0.45f) {
+                        b.role = "heading";
+                    }
+                    merged_boxes.push_back(std::move(b));
+                    merged_math.push_back(is_nm);
+                }
+                // Keep reading order sorted top-to-bottom after merging 2D equation boxes
+                std::vector<size_t> ord(merged_boxes.size());
+                for (size_t i = 0; i < ord.size(); ++i) ord[i] = i;
+                std::sort(ord.begin(), ord.end(), [&](size_t a, size_t b) {
+                    if (std::abs(merged_boxes[a].y0 - merged_boxes[b].y0) > 10.f)
+                        return merged_boxes[a].y0 < merged_boxes[b].y0;
+                    return merged_boxes[a].x0 < merged_boxes[b].x0;
+                });
+                boxes.clear(); neural_math.clear();
+                boxes.reserve(ord.size()); neural_math.reserve(ord.size());
+                for (size_t idx_o : ord) {
+                    boxes.push_back(std::move(merged_boxes[idx_o]));
+                    neural_math.push_back(merged_math[idx_o]);
+                }
+            } else {
+                neural_math.assign(boxes.size(), false);
+            }
+            const size_t nl = boxes.size();
+            std::vector<DocLine> dlines(nl);
+            float med_h = 20.f;
+            if (nl > 0) {
+                std::vector<float> hs(nl);
+                for (size_t i = 0; i < nl; ++i) hs[i] = std::max(1.f, boxes[i].y1 - boxes[i].y0);
+                std::sort(hs.begin(), hs.end());
+                med_h = hs[nl / 2];
+            }
+
+            int neural_math_cnt = 0;
+            for (bool nm : neural_math) if (nm) ++neural_math_cnt;
+            const bool is_math_page = (neural_math_cnt >= 2);
+            const bool is_prose_page = (neural_math_cnt == 0 && nl >= 6);
+
+            auto collapse_spaces = [](std::string& s) {
+                std::string out;
+                out.reserve(s.size());
+                bool prev_sp = false;
+                for (char c : s) {
+                    if (c == ' ') {
+                        if (!prev_sp && !out.empty()) out.push_back(' ');
+                        prev_sp = true;
+                    } else {
+                        out.push_back(c);
+                        prev_sp = false;
+                    }
+                }
+                if (!out.empty() && out.back() == ' ') out.pop_back();
+                s = std::move(out);
+            };
+
+            auto do_line = [&](size_t i) {
+                const auto& b = boxes[i];
+                GrayImage crop = crop_line(img, b, 3);
+                RecResult r = rec->recognize(crop.px.data(), crop.w, crop.h);
+                collapse_spaces(r.text);
+                // Adaptive math gate on scanned pages:
+                // - On math book pages (>=2 neural math boxes), catch medium-height equations (>=1.15*med_h)
+                // - On plain prose/letter pages (0 neural math boxes), suppress spurious letterhead/signature triggers
+                const bool text_is_math = is_likely_math_line(
+                    r.text, static_cast<int>(b.x1 - b.x0), static_cast<int>(b.y1 - b.y0), med_h);
+                const float h_gate = is_math_page ? 1.15f : (is_prose_page ? 1.85f : 1.65f);
+                if (math_rec && math_rec->loaded() && text_is_math &&
+                    (neural_math[i] || (b.y1 - b.y0) > h_gate * med_h)) {
+                    // Raw 2D grayscale crop directly from page image (no 1D vertical trimming!) so BiMathNet v2
+                    // sees full stacked fractions, integrals, sums, and matrices intact.
+                    const int x0 = std::clamp(static_cast<int>(std::floor(b.x0)) - 8, 0, img.w - 1);
+                    const int y0 = std::clamp(static_cast<int>(std::floor(b.y0)) - 8, 0, img.h - 1);
+                    const int x1 = std::clamp(static_cast<int>(std::ceil(b.x1)) + 8, x0 + 1, img.w);
+                    const int y1 = std::clamp(static_cast<int>(std::ceil(b.y1)) + 8, y0 + 1, img.h);
+                    const int cw = x1 - x0, ch = y1 - y0;
+                    std::vector<uint8_t> mpx(static_cast<size_t>(cw) * ch);
+                    for (int ry = 0; ry < ch; ++ry)
+                        std::memcpy(mpx.data() + static_cast<size_t>(ry) * cw,
+                                    img.px.data() + static_cast<size_t>(y0 + ry) * img.w + x0, cw);
+                    MathResult mr = math_rec->recognize(mpx.data(), cw, ch);
+                    size_t n_brace = 0, n_acc = 0;
+                    for (char ch_c : mr.latex) if (ch_c == '{' || ch_c == '}') ++n_brace;
+                    for (const char* pat : {"\\tilde", "\\bar", "\\dot", "\\hat"}) {
+                        size_t p = 0;
+                        while ((p = mr.latex.find(pat, p)) != std::string::npos) { ++n_acc; p += 4; }
+                    }
+                    const bool spam_braces = (mr.latex.find("{{{") != std::string::npos) ||
+                                             (mr.latex.find("{}{}") != std::string::npos) ||
+                                             (mr.latex.find("{}&{}") != std::string::npos) ||
+                                             (mr.latex.find("IIII") != std::string::npos) ||
+                                             (n_acc >= 6) || (mr.tokens >= 115) ||
+                                             (!mr.latex.empty() && n_brace * 2 > mr.latex.size());
+                    const float min_conf = neural_math[i] ? 0.62f : (is_prose_page ? 0.78f : 0.70f);
+                    if (mr.tokens >= 3 && mr.avg_conf >= min_conf && !mr.latex.empty() && !spam_braces &&
+                        (text_is_math || (b.y1 - b.y0) > 1.35f * med_h)) {
+                        r.text = "$$" + mr.latex + "$$";
+                    }
+                }
+                DocLine& dl = dlines[i];
+                dl.id = b.id; dl.page_idx = b.page_idx; dl.role = b.role;
+                dl.x0 = b.x0; dl.y0 = b.y0; dl.x1 = b.x1; dl.y1 = b.y1;
+                dl.text = std::move(r.text); dl.lang = std::move(r.lang); dl.confidence = r.confidence;
+                job->lines_done.fetch_add(1, std::memory_order_relaxed);
+            };
+
+            if (line_workers <= 1 || nl <= 2) {
+                for (size_t i = 0; i < nl; ++i) do_line(i);
+            } else {
+                std::atomic<size_t> idx{0};
+                int nw = std::min(line_workers, static_cast<int>(nl));
+                std::vector<std::thread> pool;
+                pool.reserve(nw);
+                for (int t = 0; t < nw; ++t) {
+                    pool.emplace_back([&]() {
+                        while (true) {
+                            size_t i = idx.fetch_add(1, std::memory_order_relaxed);
+                            if (i >= nl) break;
+                            do_line(i);
+                        }
+                    });
+                }
+                for (auto& th : pool) th.join();
+            }
+
+            // Page-level majority-Latin cleanup: if >=70% of non-trivial lines on this scanned page are
+            // English/Latin, re-decode stray Indic-misfired noisy lines under the "en" script mask.
+            {
+                int en_lines = 0, tot_lines = 0;
+                for (const auto& dl : dlines) {
+                    if (dl.text.size() < 4 || dl.text.rfind("$$", 0) == 0) continue;
+                    ++tot_lines;
+                    if (dl.lang == "en") ++en_lines;
+                }
+                if (en_lines >= 4 && en_lines * 10 >= tot_lines * 7) {
+                    for (size_t i = 0; i < nl; ++i) {
+                        if (dlines[i].lang != "en" && dlines[i].text.rfind("$$", 0) != 0 && !dlines[i].text.empty()) {
+                            GrayImage crop = crop_line(img, boxes[i], 3);
+                            RecResult r2 = rec->recognize(crop.px.data(), crop.w, crop.h, "en");
+                            collapse_spaces(r2.text);
+                            dlines[i].text = std::move(r2.text);
+                            dlines[i].lang = "en";
+                            dlines[i].confidence = r2.confidence;
+                        }
+                    }
+                }
+            }
+            page_outs[pi].boxes = std::move(boxes);
+            page_outs[pi].lines = std::move(dlines);
+            job->pages_done.fetch_add(1, std::memory_order_relaxed);
+        };
+
+        // 3. Adaptive two-level parallelism:
+        //    - Multi-page books (num_pages >= 2): run up to `n_threads` concurrent page workers.
+        //      Each worker renders 1 page -> OCRs it -> deletes its temp PNG immediately (bounded RAM!).
+        //    - Small docs (num_pages < n_threads): split remaining cores across lines within each page.
+        const int page_workers = std::min(n_threads, num_pages);
+        const int line_workers_per_page = std::max(1, n_threads / page_workers);
+        std::atomic<int> next_page{0};
+
+        auto page_worker = [&]() {
+            while (true) {
+                const int pi = next_page.fetch_add(1, std::memory_order_relaxed);
+                if (pi >= num_pages) break;
+                std::string img_path;
+                bool temp_png = false;
+                if (is_pdf) {
+                    std::string prefix = (tdir / ("pg_" + std::to_string(pi))).string();
+                    if (!render_pdf_page_png(upload_path.string(), pi + 1, dpi, prefix, img_path)) {
+                        page_outs[pi].err = "failed to render page " + std::to_string(pi + 1);
+                        continue;
+                    }
+                    temp_png = true;
+                } else {
+                    img_path = upload_path.string();
+                }
+                GrayImage img;
+                std::string derr;
+                if (!load_gray_image(img_path, img, &derr)) {
+                    page_outs[pi].err = "image decode failed on page " + std::to_string(pi + 1) + ": " + derr;
+                } else {
+                    process_page_image(pi, img, line_workers_per_page);
+                }
+                // Free disk immediately so 1000-page books never fill /tmp
+                if (temp_png) {
+                    std::error_code ec;
+                    fs::remove(img_path, ec);
+                }
+            }
+        };
+
+        if (page_workers <= 1) {
+            page_worker();
+        } else {
+            std::vector<std::thread> pool;
+            pool.reserve(page_workers);
+            for (int t = 0; t < page_workers; ++t) pool.emplace_back(page_worker);
+            for (auto& th : pool) th.join();
+        }
+
+        // 4. Extract tables and assemble reading order strictly per page so detached fragments
+        //    from an earlier page can never leak after a later page.
+        Document doc;
+        doc.num_pages = num_pages;
+        size_t total_lines_cnt = 0;
+        size_t total_tables_cnt = 0;
+        for (int pi = 0; pi < num_pages; ++pi) {
+            if (!page_outs[pi].err.empty()) { fail(page_outs[pi].err); return; }
+            total_lines_cnt += page_outs[pi].lines.size();
+            auto split = extract_page_tables(page_outs[pi].lines, pi);
+            total_tables_cnt += split.tables.size();
+            std::map<std::string, LineBox> box_map;
+            for (auto& b : page_outs[pi].boxes) box_map[b.id] = std::move(b);
+            std::vector<LineBox> p_boxes;
+            std::vector<DocLine> p_lines;
+            for (auto& l : split.non_table) {
+                if (auto it = box_map.find(l.id); it != box_map.end()) p_boxes.push_back(std::move(it->second));
+                p_lines.push_back(std::move(l));
+            }
+            auto plinks = flow_link_order(p_boxes);
+            Document pdoc = assemble_document(p_lines, plinks, 1);
+            for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
+            for (auto& tbl : split.tables) doc.blocks.push_back(std::move(tbl));
+        }
+        std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
+                           : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);
+
+        double total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job->t_start).count();
+        {
+            std::lock_guard<std::mutex> lk(job->mu);
+            job->blocks = static_cast<int>(doc.blocks.size());
+            job->download_name = stem + ext;
+            job->output = std::move(parsed);
+            job->total_ms = total_ms;
+            job->status = "done";
+        }
+        std::fprintf(stderr, "[binnocr-server] %s -> %d pages, %zu lines, %zu tables, %.1f ms (%.0f ms/pg, %d threads, %s)\n",
+                     job->filename.c_str(), num_pages, total_lines_cnt, total_tables_cnt, total_ms,
+                     total_ms / std::max(1, num_pages), n_threads, job->model_name.c_str());
+    } catch (const std::exception& e) {
+        fail(e.what());
+    }
+}
+
+std::string job_to_json(const ParseJob& job, bool include_output) {
+    std::lock_guard<std::mutex> lk(const_cast<std::mutex&>(job.mu));
+    double elapsed = (job.status == "running")
+        ? std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job.t_start).count()
+        : job.total_ms;
+    std::ostringstream os;
+    os << "{"
+       << "\"job_id\":\"" << json_escape(job.id) << "\","
+       << "\"status\":\"" << json_escape(job.status) << "\","
+       << "\"model\":\"" << json_escape(job.model_name) << "\","
+       << "\"model_kb\":" << job.model_kb << ","
+       << "\"threads\":" << job.threads << ","
+       << "\"total_pages\":" << job.total_pages.load() << ","
+       << "\"pages_done\":" << job.pages_done.load() << ","
+       << "\"pages\":" << job.total_pages.load() << ","
+       << "\"lines\":" << job.lines_done.load() << ","
+       << "\"blocks\":" << job.blocks << ","
+       << "\"total_ms\":" << elapsed;
+    if (!job.error.empty()) os << ",\"error\":\"" << json_escape(job.error) << "\"";
+    if (job.status == "done" && include_output) {
+        os << ",\"download_name\":\"" << json_escape(job.download_name) << "\""
+           << ",\"output\":\"" << json_escape(job.output) << "\"";
+    }
+    os << "}";
+    return os.str();
+}
+
+void handle_client(int fd, ServerState* st) {
+    struct timeval tv{300, 0};
+    ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+
+    std::string raw;
+    raw.reserve(8192);
+    char buf[65536];
+    size_t hdr_end = std::string::npos;
+    while (hdr_end == std::string::npos && raw.size() < 65536) {
+        ssize_t n = ::recv(fd, buf, sizeof(buf), 0);
+        if (n <= 0) { ::close(fd); return; }
+        raw.append(buf, static_cast<size_t>(n));
+        hdr_end = raw.find("\r\n\r\n");
+    }
+    if (hdr_end == std::string::npos) {
+        send_http(fd, 400, "Bad Request", "text/plain", "malformed headers");
+        ::close(fd);
+        return;
+    }
+
+    std::string hdrs = raw.substr(0, hdr_end);
+    std::string initial_body = raw.substr(hdr_end + 4);
+    std::istringstream ls(hdrs);
+    std::string method, target, ver;
+    ls >> method >> target >> ver;
+
+    size_t content_len = 0;
+    for (std::string line; std::getline(ls, line);) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        std::string low = line;
+        for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        if (low.rfind("content-length:", 0) == 0) content_len = std::strtoull(low.c_str() + 15, nullptr, 10);
+    }
+
+    std::string path = target, qs;
+    if (auto q = target.find('?'); q != std::string::npos) {
+        path = target.substr(0, q);
+        qs = target.substr(q + 1);
+    }
+
+    if (method == "GET" && (path == "/" || path == "/index.html")) {
+        std::string html = read_file_str((fs::path(st->web_dir) / "index.html").string());
+        if (html.empty()) send_http(fd, 404, "Not Found", "text/plain", "web/index.html not found");
+        else send_http(fd, 200, "OK", "text/html; charset=utf-8", html);
+        ::close(fd);
+        return;
+    }
+
+    if (method == "GET" && path == "/api/info") {
+        std::string err;
+        auto rec = st->get_model(st->default_model, err);
+        auto models = st->list_models();
+        std::ostringstream os;
+        os << "{\"default_model\":\"" << json_escape(st->default_model) << "\","
+           << "\"model_kb\":" << (rec ? rec->model_bytes() / 1024.0 : 0.0) << ","
+           << "\"threads\":" << st->threads << ","
+           << "\"langs\":[";
+        if (rec) {
+            const auto& lgs = rec->langs();
+            for (size_t i = 0; i < lgs.size(); ++i) os << (i ? "," : "") << "\"" << json_escape(lgs[i]) << "\"";
+        }
+        os << "],\"models\":[";
+        for (size_t i = 0; i < models.size(); ++i) {
+            os << (i ? "," : "") << "{\"name\":\"" << json_escape(models[i].first)
+               << "\",\"kb\":" << models[i].second << "}";
+        }
+        os << "]}";
+        send_http(fd, 200, "OK", "application/json", os.str());
+        ::close(fd);
+        return;
+    }
+
+    // Poll async job status & result: GET /api/jobs/<id>
+    if (method == "GET" && path.rfind("/api/jobs/", 0) == 0) {
+        std::string jid = path.substr(10);
+        std::shared_ptr<ParseJob> job;
+        {
+            std::lock_guard<std::mutex> lk(st->job_mu);
+            auto it = st->jobs.find(jid);
+            if (it != st->jobs.end()) job = it->second;
+        }
+        if (!job) {
+            send_http(fd, 404, "Not Found", "application/json", "{\"error\":\"job not found\"}");
+        } else {
+            send_http(fd, 200, "OK", "application/json; charset=utf-8", job_to_json(*job, true));
+        }
+        ::close(fd);
+        return;
+    }
+
+    // Upload & parse: POST /api/jobs (async with live progress) or POST /api/parse (sync)
+    if (method == "POST" && (path == "/api/jobs" || path == "/api/parse")) {
+        const bool is_async = (path == "/api/jobs");
+        auto q = parse_query(qs);
+        const std::string filename = q.count("filename") ? q["filename"] : "document.pdf";
+        const std::string format = q.count("format") ? q["format"] : "md";
+        const int max_pages = q.count("max_pages") ? std::atoi(q["max_pages"].c_str()) : 0;
+        const int dpi = q.count("dpi") ? std::atoi(q["dpi"].c_str()) : 200;
+        const std::string pdf_mode = q.count("pdf_mode") ? q["pdf_mode"] : "auto";
+        const std::string model_name = (q.count("model") && !q["model"].empty()) ? q["model"] : st->default_model;
+
+        std::string err;
+        auto rec = st->get_model(model_name, err);
+        if (!rec) {
+            send_http(fd, 500, "Internal Server Error", "application/json",
+                      "{\"error\":\"failed to load model: " + json_escape(err) + "\"}");
+            ::close(fd);
+            return;
+        }
+
+        char tmpl[] = "/tmp/binnocr_srv_XXXXXX";
+        char* tdir_c = ::mkdtemp(tmpl);
+        if (!tdir_c) {
+            send_http(fd, 500, "Internal Server Error", "application/json", "{\"error\":\"mkdtemp failed\"}");
+            ::close(fd);
+            return;
+        }
+        fs::path tdir(tdir_c);
+        fs::path upload_path = tdir / "upload.bin";
+
+        size_t total_received = 0;
+        char magic4[4] = {0, 0, 0, 0};
+        {
+            std::ofstream uf(upload_path, std::ios::binary);
+            if (!initial_body.empty()) {
+                const size_t take = content_len ? std::min(initial_body.size(), content_len) : initial_body.size();
+                uf.write(initial_body.data(), static_cast<std::streamsize>(take));
+                std::memcpy(magic4, initial_body.data(), std::min<size_t>(4, take));
+                total_received += take;
+            }
+            while (total_received < content_len) {
+                const size_t want = std::min(sizeof(buf), content_len - total_received);
+                ssize_t n = ::recv(fd, buf, want, 0);
+                if (n <= 0) break;
+                if (total_received < 4) {
+                    const size_t cp = std::min<size_t>(4 - total_received, static_cast<size_t>(n));
+                    std::memcpy(magic4 + total_received, buf, cp);
+                }
+                uf.write(buf, n);
+                total_received += static_cast<size_t>(n);
+            }
+        }
+        if (total_received == 0) {
+            std::error_code ec; fs::remove_all(tdir, ec);
+            send_http(fd, 400, "Bad Request", "application/json", "{\"error\":\"empty upload\"}");
+            ::close(fd);
+            return;
+        }
+
+        const bool is_pdf = (std::memcmp(magic4, "%PDF", 4) == 0) ||
+                            (filename.size() >= 4 && (filename.substr(filename.size() - 4) == ".pdf" ||
+                                                      filename.substr(filename.size() - 4) == ".PDF"));
+
+        auto job = std::make_shared<ParseJob>();
+        job->id = "j" + std::to_string(st->job_seq.fetch_add(1));
+        job->filename = filename;
+        job->format = format;
+        job->model_name = model_name;
+        job->model_kb = rec->model_bytes() / 1024.0;
+        job->threads = st->threads;
+        job->t_start = std::chrono::steady_clock::now();
+
+        if (is_async) {
+            {
+                std::lock_guard<std::mutex> lk(st->job_mu);
+                // Keep last 16 completed jobs to prevent unbounded memory growth
+                if (st->jobs.size() > 16) st->jobs.erase(st->jobs.begin());
+                st->jobs[job->id] = job;
+            }
+            std::thread(run_parse_job, job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net).detach();
+            send_http(fd, 202, "Accepted", "application/json", job_to_json(*job, false));
+        } else {
+            run_parse_job(job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net);
+            int code = (job->status == "done") ? 200 : 400;
+            send_http(fd, code, code == 200 ? "OK" : "Bad Request", "application/json; charset=utf-8",
+                      job_to_json(*job, true));
+        }
+        ::close(fd);
+        return;
+    }
+
+    send_http(fd, 404, "Not Found", "text/plain", "not found");
+    ::close(fd);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    int port = 8080;
+    ServerState st;
+    st.models_dir = "models";
+    st.web_dir = "web";
+    // Use all available CPU cores by default for maximum parallel book throughput
+    st.threads = static_cast<int>(std::max(1u, std::thread::hardware_concurrency()));
+
+    for (int i = 1; i < argc; ++i) {
+        const std::string a = argv[i];
+        if ((a == "-p" || a == "--port") && i + 1 < argc) port = std::atoi(argv[++i]);
+        else if (a == "--models-dir" && i + 1 < argc) st.models_dir = argv[++i];
+        else if (a == "--web-dir" && i + 1 < argc) st.web_dir = argv[++i];
+        else if ((a == "-j" || a == "--threads") && i + 1 < argc) st.threads = std::max(1, std::atoi(argv[++i]));
+    }
+
+    st.default_model = pick_best_model(st.models_dir);
+    if (st.default_model.empty()) {
+        std::cerr << "binnocr-server: no .binn models found in " << st.models_dir << "\n";
+        return 2;
+    }
+    std::string err;
+    auto rec = st.get_model(st.default_model, err);
+    if (!rec) {
+        std::cerr << "binnocr-server: failed to load default model " << st.default_model << ": " << err << "\n";
+        return 2;
+    }
+
+    const fs::path math_path = fs::path(st.models_dir) / "math_1bit.binn";
+    if (fs::exists(math_path)) {
+        try {
+            auto mrec = std::make_shared<MathRecognizer>();
+            mrec->load(math_path.string());
+            st.math_rec = std::move(mrec);
+            std::printf("Math model loaded: math_1bit.binn (%.1f KB, vocab=%d)\n",
+                        fs::file_size(math_path) / 1024.0, st.math_rec->vocab_size());
+        } catch (const std::exception& e) {
+            std::cerr << "binnocr-server: warning: failed to load math_1bit.binn: " << e.what() << "\n";
+        }
+    }
+
+    const fs::path pnet_path = fs::path(st.models_dir) / "pagenet_multi_1bit.binn";
+    if (fs::exists(pnet_path)) {
+        auto pn = std::make_shared<PageNet>();
+        std::string perr;
+        if (pn->load(pnet_path.string(), &perr)) {
+            st.page_net = std::move(pn);
+            std::printf("PageNet-Multi loaded: pagenet_multi_1bit.binn (%.1f KB, %d heads)\n",
+                        st.page_net->model_bytes() / 1024.0, st.page_net->num_channels());
+        } else {
+            std::cerr << "binnocr-server: warning: failed to load pagenet_multi_1bit.binn: " << perr << "\n";
+        }
+    }
+
+    int srv = ::socket(AF_INET, SOCK_STREAM, 0);
+    if (srv < 0) { std::perror("socket"); return 2; }
+    int opt = 1;
+    ::setsockopt(srv, SOL_SOCKET, SO_REUSEADDR, &opt, sizeof(opt));
+
+    sockaddr_in addr{};
+    addr.sin_family = AF_INET;
+    addr.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    addr.sin_port = htons(static_cast<uint16_t>(port));
+    if (::bind(srv, reinterpret_cast<sockaddr*>(&addr), sizeof(addr)) < 0) {
+        std::perror("bind");
+        ::close(srv);
+        return 2;
+    }
+    if (::listen(srv, 16) < 0) {
+        std::perror("listen");
+        ::close(srv);
+        return 2;
+    }
+
+    std::printf("BiNN-OCR C++20 Parallel Book Parser running at http://127.0.0.1:%d\n", port);
+    std::printf("Default best model: %s (%.1f KB, %zu languages, %d CPU threads)\n",
+                st.default_model.c_str(), rec->model_bytes() / 1024.0, rec->langs().size(), st.threads);
+    std::fflush(stdout);
+
+    while (true) {
+        int cfd = ::accept(srv, nullptr, nullptr);
+        if (cfd < 0) continue;
+        std::thread(handle_client, cfd, &st).detach();
+    }
+    return 0;
+}

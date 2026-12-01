@@ -1,0 +1,40 @@
+{
+  "model": "best.binn",
+  "pdfs_per_cat": 10,
+  "categories": {
+    "headers_footers": {
+      "pdfs": 10,
+      "tests": 24,
+      "binn": 95.83333333333333,
+      "ocria": 100.0
+    },
+    "long_tiny_text": {
+      "pdfs": 10,
+      "tests": 73,
+      "binn": 69.86301369863014,
+      "ocria": 0.0
+    },
+    "multi_column": {
+      "pdfs": 10,
+      "tests": 36,
+      "binn": 66.66666666666667,
+      "ocria": 0.0
+    },
+    "tables": {
+      "pdfs": 10,
+      "tests": 79,
+      "binn": 70.88607594936708,
+      "ocria": 0.0
+    },
+    "arxiv_math": {
+      "pdfs": 10,
+      "tests": 40,
+      "binn": 42.5,
+      "ocria": 0.0
+    }
+  },
+  "binn_overall": 69.14981792959944,
+  "ocria_overall": 20.0,
+  "binn_pps": 0.14979106137496123,
+  "ocria_pps": 0.0
+}

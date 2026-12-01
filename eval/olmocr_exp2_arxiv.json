@@ -1,0 +1,22 @@
+{
+  "model": "best.binn",
+  "pdfs_per_cat": 10,
+  "categories": {
+    "tables": {
+      "pdfs": 10,
+      "tests": 79,
+      "binn": 69.62025316455696,
+      "ocria": 0.0
+    },
+    "arxiv_math": {
+      "pdfs": 10,
+      "tests": 40,
+      "binn": 32.5,
+      "ocria": 0.0
+    }
+  },
+  "binn_overall": 51.06012658227848,
+  "ocria_overall": 0.0,
+  "binn_pps": 0.20211563131771432,
+  "ocria_pps": 0.0
+}

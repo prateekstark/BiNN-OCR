@@ -1,0 +1,3 @@
+name	seed	steps	val_cer	en	hi	bn	ta	macs_M	bytes	D	train_loss	sec	vram_mb	set	note
+a_conv_0	0	2000	0.6613	0.5839	0.6914	0.7528	0.6173	126.0	160630	160	1.927	1049	1497	mixer=conv opt=adam lr=2e-3 lrL=3e-3	architecture
+a_conv_1	0	2000	0.4109	0.3227	0.4581	0.4563	0.4067	126.0	160630	160	1.132	1051	1497	mixer=conv opt=adam lr=2e-3 lrL=1e-2	architecture

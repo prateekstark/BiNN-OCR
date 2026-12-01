@@ -1,0 +1,41 @@
+# Build outputs
+build/
+build-*/
+*.o
+*.a
+*.so
+
+# Large training data & PyTorch checkpoints (keep tiny shipping .binn models!)
+research/data/
+research/full/
+research/runs/
+research/checkpoints/
+data/
+*.pt
+*.pth
+*.ckpt
+*.npz
+*.npy
+*.bin
+!models/*.binn
+
+# Keep only shipping production models & lexicon in models/
+models/*
+!models/best.binn
+!models/math_1bit.binn
+!models/pagenet_multi_1bit.binn
+!models/rec_retnet_13lang_d256_v7_grpo2_sb.binn
+!models/math_1bit_v2_grpo.binn
+!models/en_lexicon.txt
+
+# Temp & eval artifacts
+__pycache__/
+*.pyc
+.pytest_cache/
+*.pdf
+*.png
+!docs/*.png
+*.jpg
+*.jpeg
+*.log
+.DS_Store

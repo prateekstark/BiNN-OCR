@@ -1,0 +1,39 @@
+{
+  "model": "best.binn",
+  "per_cat": 8,
+  "categories": {
+    "text": {
+      "n": 8,
+      "token_f1": 69.28041748483854,
+      "norm_sim": 42.226533929216245
+    },
+    "headings": {
+      "n": 0,
+      "token_f1": 0.0,
+      "norm_sim": 0.0
+    },
+    "layout": {
+      "n": 0,
+      "token_f1": 0.0,
+      "norm_sim": 0.0
+    },
+    "tables": {
+      "n": 8,
+      "token_f1": 63.71231653670316,
+      "norm_sim": 5.492715134776474
+    },
+    "financial_tables": {
+      "n": 8,
+      "token_f1": 77.63517167589102,
+      "norm_sim": 35.23679109494576
+    },
+    "dense_tables": {
+      "n": 8,
+      "token_f1": 59.31123683549244,
+      "norm_sim": 4.048438244543982
+    }
+  },
+  "mean_token_f1": 44.989857088820855,
+  "mean_norm_sim": 14.500746400580411,
+  "docs_per_sec": 0.46352828987943373
+}

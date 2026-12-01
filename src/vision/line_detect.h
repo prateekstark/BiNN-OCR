@@ -1,0 +1,35 @@
+// Grayscale image loader (PNG/PGM) and fast CPU text-line detector (fallback until M5 1-bit PageNet).
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+#include "structure/reading_order.h"
+
+namespace binnocr {
+
+struct GrayImage {
+    int w = 0, h = 0;
+    std::vector<uint8_t> px;  // row-major, 0 = black ink, 255 = white paper
+};
+
+// Load a PNG or binary PGM (P5) image as 8-bit grayscale.
+bool load_gray_image(const std::string& path, GrayImage& out, std::string* err = nullptr);
+
+// Fast projection-variance check: returns true if a scanned page is rotated 90/270 degrees (vertical text lines).
+bool is_page_rotated_90(const GrayImage& img);
+
+// Rotate a grayscale image 90 degrees clockwise (cw=true) or counter-clockwise (cw=false).
+GrayImage rotate_90(const GrayImage& img, bool cw);
+
+// Estimate skew angle (-3.5..+3.5 deg) and deskew the page image in-place if |angle| > 0.25 deg.
+float deskew_image(GrayImage& img);
+
+// Detect text line boxes on a grayscale page image.
+std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx = 0,
+                                       const std::string& page_id = "p0");
+
+// Extract a grayscale crop for a LineBox (clamped to image bounds).
+GrayImage crop_line(const GrayImage& img, const LineBox& box, int pad = 2);
+
+}  // namespace binnocr

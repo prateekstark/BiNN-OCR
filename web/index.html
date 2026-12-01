@@ -1,0 +1,592 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BiNN-OCR — Ultra-Lightweight 1-Bit Multilingual Book Parser</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+<style>
+  :root {
+    --bg: #0b0e14;
+    --panel: #131822;
+    --panel-2: #1a2130;
+    --border: #263044;
+    --text: #e6edf7;
+    --muted: #8b9bb4;
+    --accent: #4f8cff;
+    --accent-2: #22d3ee;
+    --ok: #34d399;
+    --err: #f87171;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: var(--bg); color: var(--text); min-height: 100vh;
+    display: flex; flex-direction: column;
+  }
+  header {
+    padding: 18px 28px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px;
+    background: linear-gradient(180deg, #101520 0%, var(--bg) 100%);
+  }
+  .brand { display: flex; align-items: center; gap: 12px; }
+  .logo {
+    width: 36px; height: 36px; border-radius: 10px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    display: grid; place-items: center; font-weight: 800; color: #06101f; font-size: 15px;
+  }
+  .brand h1 { margin: 0; font-size: 18px; letter-spacing: -0.02em; }
+  .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .model-pill {
+    display: flex; align-items: center; gap: 8px;
+    background: var(--panel); border: 1px solid var(--border); border-radius: 999px;
+    padding: 6px 14px; font-size: 12px; color: var(--muted);
+  }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .model-pill strong { color: var(--text); }
+
+  main {
+    flex: 1; width: 100%; max-width: 1220px; margin: 0 auto; padding: 24px;
+    display: grid; grid-template-columns: 360px 1fr; gap: 20px;
+  }
+  @media (max-width: 900px) { main { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 14px;
+    padding: 20px; display: flex; flex-direction: column; gap: 16px;
+  }
+  .card h2 { margin: 0; font-size: 14px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+
+  .dropzone {
+    border: 2px dashed var(--border); border-radius: 12px; padding: 28px 16px;
+    text-align: center; cursor: pointer; transition: 0.15s ease; background: var(--panel-2);
+  }
+  .dropzone:hover, .dropzone.drag { border-color: var(--accent); background: rgba(79, 140, 255, 0.08); }
+  .dropzone .icon { font-size: 32px; margin-bottom: 8px; }
+  .dropzone .title { font-weight: 600; font-size: 14px; }
+  .dropzone .sub { font-size: 12px; color: var(--muted); margin-top: 4px; }
+  .file-badge {
+    display: none; align-items: center; justify-content: space-between;
+    background: rgba(52, 211, 153, 0.1); border: 1px solid rgba(52, 211, 153, 0.35);
+    border-radius: 10px; padding: 10px 12px; font-size: 13px;
+  }
+  .file-badge.show { display: flex; }
+
+  label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+  select, input[type="number"] {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 9px 11px; font-size: 13px; outline: none;
+  }
+  select:focus, input:focus { border-color: var(--accent); }
+  .row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+  .btn {
+    border: none; border-radius: 10px; padding: 12px 16px; font-size: 14px; font-weight: 600;
+    cursor: pointer; transition: 0.15s ease; display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  }
+  .btn-primary {
+    background: linear-gradient(135deg, var(--accent), #3b6ff5); color: #fff;
+  }
+  .btn-primary:hover:not(:disabled) { filter: brightness(1.08); }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; }
+  .btn-sec {
+    background: var(--panel-2); color: var(--text); border: 1px solid var(--border); padding: 8px 12px; font-size: 12px;
+  }
+  .btn-sec:hover:not(:disabled) { border-color: var(--accent); }
+  .btn-sec:disabled { opacity: 0.4; cursor: not-allowed; }
+
+  .status { font-size: 12px; color: var(--muted); min-height: 18px; }
+  .status.err { color: var(--err); }
+  .status.ok { color: var(--ok); }
+  .prog-card {
+    display: none; flex-direction: column; gap: 8px;
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px;
+  }
+  .prog-card.show { display: flex; }
+  .prog-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+  .prog-pct { font-size: 24px; font-weight: 800; letter-spacing: -0.02em; color: var(--accent-2); }
+  .prog-meta { font-size: 12px; color: var(--muted); text-align: right; }
+  .prog-wrap {
+    height: 12px; background: #090c12; border: 1px solid var(--border);
+    border-radius: 999px; overflow: hidden;
+  }
+  .prog-bar {
+    height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    transition: width 0.25s ease;
+  }
+
+  .stats-grid {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 10px;
+  }
+  .stat {
+    background: var(--panel-2); border: 1px solid var(--border); border-radius: 10px; padding: 10px 12px;
+  }
+  .stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+  .stat .v { font-size: 17px; font-weight: 700; margin-top: 3px; color: var(--text); }
+
+  .out-header {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  }
+  .out-actions { display: flex; gap: 8px; }
+  pre#output {
+    flex: 1; margin: 0; min-height: 460px; max-height: 68vh; overflow: auto;
+    background: #090c12; border: 1px solid var(--border); border-radius: 10px;
+    padding: 16px; font-family: "JetBrains Mono", "Fira Code", ui-monospace, monospace;
+    font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; color: #dbe7f8;
+  }
+  #preview {
+    display: none; flex: 1; min-height: 460px; max-height: 68vh; overflow: auto;
+    background: #0d111a; border: 1px solid var(--border); border-radius: 10px;
+    padding: 18px 20px; font-size: 13.5px; line-height: 1.6; color: var(--text);
+  }
+  #preview h2 { margin: 14px 0 8px; font-size: 17px; color: #fff; text-transform: none; letter-spacing: 0; }
+  #preview p { margin: 0 0 10px; }
+  #preview table {
+    width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 12.5px;
+    background: #111622; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
+  }
+  #preview th, #preview td {
+    padding: 7px 10px; border-bottom: 1px solid var(--border); border-right: 1px solid rgba(38,48,68,0.5);
+  }
+  #preview th { background: #182032; font-weight: 700; color: #fff; text-align: left; }
+  #preview td.num, #preview th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  #preview tr:hover td { background: rgba(79, 140, 255, 0.06); }
+  #preview .math-block {
+    margin: 12px 0; padding: 10px 14px; border-radius: 8px;
+    background: rgba(79, 140, 255, 0.06); border: 1px solid rgba(79, 140, 255, 0.18);
+    overflow-x: auto; text-align: center;
+  }
+  #preview .katex { font-size: 1.08em; color: #f0f6ff; }
+  #preview .katex-display { margin: 0.4em 0; overflow-x: auto; overflow-y: hidden; }
+  .tab-btn.active { border-color: var(--accent); color: var(--accent-2); background: rgba(79,140,255,0.12); }
+  .langs-bar { font-size: 11px; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<header>
+  <div class="brand">
+    <div class="logo">1b</div>
+    <div>
+      <h1>BiNN-OCR Book Parser</h1>
+      <p>Ultra-efficient 1-bit C++20 AVX2 multilingual document parser</p>
+    </div>
+  </div>
+  <div class="model-pill" id="modelPill">
+    <span class="dot"></span>
+    <span>Loading model info...</span>
+  </div>
+</header>
+
+<main>
+  <section class="card">
+    <h2>1. Upload Book or Page</h2>
+    <div class="dropzone" id="dropzone">
+      <div class="icon">📚</div>
+      <div class="title">Drop PDF book or PNG/PGM page here</div>
+      <div class="sub">or click to browse (PDF, PNG, PGM — no file size limit)</div>
+      <input type="file" id="fileInput" accept=".pdf,.png,.pgm,application/pdf,image/png" hidden>
+    </div>
+    <div class="file-badge" id="fileBadge">
+      <span id="fileName" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"></span>
+      <span id="fileSize" style="color:var(--muted);font-size:11px;margin-left:8px;flex-shrink:0;"></span>
+    </div>
+
+    <h2>2. Output Settings</h2>
+    <label>
+      Output Format
+      <select id="format">
+        <option value="latex">LaTeX (.tex — XeLaTeX / fontspec)</option>
+        <option value="md" selected>Markdown (.md)</option>
+        <option value="json">Structured JSON (.json)</option>
+      </select>
+    </label>
+    <div class="row-2">
+      <label>
+        Max PDF Pages (0 = all)
+        <input type="number" id="maxPages" value="0" min="0">
+      </label>
+      <label>
+        PDF Render DPI
+        <input type="number" id="dpi" value="200" min="100" max="300" step="25">
+      </label>
+    </div>
+    <label>
+      PDF Mode
+      <select id="pdfMode">
+        <option value="auto" selected>Auto (PDF text layer if digital, else 1-Bit OCR)</option>
+        <option value="ocr">Force 1-Bit Neural OCR (all pages)</option>
+      </select>
+    </label>
+    <label>
+      Model (best selected by default)
+      <select id="modelSelect"></select>
+    </label>
+
+    <button class="btn btn-primary" id="parseBtn" disabled>Parse Document</button>
+    <div class="prog-card" id="progCard">
+      <div class="prog-top">
+        <div class="prog-pct" id="progPct">0%</div>
+        <div class="prog-meta" id="progMeta">Starting...</div>
+      </div>
+      <div class="prog-wrap"><div class="prog-bar" id="progBar"></div></div>
+    </div>
+    <div class="status" id="status">Select a PDF book or page image to begin.</div>
+    <div class="langs-bar" id="langsBar"></div>
+  </section>
+
+  <section class="card">
+    <div class="out-header">
+      <h2>Parsed Output</h2>
+      <div class="out-actions">
+        <button class="btn btn-sec tab-btn active" id="tabPreview">Rendered View</button>
+        <button class="btn btn-sec tab-btn" id="tabRaw">Raw Code</button>
+        <button class="btn btn-sec" id="copyBtn" disabled>Copy</button>
+        <button class="btn btn-sec" id="downloadBtn" disabled>Download File</button>
+      </div>
+    </div>
+
+    <div class="stats-grid" id="statsGrid" style="display:none;">
+      <div class="stat"><div class="k">Pages</div><div class="v" id="stPages">-</div></div>
+      <div class="stat"><div class="k">Lines</div><div class="v" id="stLines">-</div></div>
+      <div class="stat"><div class="k">Blocks</div><div class="v" id="stBlocks">-</div></div>
+      <div class="stat"><div class="k">Total Time</div><div class="v" id="stTime">-</div></div>
+      <div class="stat"><div class="k">Speed</div><div class="v" id="stSpeed">-</div></div>
+      <div class="stat"><div class="k">Model Size</div><div class="v" id="stSize">-</div></div>
+    </div>
+
+    <div id="preview"></div>
+    <pre id="output">Upload a PDF book or page image on the left and click "Parse Document".
+
+Supported scripts (default 13-language 1-bit model):
+English, Hindi, Marathi, Sanskrit, Bengali, Assamese, Gujarati, Punjabi, Odia, Tamil, Telugu, Kannada, Malayalam.</pre>
+  </section>
+</main>
+
+<script>
+let selectedFile = null;
+let lastOutput = "";
+let lastFilename = "parsed.md";
+
+const dropzone = document.getElementById("dropzone");
+const fileInput = document.getElementById("fileInput");
+const fileBadge = document.getElementById("fileBadge");
+const fileNameEl = document.getElementById("fileName");
+const fileSizeEl = document.getElementById("fileSize");
+const parseBtn = document.getElementById("parseBtn");
+const statusEl = document.getElementById("status");
+const outputEl = document.getElementById("output");
+const previewEl = document.getElementById("preview");
+const tabPreview = document.getElementById("tabPreview");
+const tabRaw = document.getElementById("tabRaw");
+const copyBtn = document.getElementById("copyBtn");
+const downloadBtn = document.getElementById("downloadBtn");
+const modelSelect = document.getElementById("modelSelect");
+
+function escHtml(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function renderKatexEl(el) {
+  if (typeof renderMathInElement === "function") {
+    renderMathInElement(el, {
+      delimiters: [
+        { left: "$$", right: "$$", display: true },
+        { left: "\\[", right: "\\]", display: true },
+        { left: "$", right: "$", display: false },
+        { left: "\\(", right: "\\)", display: false }
+      ],
+      throwOnError: false,
+      strict: false
+    });
+  }
+}
+
+function renderMarkdownPreview(md) {
+  const lines = md.split("\n");
+  let html = "", i = 0;
+  while (i < lines.length) {
+    const ln = lines[i].trim();
+    if (!ln) { i++; continue; }
+    // Markdown table block
+    if (ln.startsWith("|") && i + 1 < lines.length && /^\|[\s:|-]+\|$/.test(lines[i + 1].trim())) {
+      const splitRow = r => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+      const headers = splitRow(lines[i]);
+      const aligns = splitRow(lines[i + 1]).map(a => a.endsWith(":") ? "num" : "");
+      html += "<table><thead><tr>" + headers.map((h, ci) => `<th class="${aligns[ci] || ""}">${escHtml(h)}</th>`).join("") + "</tr></thead><tbody>";
+      i += 2;
+      while (i < lines.length && lines[i].trim().startsWith("|")) {
+        const cells = splitRow(lines[i]);
+        html += "<tr>" + headers.map((_, ci) => `<td class="${aligns[ci] || ""}">${escHtml(cells[ci] || "")}</td>`).join("") + "</tr>";
+        i++;
+      }
+      html += "</tbody></table>";
+      continue;
+    }
+    if (ln.startsWith("### ")) { html += `<h3>${escHtml(ln.slice(4))}</h3>`; i++; continue; }
+    if (ln.startsWith("## ")) { html += `<h2>${escHtml(ln.slice(3))}</h2>`; i++; continue; }
+    if (ln.startsWith("# ")) { html += `<h1>${escHtml(ln.slice(2))}</h1>`; i++; continue; }
+    // Standalone display math block $$...$$
+    if (ln.startsWith("$$") && ln.endsWith("$$") && ln.length > 4) {
+      html += `<div class="math-block">${escHtml(ln)}</div>`;
+      i++;
+      continue;
+    }
+    html += `<p>${escHtml(ln)}</p>`;
+    i++;
+  }
+  return html;
+}
+
+function renderLatexPreview(tex) {
+  // Extract \begin{document}...\end{document} body if full LaTeX document
+  let body = tex;
+  const bIdx = body.indexOf("\\begin{document}");
+  if (bIdx >= 0) body = body.slice(bIdx + 16);
+  const eIdx = body.indexOf("\\end{document}");
+  if (eIdx >= 0) body = body.slice(0, eIdx);
+
+  const unescTex = s => s
+    .replace(/\\textbackslash\{\}/g, "\\")
+    .replace(/\\([%&_#$^{}])/g, "$1")
+    .replace(/\\textasciitilde\{\}/g, "~")
+    .replace(/\\textasciicircum\{\}/g, "^");
+
+  // Render tabular blocks & paragraphs/sections/equations
+  const lines = body.split("\n");
+  let html = "", i = 0;
+  while (i < lines.length) {
+    const ln = lines[i].trim();
+    if (!ln || ln.startsWith("%") || ln === "\\newpage" || ln === "\\par") { i++; continue; }
+    if (ln.startsWith("\\begin{tabular}")) {
+      let rows = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("\\end{tabular}")) {
+        const r = lines[i].trim();
+        if (r && !r.startsWith("\\toprule") && !r.startsWith("\\midrule") && !r.startsWith("\\bottomrule") && !r.startsWith("\\hline")) {
+          const clean = r.replace(/\\\\\s*$/, "");
+          rows.push(clean.split("&").map(c => unescTex(c.trim())));
+        }
+        i++;
+      }
+      if (rows.length) {
+        html += "<table><thead><tr>" + rows[0].map(c => `<th>${escHtml(c)}</th>`).join("") + "</tr></thead><tbody>";
+        for (let ri = 1; ri < rows.length; ri++) {
+          html += "<tr>" + rows[ri].map(c => `<td>${escHtml(c)}</td>`).join("") + "</tr>";
+        }
+        html += "</tbody></table>";
+      }
+      i++;
+      continue;
+    }
+    if (ln.startsWith("\\begin{table") || ln.startsWith("\\end{table") || ln === "\\centering") { i++; continue; }
+    const secM = ln.match(/^\\(?:sub)*section\*?\{(.+)\}$/);
+    if (secM) { html += `<h2>${escHtml(unescTex(secM[1]))}</h2>`; i++; continue; }
+    if (ln.startsWith("$$") && ln.endsWith("$$") && ln.length > 4) {
+      html += `<div class="math-block">${escHtml(ln)}</div>`;
+      i++;
+      continue;
+    }
+    if (ln.startsWith("\\[") && ln.endsWith("\\]") && ln.length > 4) {
+      html += `<div class="math-block">${escHtml(ln)}</div>`;
+      i++;
+      continue;
+    }
+    html += `<p>${escHtml(unescTex(ln))}</p>`;
+    i++;
+  }
+  return html;
+}
+
+function setView(mode) {
+  const canPreview = lastOutput && (lastFilename.endsWith(".md") || lastFilename.endsWith(".tex"));
+  if (mode === "preview" && canPreview) {
+    previewEl.innerHTML = lastFilename.endsWith(".tex")
+      ? renderLatexPreview(lastOutput)
+      : renderMarkdownPreview(lastOutput);
+    renderKatexEl(previewEl);
+    previewEl.style.display = "block";
+    outputEl.style.display = "none";
+    tabPreview.classList.add("active");
+    tabRaw.classList.remove("active");
+  } else {
+    previewEl.style.display = "none";
+    outputEl.style.display = "block";
+    tabRaw.classList.add("active");
+    tabPreview.classList.remove("active");
+  }
+}
+tabPreview.addEventListener("click", () => setView("preview"));
+tabRaw.addEventListener("click", () => setView("raw"));
+
+async function loadInfo() {
+  try {
+    const r = await fetch("/api/info");
+    const d = await r.json();
+    document.getElementById("modelPill").innerHTML =
+      `<span class="dot"></span><strong>${d.default_model}</strong> • ${d.model_kb.toFixed(1)} KB • ${d.langs.length} langs • ${d.threads} CPU threads`;
+    document.getElementById("langsBar").textContent =
+      `Active languages (${d.langs.length}): ${d.langs.join(", ")}`;
+    modelSelect.innerHTML = "";
+    for (const m of d.models) {
+      const opt = document.createElement("option");
+      opt.value = m.name;
+      opt.textContent = `${m.name} (${m.kb.toFixed(1)} KB)${m.name === d.default_model ? " ★ best" : ""}`;
+      if (m.name === d.default_model) opt.selected = true;
+      modelSelect.appendChild(opt);
+    }
+  } catch (e) {
+    document.getElementById("modelPill").textContent = "Server offline";
+  }
+}
+
+function setFile(f) {
+  if (!f) return;
+  selectedFile = f;
+  fileNameEl.textContent = f.name;
+  fileSizeEl.textContent = f.size > 1048576 ? (f.size / 1048576).toFixed(2) + " MB" : (f.size / 1024).toFixed(1) + " KB";
+  fileBadge.classList.add("show");
+  parseBtn.disabled = false;
+  statusEl.className = "status";
+  statusEl.textContent = "Ready to parse.";
+}
+
+dropzone.addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => setFile(fileInput.files[0]));
+dropzone.addEventListener("dragover", e => { e.preventDefault(); dropzone.classList.add("drag"); });
+dropzone.addEventListener("dragleave", () => dropzone.classList.remove("drag"));
+dropzone.addEventListener("drop", e => {
+  e.preventDefault(); dropzone.classList.remove("drag");
+  if (e.dataTransfer.files.length) setFile(e.dataTransfer.files[0]);
+});
+
+parseBtn.addEventListener("click", async () => {
+  if (!selectedFile) return;
+  const fmt = document.getElementById("format").value;
+  const maxPages = document.getElementById("maxPages").value || "0";
+  const dpi = document.getElementById("dpi").value || "200";
+  const pdfMode = document.getElementById("pdfMode").value || "auto";
+  const model = modelSelect.value;
+  const progCard = document.getElementById("progCard");
+  const progPct = document.getElementById("progPct");
+  const progMeta = document.getElementById("progMeta");
+  const progBar = document.getElementById("progBar");
+
+  parseBtn.disabled = true;
+  copyBtn.disabled = true;
+  downloadBtn.disabled = true;
+  progCard.classList.add("show");
+  progPct.textContent = "0%";
+  progMeta.textContent = "Uploading file...";
+  progBar.style.width = "0%";
+  statusEl.className = "status";
+  statusEl.textContent = `Uploading ${selectedFile.name}...`;
+
+  try {
+    const qs = new URLSearchParams({ filename: selectedFile.name, format: fmt, max_pages: maxPages, dpi, pdf_mode: pdfMode, model });
+    // Use XHR for real upload progress percentage on large books
+    const startData = await new Promise((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open("POST", "/api/jobs?" + qs.toString());
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.upload.onprogress = e => {
+        if (e.lengthComputable) {
+          const up = Math.round((e.loaded / e.total) * 100);
+          progPct.textContent = up + "%";
+          progMeta.textContent = `Uploading (${(e.loaded / 1048576).toFixed(1)} / ${(e.total / 1048576).toFixed(1)} MB)`;
+          progBar.style.width = up + "%";
+        }
+      };
+      xhr.onload = () => {
+        try {
+          const j = JSON.parse(xhr.responseText);
+          if (xhr.status >= 200 && xhr.status < 300 && !j.error) resolve(j);
+          else reject(new Error(j.error || xhr.statusText));
+        } catch (err) { reject(err); }
+      };
+      xhr.onerror = () => reject(new Error("network error during upload"));
+      xhr.send(selectedFile);
+    });
+
+    const jobId = startData.job_id;
+    progPct.textContent = "0%";
+    progBar.style.width = "2%";
+    progMeta.textContent = "Starting parallel workers...";
+    let data = startData;
+
+    while (data.status === "running") {
+      await new Promise(r => setTimeout(r, 300));
+      const pollRes = await fetch("/api/jobs/" + encodeURIComponent(jobId));
+      data = await pollRes.json();
+      const tp = data.total_pages || 0;
+      const pd = data.pages_done || 0;
+      const pct = tp > 0 ? Math.min(99, Math.round((pd / tp) * 100)) : 5;
+      progPct.textContent = pct + "%";
+      progBar.style.width = Math.max(2, pct) + "%";
+      const secs = ((data.total_ms || 0) / 1000).toFixed(1);
+      let eta = "";
+      if (pd > 0 && tp > pd) {
+        const remSec = ((data.total_ms / pd) * (tp - pd)) / 1000;
+        eta = ` • ETA ${remSec >= 60 ? (remSec / 60).toFixed(1) + "m" : Math.ceil(remSec) + "s"}`;
+      }
+      progMeta.textContent = tp > 0
+        ? `Page ${pd} / ${tp} • ${data.lines} lines${eta}`
+        : `Initializing ${data.threads} threads... (${secs}s)`;
+      statusEl.textContent = `Processing on ${data.threads} CPU threads • ${secs}s elapsed`;
+    }
+
+    if (data.status !== "done") {
+      statusEl.className = "status err";
+      statusEl.textContent = "Error: " + (data.error || "parsing failed");
+      progCard.classList.remove("show");
+      return;
+    }
+
+    progPct.textContent = "100%";
+    progBar.style.width = "100%";
+    progMeta.textContent = `Completed ${data.pages} page(s) • ${data.lines} lines`;
+    lastOutput = data.output;
+    lastFilename = data.download_name;
+    outputEl.textContent = lastOutput;
+    setView((lastFilename.endsWith(".md") || lastFilename.endsWith(".tex")) ? "preview" : "raw");
+    document.getElementById("statsGrid").style.display = "grid";
+    document.getElementById("stPages").textContent = data.pages;
+    document.getElementById("stLines").textContent = data.lines;
+    document.getElementById("stBlocks").textContent = data.blocks;
+    document.getElementById("stTime").textContent = (data.total_ms / 1000).toFixed(2) + "s";
+    document.getElementById("stSpeed").textContent = Math.round(data.total_ms / Math.max(1, data.pages)) + " ms/pg";
+    document.getElementById("stSize").textContent = data.model_kb.toFixed(1) + " KB";
+    statusEl.className = "status ok";
+    statusEl.textContent = `Done: ${data.pages} page(s), ${data.lines} lines in ${(data.total_ms / 1000).toFixed(2)}s (${Math.round(data.total_ms / Math.max(1, data.pages))} ms/pg on ${data.threads} threads).`;
+    copyBtn.disabled = false;
+    downloadBtn.disabled = false;
+  } catch (err) {
+    statusEl.className = "status err";
+    statusEl.textContent = "Request failed: " + err.message;
+    progCard.classList.remove("show");
+  } finally {
+    parseBtn.disabled = false;
+  }
+});
+
+copyBtn.addEventListener("click", async () => {
+  await navigator.clipboard.writeText(lastOutput);
+  const old = copyBtn.textContent;
+  copyBtn.textContent = "Copied!";
+  setTimeout(() => copyBtn.textContent = old, 1200);
+});
+
+downloadBtn.addEventListener("click", () => {
+  const blob = new Blob([lastOutput], { type: "text/plain;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = lastFilename;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+loadInfo();
+</script>
+</body>
+</html>

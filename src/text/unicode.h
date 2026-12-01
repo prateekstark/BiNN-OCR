@@ -1,0 +1,21 @@
+#pragma once
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace binnocr {
+
+// Invalid UTF-8 bytes decode to U+FFFD, one per byte, so malformed input is never dropped silently.
+std::u32string decode_utf8(std::string_view s);
+std::string encode_utf8(std::u32string_view s);
+
+// Canonical composition. Full for code points below U+3000; others (and Hangul) pass through unchanged.
+std::u32string nfc(std::u32string_view s);
+
+// Trim, and collapse runs of whitespace to one space.
+std::u32string squeeze_space(std::u32string_view s);
+
+// Orthographic clusters (aksharas): base + marks, joined across virama and ZWJ/ZWNJ.
+std::vector<std::u32string> clusters(std::u32string_view s);
+
+}  // namespace binnocr

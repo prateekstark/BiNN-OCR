@@ -1,0 +1,16 @@
+{
+  "model": "best.binn",
+  "pdfs_per_cat": 10,
+  "categories": {
+    "old_scans": {
+      "pdfs": 10,
+      "tests": 58,
+      "binn": 20.689655172413794,
+      "ocria": 17.24137931034483
+    }
+  },
+  "binn_overall": 20.689655172413794,
+  "ocria_overall": 17.24137931034483,
+  "binn_pps": 0.03431179800464249,
+  "ocria_pps": 0.0
+}

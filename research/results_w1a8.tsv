@@ -1,0 +1,36 @@
+name	seed	steps	val_cer	en	hi	bn	ta	macs_M	bytes	D	train_loss	sec	vram_mb	set	note
+a_conv_0	0	2000	0.3550	0.3491	0.3948	0.3752	0.3007	121.4	158422	160	1.037	597	1362	mixer=conv opt=adam lr=2e-3 lrL=3e-3	architecture
+a_conv_1	0	2000	0.1999	0.2242	0.2385	0.2110	0.1258	121.4	158422	160	0.566	597	1362	mixer=conv opt=adam lr=2e-3 lrL=1e-2	architecture
+a_conv_2	0	2000	0.1410	0.1676	0.1583	0.1222	0.1157	121.4	158422	160	0.365	597	1362	mixer=conv opt=adam lr=2e-3 lrL=3e-2	architecture
+a_attn_0	0	2000	0.2726	0.2018	0.3413	0.3490	0.1983	116.0	135526	112	0.906	690	1361	mixer=attn opt=adam lr=2e-3 lrL=3e-3	architecture
+a_attn_1	0	2000	0.1509	0.1363	0.2029	0.1762	0.0880	116.0	135526	112	0.473	689	1361	mixer=attn opt=adam lr=2e-3 lrL=1e-2	architecture
+a_attn_2	0	2000	0.1002	0.0629	0.1567	0.1252	0.0561	116.0	135526	112	0.338	687	1361	mixer=attn opt=adam lr=2e-3 lrL=3e-2	architecture
+a_linattn_0	0	2000	0.2975	0.1877	0.3344	0.3908	0.2771	113.9	135526	112	1.004	634	1360	mixer=linattn opt=adam lr=2e-3 lrL=3e-3	architecture
+a_linattn_1	0	2000	0.1960	0.1527	0.2216	0.2424	0.1673	113.9	135526	112	0.615	633	1360	mixer=linattn opt=adam lr=2e-3 lrL=1e-2	architecture
+a_linattn_2	0	2000	0.1576	0.0916	0.1863	0.2134	0.1391	113.9	135526	112	0.501	633	1360	mixer=linattn opt=adam lr=2e-3 lrL=3e-2	architecture
+a_retnet_0	0	2000	0.2943	0.2357	0.3353	0.3550	0.2511	116.0	135526	112	0.952	676	1361	mixer=retnet opt=adam lr=2e-3 lrL=3e-3	architecture
+a_retnet_1	0	2000	0.1480	0.1281	0.2052	0.1749	0.0837	116.0	135526	112	0.475	677	1361	mixer=retnet opt=adam lr=2e-3 lrL=1e-2	architecture
+a_retnet_2	0	2000	0.0975	0.0792	0.1359	0.1043	0.0706	116.0	135526	112	0.298	677	1361	mixer=retnet opt=adam lr=2e-3 lrL=3e-2	architecture
+a_bdh_0	0	2000	0.5219	0.4572	0.5183	0.6068	0.5054	108.8	68086	64	1.459	675	1354	mixer=bdh opt=adam lr=2e-3 lrL=3e-3	architecture
+a_bdh_1	0	2000	0.3486	0.2907	0.3537	0.4182	0.3318	108.8	68086	64	0.898	675	1354	mixer=bdh opt=adam lr=2e-3 lrL=1e-2	architecture
+a_bdh_2	0	2000	0.2511	0.1918	0.2807	0.2919	0.2400	108.8	68086	64	0.602	675	1354	mixer=bdh opt=adam lr=2e-3 lrL=3e-2	architecture
+a_moe_0	0	2000	0.3207	0.2866	0.3867	0.4119	0.1976	121.4	365782	160	1.082	712	1386	mixer=moe opt=adam lr=2e-3 lrL=3e-3	architecture
+a_moe_1	0	2000	0.2005	0.2315	0.2487	0.2051	0.1167	121.4	365782	160	0.589	712	1386	mixer=moe opt=adam lr=2e-3 lrL=1e-2	architecture
+a_moe_2	0	2000	0.1110	0.1235	0.1439	0.1061	0.0707	121.4	365782	160	0.318	712	1385	mixer=moe opt=adam lr=2e-3 lrL=3e-2	architecture
+a_retnet_2	1	2000	0.0954	0.0745	0.1385	0.1024	0.0664	116.0	135526	112	0.288	671	1360	mixer=retnet opt=adam lr=2e-3 lrL=3e-2	noise floor
+a_retnet_2	2	2000	0.0838	0.0647	0.1278	0.0998	0.0428	116.0	135526	112	0.239	676	1361	mixer=retnet opt=adam lr=2e-3 lrL=3e-2	noise floor
+a_retnet_2	3	2000	0.0967	0.0830	0.1384	0.1111	0.0544	116.0	135526	112	0.276	674	1364	mixer=retnet opt=adam lr=2e-3 lrL=3e-2	noise floor
+a_retnet_2	4	2000	0.0830	0.0707	0.1230	0.0929	0.0456	116.0	135526	112	0.255	676	1360	mixer=retnet opt=adam lr=2e-3 lrL=3e-2	noise floor
+o_retnet_adamw_0	0	2000	0.3124	0.2563	0.3582	0.3691	0.2659	116.0	135526	112	0.985	678	1361	mixer=retnet opt=adamw lr=2e-3 lrL=3e-3	optimizer
+o_retnet_adamw_1	0	2000	0.1156	0.0801	0.1824	0.1477	0.0523	116.0	135526	112	0.415	678	1361	mixer=retnet opt=adamw lr=2e-3 lrL=1e-2	optimizer
+o_retnet_adamw_2	0	2000	0.0693	0.0512	0.1042	0.0797	0.0423	116.0	135526	112	0.225	677	1361	mixer=retnet opt=adamw lr=2e-3 lrL=3e-2	optimizer
+o_retnet_sgd_0	0	2000	0.5151	0.4630	0.5641	0.5614	0.4717	116.0	135526	112	1.672	673	1361	mixer=retnet opt=sgd lr=2e-3 lrL=3e-3	optimizer
+o_retnet_sgd_1	0	2000	0.3569	0.3145	0.3902	0.4177	0.3053	116.0	135526	112	1.175	673	1361	mixer=retnet opt=sgd lr=2e-3 lrL=1e-2	optimizer
+o_retnet_sgd_2	0	2000	0.2111	0.1637	0.2761	0.2493	0.1552	116.0	135526	112	0.684	674	1361	mixer=retnet opt=sgd lr=2e-3 lrL=3e-2	optimizer
+o_retnet_muon_0	0	2000	0.2691	0.1864	0.3233	0.3346	0.2321	116.0	135526	112	0.911	711	1361	mixer=retnet opt=muon lr=2e-3 lrL=3e-3	optimizer
+a_conv_3	0	2000	0.0819	0.0811	0.1095	0.0805	0.0566	121.4	158422	160	0.232	592	1362	mixer=conv opt=adam lr=2e-3 lrL=1e-1	architecture
+a_attn_3	0	2000	0.1543	0.1205	0.1987	0.1927	0.1054	116.0	135526	112	0.510	686	1361	mixer=attn opt=adam lr=2e-3 lrL=1e-1	architecture
+a_linattn_3	0	2000	0.1556	0.0853	0.1759	0.2135	0.1477	113.9	135526	112	0.530	632	1360	mixer=linattn opt=adam lr=2e-3 lrL=1e-1	architecture
+a_retnet_3	0	2000	0.0679	0.0443	0.1120	0.0769	0.0385	116.0	135526	112	0.238	677	1361	mixer=retnet opt=adam lr=2e-3 lrL=1e-1	architecture
+a_bdh_3	0	2000	0.2073	0.1215	0.2122	0.2632	0.2321	108.8	68086	64	0.465	674	1354	mixer=bdh opt=adam lr=2e-3 lrL=1e-1	architecture
+a_moe_3	0	2000	0.0835	0.0970	0.1143	0.0710	0.0518	121.4	365782	160	0.239	800	1385	mixer=moe opt=adam lr=2e-3 lrL=1e-1	architecture

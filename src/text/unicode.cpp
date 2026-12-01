@@ -1,0 +1,167 @@
+#include "text/unicode.h"
+
+#include <algorithm>
+#include <cstdint>
+#include <iterator>
+
+namespace binnocr {
+namespace {
+
+struct Decomp { uint32_t cp, a, b; int composable; };
+struct Ccc { uint32_t cp; int ccc; };
+struct Range { uint32_t lo, hi; };
+#include "text/nfc_tables.inc"
+
+const Decomp* find_decomp(uint32_t c) {
+  auto it = std::lower_bound(std::begin(kDecomp), std::end(kDecomp), c,
+                             [](const Decomp& d, uint32_t v) { return d.cp < v; });
+  return it != std::end(kDecomp) && it->cp == c ? it : nullptr;
+}
+
+int ccc(uint32_t c) {
+  auto it = std::lower_bound(std::begin(kCcc), std::end(kCcc), c,
+                             [](const Ccc& d, uint32_t v) { return d.cp < v; });
+  return it != std::end(kCcc) && it->cp == c ? it->ccc : 0;
+}
+
+bool is_mark(uint32_t c) {
+  auto it = std::upper_bound(std::begin(kMarks), std::end(kMarks), c,
+                             [](uint32_t v, const Range& r) { return v < r.lo; });
+  return it != std::begin(kMarks) && c <= std::prev(it)->hi;
+}
+
+void decompose(uint32_t c, std::u32string& out) {
+  if (const Decomp* d = find_decomp(c)) {
+    decompose(d->a, out);
+    if (d->b) decompose(d->b, out);
+  } else {
+    out.push_back(c);
+  }
+}
+
+// Sorted (a, b) -> composed table, built once.
+struct Pair { uint32_t a, b, cp; };
+const std::vector<Pair>& pairs() {
+  static const std::vector<Pair> v = [] {
+    std::vector<Pair> p;
+    for (const Decomp& d : kDecomp)
+      if (d.composable) p.push_back({d.a, d.b, d.cp});
+    std::sort(p.begin(), p.end(),
+              [](const Pair& x, const Pair& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+    return p;
+  }();
+  return v;
+}
+
+uint32_t compose(uint32_t a, uint32_t b) {
+  const auto& p = pairs();
+  auto it = std::lower_bound(p.begin(), p.end(), Pair{a, b, 0},
+                             [](const Pair& x, const Pair& y) { return x.a != y.a ? x.a < y.a : x.b < y.b; });
+  return it != p.end() && it->a == a && it->b == b ? it->cp : 0;
+}
+
+bool is_virama(uint32_t c) {
+  switch (c) {
+    case 0x94D: case 0x9CD: case 0xA4D: case 0xACD: case 0xB4D:
+    case 0xC4D: case 0xCCD: case 0xD4D: return true;  // Tamil pulli (0xBCD) does not stack
+    default: return false;
+  }
+}
+
+bool is_indic_letter(uint32_t c) { return c >= 0x900 && c <= 0xDFF && !is_mark(c); }
+bool is_space(uint32_t c) { return c == ' ' || (c >= 9 && c <= 13) || c == 0xA0; }
+
+}  // namespace
+
+std::u32string decode_utf8(std::string_view s) {
+  std::u32string out;
+  for (size_t i = 0; i < s.size();) {
+    const auto b = static_cast<unsigned char>(s[i]);
+    const int n = b < 0x80 ? 1 : (b >> 5) == 6 ? 2 : (b >> 4) == 14 ? 3 : (b >> 3) == 30 ? 4 : 0;
+    bool ok = n > 0 && i + n <= s.size();
+    uint32_t c = n <= 1 ? b : b & (0xFFu >> (n + 1));
+    for (int k = 1; ok && k < n; ++k) {
+      const auto x = static_cast<unsigned char>(s[i + k]);
+      ok = (x >> 6) == 2;
+      c = (c << 6) | (x & 0x3F);
+    }
+    static constexpr uint32_t kMin[] = {0, 0, 0x80, 0x800, 0x10000};
+    ok = ok && c >= kMin[n] && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF);
+    out.push_back(ok ? c : 0xFFFD);
+    i += ok ? n : 1;
+  }
+  return out;
+}
+
+std::string encode_utf8(std::u32string_view s) {
+  std::string o;
+  for (uint32_t c : s) {
+    if (c < 0x80) {
+      o += char(c);
+    } else if (c < 0x800) {
+      o += char(0xC0 | c >> 6); o += char(0x80 | (c & 63));
+    } else if (c < 0x10000) {
+      o += char(0xE0 | c >> 12); o += char(0x80 | (c >> 6 & 63)); o += char(0x80 | (c & 63));
+    } else {
+      o += char(0xF0 | c >> 18); o += char(0x80 | (c >> 12 & 63));
+      o += char(0x80 | (c >> 6 & 63)); o += char(0x80 | (c & 63));
+    }
+  }
+  return o;
+}
+
+std::u32string nfc(std::u32string_view s) {
+  std::u32string d;
+  for (uint32_t c : s) decompose(c, d);
+  for (size_t i = 0; i < d.size();) {  // canonical ordering
+    if (!ccc(d[i])) { ++i; continue; }
+    size_t j = i;
+    while (j < d.size() && ccc(d[j])) ++j;
+    std::stable_sort(d.begin() + i, d.begin() + j, [](uint32_t a, uint32_t b) { return ccc(a) < ccc(b); });
+    i = j;
+  }
+  std::u32string out;
+  size_t starter = SIZE_MAX;
+  int last = 0;
+  for (uint32_t c : d) {
+    const int k = ccc(c);
+    if (starter != SIZE_MAX) {
+      const bool adjacent = out.size() == starter + 1;
+      const bool blocked = !adjacent && (last >= k);
+      if (!blocked)
+        if (uint32_t m = compose(out[starter], c)) { out[starter] = m; continue; }
+    }
+    if (k == 0) starter = out.size();
+    last = k;
+    out.push_back(c);
+  }
+  return out;
+}
+
+std::u32string squeeze_space(std::u32string_view s) {
+  std::u32string o;
+  for (uint32_t c : s) {
+    if (!is_space(c)) o.push_back(c);
+    else if (!o.empty() && o.back() != ' ') o.push_back(' ');
+  }
+  if (!o.empty() && o.back() == ' ') o.pop_back();
+  return o;
+}
+
+std::vector<std::u32string> clusters(std::u32string_view s) {
+  std::vector<std::u32string> v;
+  for (uint32_t c : s) {
+    bool join = false;
+    if (!v.empty()) {
+      const std::u32string& p = v.back();
+      const bool joiner = c == 0x200C || c == 0x200D;
+      uint32_t last = p.back();
+      if (last == 0x200D && p.size() > 1) last = p[p.size() - 2];  // virama + ZWJ still joins
+      join = !is_space(p.back()) && (is_mark(c) || joiner || (is_virama(last) && is_indic_letter(c)));
+    }
+    if (join) v.back().push_back(c); else v.emplace_back(1, c);
+  }
+  return v;
+}
+
+}  // namespace binnocr
