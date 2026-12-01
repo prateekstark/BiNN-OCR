@@ -736,19 +736,29 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
     res.tokens = static_cast<int>(out_toks.size());
     res.avg_conf = res.tokens > 0 ? best.prob_sum / static_cast<float>(res.tokens) : 0.f;
     res.latex = detokenize_latex(out_toks);
-    // Sanitize invalid single-letter LaTeX commands (e.g. "\x" -> "x" on noisy vintage scans)
+    // Sanitize invalid LaTeX backslash noise on degraded scans (e.g. "\x" -> " x", "\+" -> "+", "\2" -> "2", "\\tan" -> "\tan")
     {
         std::string clean;
-        clean.reserve(res.latex.size());
+        clean.reserve(res.latex.size() + 8);
         const size_t n = res.latex.size();
         for (size_t i = 0; i < n; ++i) {
-            if (res.latex[i] == '\\' && i + 1 < n && std::isalpha(static_cast<unsigned char>(res.latex[i + 1]))) {
-                const bool single_alpha = (i + 2 >= n || !std::isalpha(static_cast<unsigned char>(res.latex[i + 2])));
+            if (res.latex[i] == '\\' && i + 1 < n) {
                 const char c = res.latex[i + 1];
-                if (single_alpha && c != 'P' && c != 'S' && c != 'L' && c != 'O') {
+                // Invalid escaped digits or operators ("\+","\-","\=","\*","\0".."9")
+                if ((c >= '0' && c <= '9') || c == '+' || c == '-' || c == '=' || c == '*') {
                     clean.push_back(c);
                     ++i;
                     continue;
+                }
+                // Invalid single-letter commands ("\x" -> "x", inserting space if preceded by a letter like "\log")
+                if (std::isalpha(static_cast<unsigned char>(c))) {
+                    const bool single_alpha = (i + 2 >= n || !std::isalpha(static_cast<unsigned char>(res.latex[i + 2])));
+                    if (single_alpha && c != 'P' && c != 'S' && c != 'L' && c != 'O') {
+                        if (!clean.empty() && std::isalpha(static_cast<unsigned char>(clean.back()))) clean.push_back(' ');
+                        clean.push_back(c);
+                        ++i;
+                        continue;
+                    }
                 }
             }
             clean.push_back(res.latex[i]);

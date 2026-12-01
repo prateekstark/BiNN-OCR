@@ -132,7 +132,7 @@ Open **`http://127.0.0.1:8080`** in your browser to drag-and-drop PDFs or phone 
 All 1-bit models are trained in PyTorch with Straight-Through Estimator (STE) binarization (`W1A8` / `W1A1`) and post-trained with **GRPO (Group Relative Policy Optimization)** on exact discrete OCR/LaTeX rewards:
 
 - **13-Lang Recognizer GRPO** ([`research/train_grpo_balanced.py`](research/train_grpo_balanced.py)): Balanced 4-domain rollouts (`G=8`, `R = -CER + 0.30 * ExactMatch`, frozen BN + KL anchor) pushed `val13` CER down to **`5.29%`**, `old_scans_val` EM to **`75.2%`**, and `Mozhi` 6-lang mean to **`90.14%`**.
-- **Vision-to-LaTeX GRPO** ([`research/train_grpo_math.py`](research/train_grpo_math.py)): Direct autoregressive LaTeX rollouts (`R = -CER + 0.45 * canon_EM - 0.30 * RepLoop`) cut `math_val` CER from `6.14% → 5.59%` (`cEM 61.9%`, `0` repetition loops).
+- **Vision-to-LaTeX GRPO + SFT Anchor** ([`colab/phase3b_bimath_grpo.ipynb`](colab/phase3b_bimath_grpo.ipynb) / [`research/train_grpo_math.py`](research/train_grpo_math.py)): Direct autoregressive LaTeX rollouts (`G=8`, `R = -CER + 0.45 * canon_EM - 0.30 * RepLoop`) + `0.15×` SFT anchor over `2,500` steps on Colab T4 lifted held-out `clean_val` cEM from `58.5% → 65.0%` (`+6.5%`) and cut degraded `scan_val` CER by `3.4×` (`36.46% → 10.74%`, cEM `27.0% → 53.0%`).
 - **Export to `.binn`**:
   - Recognizer: `python train/export_rec.py <ckpt.pt> models/rec.binn`
   - Math Transformer: `python train/export_math.py <ckpt.pt> models/math_1bit.binn`
