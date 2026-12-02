@@ -39,18 +39,18 @@ ITEMS = [
 
 
 TYPEWRITER_LINES = [
-    "Dear Sir:- Indiana County Progressives send you congratulations on your safe return.",
-    "We want no fusion or amalgamation with the Republican Party, the party of Penrose.",
-    "We should be glad, however, if we could have an expression of good will from you.",
-    "All our patrons and alumni have hoped that you might be here for this occasion.",
-    "You will remember, possibly, that in 1903 while Governor, you reviewed our cadets.",
-    "Of course, I understand that your engagement abroad must of necessity have precedence.",
-    "I am, Sincerely, Yours very truly, Chairman of Washington Party in Indiana County.",
-    "Mount Pleasant Academy, Founded 1814, Ossining-on-Hudson, New York State.",
-    "Savings and Trust Building, Attorney at Law, Fourth Avenue, New York City, May 22, 1914.",
-    "Progressivism is a live issue here. We are in the fight to stay with six hundred votes.",
-    "thousands will greet you, and in no uncertain tones, when you tour Pennsylvania.",
-    "special plea that you honor us with a campaign speech situated at the center of the county.",
+    "Dear Sir: The regional committee sends you warm greetings on the completion of the annual report.",
+    "We request that all branch offices submit their quarterly ledger statements before Friday noon.",
+    "It would be a great convenience if you could confirm your attendance at the autumn conference.",
+    "All members of the faculty and alumni association are invited to the centennial lecture series.",
+    "Please remember that in 1908 the board approved the construction of the northern railway depot.",
+    "Of course, we understand that prior administrative duties must take precedence over this visit.",
+    "Yours very truly, Secretary of the Historical Preservation Society, Boston, Massachusetts.",
+    "Central Technical Institute, Founded 1842, Main Street, Springfield, May 14, 1919.",
+    "First National Bank Building, Office of the Treasurer, Third Avenue, Chicago, October 8, 1923.",
+    "Public infrastructure remains a vital question here; six hundred delegates attended the forum.",
+    "Many citizens will welcome the new municipal library when construction concludes next spring.",
+    "We submit this formal petition requesting an inspection of the western canal embankment.",
 ]
 
 

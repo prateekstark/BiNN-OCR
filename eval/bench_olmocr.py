@@ -224,6 +224,7 @@ def parse_with_ocria(pdf_path: str, out_path: str) -> tuple[str, float]:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pdfs-per-cat", type=int, default=12)
+    ap.add_argument("--offset", type=int, default=0)
     ap.add_argument("--model", default="best.binn")
     ap.add_argument("--skip-ocria", action="store_true")
     ap.add_argument("--cats", default="")
@@ -242,7 +243,7 @@ def main():
         by_pdf = collections.defaultdict(list)
         for r in rows:
             by_pdf[r["pdf"]].append(r)
-        pdfs = sorted(by_pdf.keys())[:args.pdfs_per_cat]
+        pdfs = sorted(by_pdf.keys())[args.offset:args.offset + args.pdfs_per_cat]
 
         b_pass = b_tot = o_pass = o_tot = 0
         with tempfile.TemporaryDirectory() as td:

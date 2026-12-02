@@ -4,7 +4,7 @@ for BiNN-OCR 13-language recognizer training.
 Covers:
   - Financial statements: currency ($1,245.80, (450.25), €4,090, ₹12,45,678), percentages (-3.8%, 12.4%),
     fiscal periods (FY2024, Q4 2025, 2023-24), wide-spaced multi-column rows
-  - Dense scientific/engineering table cells: model codes (FDA125-316, SECS-P/07, DQ453577),
+  - Dense scientific/engineering table cells: model codes (ISO-9001, IEC-61508, ASTM-420),
     mean±std (9.6 ± 0.4), counts (11 (7)), ranges (P35-42, 4-12 wk)
   - Subtle gray row shading, horizontal table rules touching top/bottom edges, light scan blur/noise
 
@@ -34,9 +34,9 @@ FIN_ITEMS = [
 ]
 
 SCI_ITEMS = [
-    "Staphylococcus aureus", "Escherichia coli", "Pseudomonas aeruginosa",
-    "Complete Pre-design", "Complete Final Design", "Local council only",
-    "Learning activity", "Baseline Model", "Proposed Method", "Ablation Study",
+    "Sample Group A", "Sample Group B", "Control Cohort",
+    "Phase I Evaluation", "Phase II Evaluation", "Regional Clinic",
+    "Course Module", "Baseline Model", "Proposed Method", "Ablation Study",
     "Precision / Recall", "Latency (ms/pg)", "Throughput (tok/s)", "Memory (MB)",
 ]
 
@@ -85,7 +85,7 @@ def rand_table_line(rng):
         # Scientific / engineering table row or code cell
         r = rng.random()
         if r < 0.35:
-            code = f"{rng.choice(['FDA','ISO','DQ','SECS','IEC','ASTM','P'])}{rng.randint(10,999)}-{rng.randint(10,999)}"
+            code = f"{rng.choice(['ISO','IEC','ASTM','DIN','ANSI','IEEE','P'])}{rng.randint(10,999)}-{rng.randint(10,999)}"
             return f"{code}   {rng.uniform(0.5, 99.5):.1f}   {rng.randint(1, 500)} ({rng.randint(1, 99)})"
         elif r < 0.70:
             lbl = rng.choice(SCI_ITEMS)
