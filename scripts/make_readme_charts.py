@@ -21,7 +21,7 @@ def make_pareto():
     ax.set_facecolor("#1e293b")
 
     models = [
-        ("BiNN-OCR (1-bit C++20 CPU)\n140-PDF slice (blind: 36.5)", 2.82, 45.3, "#38bdf8", 280, (14, 14), True),
+        ("BiNN-OCR (1-bit C++20 CPU)\n140-PDF slice (blind: 36.5)", 2.82, 45.3, "#38bdf8", 280, (0, 42), True),
         ("OCRia-nano-1 (full suite)", 30.0, 52.7, "#a78bfa", 150, (12, -16), False),
         ("GOT-OCR 2.0 (580M, full)", 1400.0, 48.3, "#f87171", 150, (-135, -18), False),
         ("Marker v1.6.2 (full)", 1500.0, 59.4, "#fbbf24", 150, (-105, 14), False),
