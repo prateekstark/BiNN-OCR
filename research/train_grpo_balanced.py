@@ -84,6 +84,8 @@ def main():
     ap.add_argument("--bs", type=int, default=16)
     ap.add_argument("--G", type=int, default=8)
     ap.add_argument("--kl-beta", type=float, default=0.08)
+    ap.add_argument("--weights", default="0.40,0.25,0.25,0.10",
+                    help="Comma weights for old_scans_train,mozhi_train,train13_v2,fin_tables_train")
     args = ap.parse_args()
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -100,11 +102,13 @@ def main():
     ref_net.eval()
 
     # Load all 4 balanced training splits + both held-out val splits
+    ws = [float(w) for w in args.weights.split(",")]
+    assert len(ws) == 4, "--weights must have 4 comma-separated floats"
     splits = [
-        ("old_scans_train", 0.40, *load13("old_scans_train")[:3]),
-        ("mozhi_train",     0.25, *load13("mozhi_train")[:3]),
-        ("train13_v2",      0.25, *load13("train13_v2")[:3]),
-        ("fin_tables_train",0.10, *load13("fin_tables_train")[:3]),
+        ("old_scans_train", ws[0], *load13("old_scans_train")[:3]),
+        ("mozhi_train",     ws[1], *load13("mozhi_train")[:3]),
+        ("train13_v2",      ws[2], *load13("train13_v2")[:3]),
+        ("fin_tables_train",ws[3], *load13("fin_tables_train")[:3]),
     ]
     probs_sp = np.array([s[1] for s in splits], dtype=np.float64)
     probs_sp /= probs_sp.sum()
@@ -142,7 +146,7 @@ def main():
         sp_idx = int(rng.choice(len(splits), p=probs_sp))
         sp_name, _, P, O, T_txt = splits[sp_idx]
         ids = rng.integers(0, len(T_txt), size=args.bs)
-        aug = "strong" if (sp_name in ("old_scans_train", "train13_v2") and rng.random() < 0.25) else "mild"
+        aug = "strong" if (sp_name in ("old_scans_train", "fin_tables_train", "train13_v2") and rng.random() < 0.25) else "mild"
         x, w = make_batch(ids, P, O, dev, aug_mode=aug)
         valid_t = (w // 4).clamp_min(1)
 

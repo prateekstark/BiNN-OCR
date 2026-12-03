@@ -771,7 +771,8 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
 bool is_likely_math_line(const std::string& ocr_text, int box_w, int box_h, float median_line_h) {
     if (box_w <= 0 || box_h <= 0) return false;
     const bool tall = (median_line_h > 4.f && static_cast<float>(box_h) > 1.45f * median_line_h);
-    int math_ops = 0, uni_math = 0, has_eq = 0, alpha_words = 0, cur_word = 0, non_space = 0;
+    int math_ops = 0, rule_chars = 0, uni_math = 0, has_eq = 0;
+    int alpha_words = 0, cur_word = 0, non_space = 0, digits = 0, letters = 0;
 
     size_t i = 0, n = ocr_text.size();
     while (i < n) {
@@ -786,13 +787,18 @@ bool is_likely_math_line(const std::string& ocr_text, int box_w, int box_h, floa
             ++non_space;
             if (std::isalpha(c)) {
                 ++cur_word;
+                ++letters;
             } else {
                 if (cur_word >= 4) ++alpha_words;
                 cur_word = 0;
-                if (c == '=') { ++math_ops; ++has_eq; }
-                else if (c == '+' || c == '-' || c == '^' || c == '_' ||
-                         c == '<' || c == '>' || c == '/' || c == '\\' ||
-                         c == '{' || c == '}' || c == '|' || c == '~') {
+                if (std::isdigit(c)) {
+                    ++digits;
+                } else if (c == '=') {
+                    ++math_ops; ++has_eq; ++rule_chars;
+                } else if (c == '-' || c == '~' || c == '_') {
+                    ++math_ops; ++rule_chars;
+                } else if (c == '+' || c == '^' || c == '<' || c == '>' ||
+                           c == '/' || c == '\\' || c == '{' || c == '}' || c == '|') {
                     ++math_ops;
                 }
             }
@@ -828,7 +834,10 @@ bool is_likely_math_line(const std::string& ocr_text, int box_w, int box_h, floa
         }
     }
     if (cur_word >= 4) ++alpha_words;
-    if (tall && alpha_words <= 2) return true;
+    // Reject pure punctuation/border/rule fragments (e.g. "-----", "-=-=-", "~ r----~~") with no math symbols
+    if ((digits + letters + uni_math) == 0) return false;
+    if (rule_chars >= 4 && rule_chars * 2 > non_space && uni_math == 0) return false;
+    if (tall && alpha_words <= 2 && (digits + math_ops + uni_math >= 1 || letters >= 2)) return true;
     if (uni_math >= 1 && alpha_words <= 2 && non_space >= 2) return true;
     if (has_eq >= 1 && alpha_words <= 1 && non_space >= 3) return true;
     if (non_space >= 4 && math_ops >= 2 && alpha_words <= 1 &&

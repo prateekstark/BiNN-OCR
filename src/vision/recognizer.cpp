@@ -889,7 +889,8 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
                 if (is_dg(cp)) {
                     bool embedded = (is_lo(pv) && is_lo(nx)) ||
                                     (is_lo(pv) && is_lo(pv2) && (is_sep(nx) || is_dg(nx))) ||
-                                    (is_sep(pv) && is_lo(nx) && is_lo(nx2));
+                                    (is_sep(pv) && is_lo(nx) && is_lo(nx2)) ||
+                                    (is_hi(pv) && is_lo(nx) && is_lo(nx2));
                     if (embedded) {
                         int best_lc = -1;
                         float best_lv = -1e30f;

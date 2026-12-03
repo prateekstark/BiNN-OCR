@@ -51,8 +51,12 @@ def find_fonts():
                  "/usr/share/fonts/truetype/freefont", "/usr/share/fonts/truetype/lato",
                  "/usr/share/fonts/truetype/firacode"):
         cands.extend(glob.glob(os.path.join(root, "*.ttf")))
-    reg = [f for f in cands if "Bold" not in f and "Italic" not in f and "Oblique" not in f]
-    bold = [f for f in cands if "Bold" in f and "Italic" not in f]
+    for p in glob.glob("/usr/share/fonts/opentype/urw-base35/*.otf") + glob.glob("/usr/share/fonts/opentype/ebgaramond/*.otf"):
+        bn = os.path.basename(p)
+        if not bn.startswith(("D050", "StandardSymbols", "Z003")):
+            cands.append(p)
+    reg = [f for f in cands if "Bold" not in f and "Italic" not in f and "Oblique" not in f and "BdIta" not in f]
+    bold = [f for f in cands if ("Bold" in f or "Demi" in f) and "Italic" not in f and "BdIta" not in f]
     if not reg:
         reg = cands
     if not bold:
@@ -325,15 +329,19 @@ def make_page(rng, np_rng, reg_fonts, bold_fonts, math_px, math_off, math_H):
 
     line_step = int(round(body_sz * rng.uniform(1.28, 1.55)))
 
-    # 20% of pages: dedicated single-column financial/dense table report page
-    if rng.random() < 0.20:
+    # Choose archetype:
+    #   28%: dedicated financial/scientific/ruled table report (1 or 2 tables + prose)
+    #   22%: vintage scanned book / 1910s typewriter letter (zero math, authentic scan noise & dark border)
+    #   50%: 1/2/3-column academic & scientific paper with display math, headings, headers/footers, tables
+    arch = rng.random()
+    if arch < 0.28:
         cy = y_start
         for _ in range(rng.randint(1, 2)):
             if cy >= y_limit - 90:
                 break
             cy = draw_text_line(draw, masks, margin_x, cy, usable_w,
                                 rng.choice(["Consolidated Statements of Operations", "Balance Sheet Summary ($ in millions)",
-                                            "Quarterly Segment Performance", "Table 2: Financial Highlights"]),
+                                            "Table 1: Assay & Strain Characterization", "Table 2: Financial Highlights"]),
                                 f_head, is_heading=True) + rng.randint(5, 9)
             cy = draw_table(draw, masks, rng, margin_x, cy, usable_w, f_body, f_bold, dense_fin=True)
             if cy < y_limit - 35 and rng.random() < 0.7:
@@ -346,9 +354,10 @@ def make_page(rng, np_rng, reg_fonts, bold_fonts, math_px, math_off, math_H):
         arr = apply_scan_aug(np.asarray(im, dtype=np.uint8), rng, np_rng)
         return arr, masks
 
-    # Choose column count: 1 (35%), 2 (50%), 3 (15%)
+    old_scan_page = (arch < 0.50)
+    # Choose column count: 1 (40%), 2 (45%), 3 (15%)
     r_col = rng.random()
-    n_cols = 1 if r_col < 0.35 else (2 if r_col < 0.85 else 3)
+    n_cols = 1 if (r_col < 0.40 or (old_scan_page and r_col < 0.70)) else (2 if r_col < 0.85 else 3)
     gutter = rng.randint(14, 24) if n_cols > 1 else 0
     col_w = (usable_w - gutter * (n_cols - 1)) // n_cols
 
@@ -360,7 +369,6 @@ def make_page(rng, np_rng, reg_fonts, bold_fonts, math_px, math_off, math_H):
             mark_box(masks, 7, gx0, y_start, gx1, y_limit)
 
     img_arr = np.asarray(im, dtype=np.uint8).copy()
-    # We'll sync draw <-> img_arr when pasting math equations
     line_step = int(round(body_sz * rng.uniform(1.28, 1.55)))
 
     for c in range(n_cols):
@@ -369,20 +377,16 @@ def make_page(rng, np_rng, reg_fonts, bold_fonts, math_px, math_off, math_H):
         while cy < y_limit - line_step - 8:
             ev = rng.random()
             if ev < 0.14 and cy < y_limit - 55:
-                # Section heading
                 cy = draw_text_line(draw, masks, cx, cy, col_w, rng.choice(HEADINGS), f_head, is_heading=True)
                 cy += rng.randint(5, 10)
-            elif ev < 0.34 and cy < y_limit - 55:
-                # Display math equation pasted from real math_train/val!
+            elif (not old_scan_page) and ev < 0.34 and cy < y_limit - 55:
                 img_arr = np.asarray(im, dtype=np.uint8).copy()
                 cy = paste_math_eq(img_arr, masks, math_px, math_off, math_H, rng, cx, cy, col_w)
                 im = Image.fromarray(img_arr, mode="L")
                 draw = ImageDraw.Draw(im)
-            elif ev < 0.48 and n_cols <= 2 and cy < y_limit - 90:
-                # Table
+            elif ev < (0.30 if old_scan_page else 0.50) and n_cols <= 2 and cy < y_limit - 90:
                 cy = draw_table(draw, masks, rng, cx, cy, col_w, f_body, f_bold)
             else:
-                # Paragraph of 3-7 lines
                 n_lines = rng.randint(3, 7)
                 for li in range(n_lines):
                     if cy >= y_limit - line_step:
@@ -395,11 +399,18 @@ def make_page(rng, np_rng, reg_fonts, bold_fonts, math_px, math_off, math_H):
                     cy += line_step
                 cy += rng.randint(4, 9)
 
-    arr = apply_scan_aug(np.asarray(im, dtype=np.uint8), rng, np_rng)
+    arr = np.asarray(im, dtype=np.uint8)
+    # Force stronger scan/speckle/border artifacts on vintage scan archetype
+    if old_scan_page:
+        arr = apply_scan_aug(arr, rng, np_rng)
+        if rng.random() < 0.7:
+            arr = apply_scan_aug(arr, rng, np_rng)
+    else:
+        arr = apply_scan_aug(arr, rng, np_rng)
     return arr, masks
 
 
-def build_split(name, count, seed, reg_fonts, bold_fonts, math_split):
+def build_split(name, count, seed, reg_fonts, bold_fonts, math_split, prefix="pages_multi"):
     rng = random.Random(seed)
     np_rng = np.random.default_rng(seed)
     math_px, math_off, math_H = load_math_bank(math_split)
@@ -410,7 +421,7 @@ def build_split(name, count, seed, reg_fonts, bold_fonts, math_split):
         imgs[i], msks[i] = make_page(rng, np_rng, reg_fonts, bold_fonts, math_px, math_off, math_H)
         if (i + 1) % 100 == 0 or i + 1 == count:
             print(f"  [{name}] {i+1}/{count} pages ({time.time()-t0:.1f}s)", flush=True)
-    out_path = os.path.join(OUT_DIR, f"pages_multi_{name}.npz")
+    out_path = os.path.join(OUT_DIR, f"{prefix}_{name}.npz")
     np.savez_compressed(out_path, img=imgs, mask=msks)
     mb = os.path.getsize(out_path) / (1024 * 1024)
     print(f"Saved {out_path} ({mb:.1f} MB)", flush=True)
@@ -418,13 +429,14 @@ def build_split(name, count, seed, reg_fonts, bold_fonts, math_split):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--n-train", type=int, default=400)
-    ap.add_argument("--n-val", type=int, default=50)
+    ap.add_argument("--n-train", type=int, default=1200)
+    ap.add_argument("--n-val", type=int, default=120)
+    ap.add_argument("--prefix", default="pages_multi_v3")
     a = ap.parse_args()
     reg_fonts, bold_fonts = find_fonts()
     print(f"Found {len(reg_fonts)} regular and {len(bold_fonts)} bold fonts", flush=True)
-    build_split("train", a.n_train, 101, reg_fonts, bold_fonts, "train")
-    build_split("val", a.n_val, 202, reg_fonts, bold_fonts, "val")
+    build_split("train", a.n_train, 1101, reg_fonts, bold_fonts, "train", prefix=a.prefix)
+    build_split("val", a.n_val, 1202, reg_fonts, bold_fonts, "val", prefix=a.prefix)
 
 
 if __name__ == "__main__":

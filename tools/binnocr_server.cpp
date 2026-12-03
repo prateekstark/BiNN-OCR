@@ -531,6 +531,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             //   ch 4+5 (tbl + tgrid): split table rows into clean cells & tag role="table"
             //   ch 6 (math), ch 3 (hf), ch 2 (head): semantic routing & tagging
             std::vector<bool> neural_math;
+            std::vector<bool> neural_table;
             if (page_net && page_net->loaded() && page_net->num_channels() >= 8 && !boxes.empty()) {
                 PageMasks pm = page_net->predict_masks(img);
                 auto split_by_mask_cols = [&](const LineBox& b, int ch, float min_vfrac, int min_gap_px) -> std::vector<LineBox> {
@@ -710,14 +711,18 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         return merged_boxes[a].y0 < merged_boxes[b].y0;
                     return merged_boxes[a].x0 < merged_boxes[b].x0;
                 });
-                boxes.clear(); neural_math.clear();
-                boxes.reserve(ord.size()); neural_math.reserve(ord.size());
+                boxes.clear(); neural_math.clear(); neural_table.clear();
+                boxes.reserve(ord.size()); neural_math.reserve(ord.size()); neural_table.reserve(ord.size());
                 for (size_t idx_o : ord) {
+                    const auto& b_ref = merged_boxes[idx_o];
+                    neural_table.push_back(!merged_math[idx_o] &&
+                                           pm.box_coverage(4, b_ref.x0, b_ref.y0, b_ref.x1, b_ref.y1, img.w, img.h) >= 0.50f);
                     boxes.push_back(std::move(merged_boxes[idx_o]));
                     neural_math.push_back(merged_math[idx_o]);
                 }
             } else {
                 neural_math.assign(boxes.size(), false);
+                neural_table.assign(boxes.size(), false);
             }
             const size_t nl = boxes.size();
             std::vector<DocLine> dlines(nl);
@@ -762,7 +767,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 const bool text_is_math = is_likely_math_line(
                     r.text, static_cast<int>(b.x1 - b.x0), static_cast<int>(b.y1 - b.y0), med_h);
                 const float h_gate = is_math_page ? 1.15f : (is_prose_page ? 1.85f : 1.65f);
-                if (math_rec && math_rec->loaded() && text_is_math &&
+                if (math_rec && math_rec->loaded() && text_is_math && !neural_table[i] &&
                     (neural_math[i] || (b.y1 - b.y0) > h_gate * med_h)) {
                     // Raw 2D grayscale crop directly from page image (no 1D vertical trimming!) so BiMathNet v2
                     // sees full stacked fractions, integrals, sums, and matrices intact.

@@ -1,11 +1,11 @@
 {
-  "model": "best.binn",
+  "model": "rec_retnet_13lang_d256_v9_scans_tables_grpo_sb.binn",
   "per_cat": 8,
   "categories": {
     "text": {
       "n": 8,
-      "token_f1": 71.56036581822738,
-      "norm_sim": 46.99333743226142
+      "token_f1": 72.59259042622435,
+      "norm_sim": 43.47119766526504
     },
     "headings": {
       "n": 0,
@@ -33,7 +33,7 @@
       "norm_sim": 3.069271577877315
     }
   },
-  "mean_token_f1": 45.48868315117727,
-  "mean_norm_sim": 15.294525789126235,
-  "docs_per_sec": 0.4310883200931274
+  "mean_token_f1": 45.66072058584342,
+  "mean_norm_sim": 14.707502494626837,
+  "docs_per_sec": 0.6384925027214289
 }

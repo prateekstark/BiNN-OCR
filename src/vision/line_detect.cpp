@@ -394,6 +394,46 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
         }
     }
 
+    // 2c. Erase long thin horizontal table/header rules (>= max(56, W/5), local vertical span <= 4 px)
+    //     while keeping vertical crossings with real glyph stems/descenders intact.
+    {
+        const int min_hrun = std::max(56, W / 5);
+        std::vector<uint8_t> h_del(static_cast<size_t>(W) * H, 0);
+        for (int y = 0; y < H; ++y) {
+            int x = 0;
+            while (x < W) {
+                if (!ink[y * W + x]) { ++x; continue; }
+                int x0 = x, gap = 0, last_on = x;
+                while (x < W) {
+                    if (ink[y * W + x]) { last_on = x; gap = 0; }
+                    else { ++gap; if (gap > 2) break; }
+                    ++x;
+                }
+                const int rlen = last_on - x0 + 1;
+                if (rlen >= min_hrun) {
+                    int thin_cols = 0;
+                    for (int rx = x0; rx <= last_on; ++rx) {
+                        int up = 0, dn = 0;
+                        while (y - up - 1 >= 0 && up < 5 && ink[(y - up - 1) * W + rx]) ++up;
+                        while (y + dn + 1 < H && dn < 5 && ink[(y + dn + 1) * W + rx]) ++dn;
+                        if (up + 1 + dn <= 4) ++thin_cols;
+                    }
+                    if (thin_cols * 10 >= rlen * 8) {
+                        for (int rx = x0; rx <= last_on; ++rx) {
+                            int up = 0, dn = 0;
+                            while (y - up - 1 >= 0 && up < 5 && ink[(y - up - 1) * W + rx]) ++up;
+                            while (y + dn + 1 < H && dn < 5 && ink[(y + dn + 1) * W + rx]) ++dn;
+                            if (up + 1 + dn <= 4) {
+                                for (int ry = y - up; ry <= y + dn; ++ry) h_del[ry * W + rx] = 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for (size_t k = 0; k < ink.size(); ++k) if (h_del[k]) ink[k] = 0;
+    }
+
     // 3. Horizontal RLSA smearing to merge characters/words into lines without crossing column gutters
     const int smear_x = std::clamp(W / 60, 7, 18);
     std::vector<uint8_t> smeared = ink;

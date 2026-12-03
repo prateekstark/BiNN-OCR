@@ -21,7 +21,7 @@ def make_pareto():
     ax.set_facecolor("#1e293b")
 
     models = [
-        ("BiNN-OCR (1-bit C++20 CPU)\n140-PDF slice (blind: 37.1)", 2.82, 45.8, "#38bdf8", 280, (0, 42), True),
+        ("BiNN-OCR (1-bit C++20 CPU)\n140-PDF slice (blind: 37.1)", 2.83, 46.0, "#38bdf8", 280, (0, 42), True),
         ("OCRia-nano-1 (full suite)", 30.0, 52.7, "#a78bfa", 150, (12, -16), False),
         ("GOT-OCR 2.0 (580M, full)", 1400.0, 48.3, "#f87171", 150, (-135, -18), False),
         ("Marker v1.6.2 (full)", 1500.0, 59.4, "#fbbf24", 150, (-105, 14), False),
@@ -29,8 +29,8 @@ def make_pareto():
         ("olmOCR 2 (7B RLVR, full)", 15000.0, 82.4, "#e2e8f0", 180, (-150, -18), False),
     ]
 
-    px = [2.82, 30.0, 1500.0, 2000.0, 15000.0]
-    py = [45.8, 52.7, 59.4, 61.5, 82.4]
+    px = [2.83, 30.0, 1500.0, 2000.0, 15000.0]
+    py = [46.0, 52.7, 59.4, 61.5, 82.4]
     ax.plot(px, py, linestyle="--", color="#38bdf8", alpha=0.50, linewidth=1.6, zorder=2,
             label="Size-Accuracy Trend (BiNN-OCR: 140-PDF 7-cat slice; others: full 1,403-PDF suite)")
 
@@ -75,16 +75,16 @@ def make_benchmarks():
 
     # Panel 1: olmOCR-bench Dev (PDFs 1-10) vs Blind Unseen (PDFs 11-20)
     cats = ["Headers\nFooters", "Long Tiny\nText", "Multi\nColumn", "Tables", "ArXiv\nMath", "Old\nScans", "Old Scans\nMath"]
-    v_dev = [95.8, 69.9, 75.0, 73.4, 42.5, 22.4, 1.7]
+    v_dev = [95.8, 72.6, 75.0, 75.9, 42.5, 20.7, 1.7]
     v_unseen = [46.5, 84.0, 36.8, 56.6, 10.7, 18.4, 6.8]
     xo = np.arange(len(cats))
     wo = 0.36
-    axes[0].bar(xo - wo/2, v_dev, width=wo, color="#38bdf8", edgecolor="#0f172a", label="Dev Slice (PDFs 1–10: 54.4)")
+    axes[0].bar(xo - wo/2, v_dev, width=wo, color="#38bdf8", edgecolor="#0f172a", label="Dev Slice (PDFs 1–10: 54.9)")
     b_uns = axes[0].bar(xo + wo/2, v_unseen, width=wo, color="#fbbf24", edgecolor="#0f172a", label="Blind Unseen (PDFs 11–20: 37.1)")
     for b, v in zip(b_uns, v_unseen):
         axes[0].text(b.get_x() + b.get_width()/2, v + 1.8, f"{v:.1f}", ha="center", va="bottom",
                      color="#fde68a", fontsize=7.5, fontweight="bold")
-    axes[0].axhline(45.8, color="#34d399", linestyle="--", lw=1.4, label="140-PDF Combined Mean: 45.8")
+    axes[0].axhline(46.0, color="#34d399", linestyle="--", lw=1.4, label="140-PDF Combined Mean: 46.0")
     axes[0].set_xticks(xo)
     axes[0].set_xticklabels(cats, fontsize=7.8)
     axes[0].set_ylim(0, 114)
@@ -94,9 +94,9 @@ def make_benchmarks():
 
     # Panel 2: ParseBench-2 (4-Subset Bag-of-Words Token F1 — self-contained metric)
     pb_cats = ["Financial\nTables", "Text", "Tables", "Dense\nTables", "4-Subset\nMean"]
-    pb_binn = [77.6, 71.6, 63.7, 60.0, 68.2]
+    pb_binn = [77.6, 72.6, 63.7, 60.0, 68.5]
     x = np.arange(len(pb_cats))
-    b1 = axes[1].bar(x, pb_binn, color="#38bdf8", edgecolor="#0f172a", width=0.55, label="BiNN-OCR (2.82 MB, Token F1)")
+    b1 = axes[1].bar(x, pb_binn, color="#38bdf8", edgecolor="#0f172a", width=0.55, label="BiNN-OCR (2.83 MB, Token F1)")
     for b, v in zip(b1, pb_binn):
         axes[1].text(b.get_x() + b.get_width()/2, v + 1.5, f"{v:.1f}", ha="center", va="bottom",
                      color="#f8fafc", fontsize=8.5, fontweight="bold")
@@ -107,13 +107,13 @@ def make_benchmarks():
     axes[1].set_ylabel("Bag-of-Words Token F1 (%)", color="#e2e8f0", fontsize=9.5)
     axes[1].legend(loc="lower right", facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8)
 
-    # Panel 3: Mozhi Real Indic Books (BiNN-OCR 597 KB vs Tesseract ~150 MB — 100% clean train/test split)
-    m_langs = ["Telugu", "Kannada", "Bengali", "Hindi", "4-Lang\nMean", "Malayalam\n(0-shot)", "Tamil\n(0-shot)"]
-    m_binn = [96.1, 95.9, 94.3, 90.4, 94.18, 83.7, 78.0]
-    m_tess = [95.4, 88.7, 91.3, 95.0, 92.60, 97.3, 91.6]
+    # Panel 3: Mozhi Real Indic Books (BiNN-OCR 598 KB vs Tesseract ~150 MB — 100% clean train/test split)
+    m_langs = ["Kannada", "Telugu", "Bengali", "Hindi", "4-Lang\nMean", "Malayalam\n(0-shot)", "Tamil\n(0-shot)"]
+    m_binn = [96.0, 95.6, 94.3, 90.9, 94.20, 83.0, 75.3]
+    m_tess = [88.7, 95.4, 91.3, 95.0, 92.60, 97.3, 91.6]
     xm = np.arange(len(m_langs))
     w = 0.36
-    r1 = axes[2].bar(xm - w/2, m_binn, width=w, color="#34d399", edgecolor="#0f172a", label="BiNN-OCR (597 KB)")
+    r1 = axes[2].bar(xm - w/2, m_binn, width=w, color="#34d399", edgecolor="#0f172a", label="BiNN-OCR (598 KB)")
     axes[2].bar(xm + w/2, m_tess, width=w, color="#64748b", edgecolor="#0f172a", label="Tesseract 5 (~150 MB)")
     for b, v in zip(r1, m_binn):
         axes[2].text(b.get_x() + b.get_width()/2, v + 1.0, f"{v:.1f}", ha="center", va="bottom",
@@ -153,14 +153,14 @@ def make_architecture():
                     arrowprops=dict(arrowstyle="-|>,head_width=0.35,head_length=0.55",
                                     connectionstyle=f"arc3,rad={rad}", color=col, lw=1.7))
 
-    ax.text(50, 49.2, "BiNN-OCR — Pure C++20 / AVX2 1-Bit Document & Math Parser (2.82 MB Total Stack)",
+    ax.text(50, 49.2, "BiNN-OCR — Pure C++20 / AVX2 1-Bit Document & Math Parser (2.83 MB Total Stack)",
             ha="center", va="center", color="#f8fafc", fontsize=13, fontweight="bold")
 
     box(2, 20, 15, 12, "Input Document", "PDF (born-digital\nor scanned) / Photo", fc="#1e293b", ec="#e2e8f0")
     box(23, 33, 22, 11, "Born-Digital Fast Path", "pdftotext -bbox-layout\nUnicode->LaTeX + Sub/Sup\nPUA CMap auto-fallback", fc="#172554", ec="#60a5fa")
-    box(23, 8, 22, 17, "PageNet-Multi (105.9 KB)", "1-Bit Shared-Backbone U-Net\n8 Dense Layout Heads (89.8% IoU):\nTables | H/F | Headings | Gutters\nMath | Core | Lines | Table Grid", fc="#1e1b4b", ec="#a78bfa")
-    box(52, 25, 22, 15, "Rec-RetNet (597.2 KB)", "1-Bit W1A8 CNN + RetNet CTC\n13 Scripts (EN + 12 Indic)\nLogit-Guided Lexicon Rescorer\nGRPO RL Post-Trained", fc="#064e3b", ec="#34d399")
-    box(52, 6, 22, 15, "BiMathNet v2 (2.12 MB)", "1-Bit 2D CNN + 6L Transformer\nD=384, V=512 LaTeX Tokens\nPaper-Norm + Beam Decode\nGRPO + SFT Anchor Post-Trained", fc="#3b0764", ec="#e879f9")
+    box(23, 8, 22, 17, "PageNet-Multi v3 (181.9 KB)", "1-Bit Shared-Backbone U-Net\n8 Dense Layout Heads (88.3% IoU):\nTables (98%) | H/F | Headings\nMath | Core | Lines | Table Grid", fc="#1e1b4b", ec="#a78bfa")
+    box(52, 25, 22, 15, "Rec-RetNet (597.8 KB)", "1-Bit W1A8 CNN + RetNet CTC\n13 Scripts (EN + 12 Indic)\nLogit-Guided Lexicon Rescorer\nGRPO RL Post-Trained", fc="#064e3b", ec="#34d399")
+    box(52, 6, 22, 15, "BiMathNet v2 (2.07 MB)", "1-Bit 2D CNN + 6L Transformer\nD=384, V=512 LaTeX Tokens\nPaper-Norm + Beam Decode\nGRPO + SFT Anchor Post-Trained", fc="#3b0764", ec="#e879f9")
     box(80, 13, 18, 25, "Structure & Emitters", "Multi-Col Gutter Order\nTable Grid & Header Merge\nSoft De-Hyphenation\n\nMarkdown (KaTeX)\nLaTeX (.tex) | JSON", fc="#1e293b", ec="#38bdf8")
 
     arrow(17.5, 29, 22.5, 37.5, "#60a5fa")
