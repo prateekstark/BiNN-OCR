@@ -19,7 +19,7 @@ import torch.nn.functional as F
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 from model import Cfg, Rec
-from train_13lang import load13, edit
+from train_13lang import load13, edit, thermal_guard
 from augment import mild, strong
 from optim import make
 
@@ -127,6 +127,8 @@ def main():
     t0 = time.time()
 
     for st in range(1, args.steps + 1):
+        if st % 50 == 0:
+            thermal_guard()
         net.train()
         for m in net.modules():
             if isinstance(m, torch.nn.modules.batchnorm._BatchNorm):

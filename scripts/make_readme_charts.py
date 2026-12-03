@@ -21,7 +21,7 @@ def make_pareto():
     ax.set_facecolor("#1e293b")
 
     models = [
-        ("BiNN-OCR (1-bit C++20 CPU)\n140-PDF slice (blind: 36.5)", 2.82, 45.3, "#38bdf8", 280, (0, 42), True),
+        ("BiNN-OCR (1-bit C++20 CPU)\n140-PDF slice (blind: 37.1)", 2.82, 45.8, "#38bdf8", 280, (0, 42), True),
         ("OCRia-nano-1 (full suite)", 30.0, 52.7, "#a78bfa", 150, (12, -16), False),
         ("GOT-OCR 2.0 (580M, full)", 1400.0, 48.3, "#f87171", 150, (-135, -18), False),
         ("Marker v1.6.2 (full)", 1500.0, 59.4, "#fbbf24", 150, (-105, 14), False),
@@ -30,7 +30,7 @@ def make_pareto():
     ]
 
     px = [2.82, 30.0, 1500.0, 2000.0, 15000.0]
-    py = [45.3, 52.7, 59.4, 61.5, 82.4]
+    py = [45.8, 52.7, 59.4, 61.5, 82.4]
     ax.plot(px, py, linestyle="--", color="#38bdf8", alpha=0.50, linewidth=1.6, zorder=2,
             label="Size-Accuracy Trend (BiNN-OCR: 140-PDF 7-cat slice; others: full 1,403-PDF suite)")
 
@@ -75,16 +75,16 @@ def make_benchmarks():
 
     # Panel 1: olmOCR-bench Dev (PDFs 1-10) vs Blind Unseen (PDFs 11-20)
     cats = ["Headers\nFooters", "Long Tiny\nText", "Multi\nColumn", "Tables", "ArXiv\nMath", "Old\nScans", "Old Scans\nMath"]
-    v_dev = [95.8, 69.9, 75.0, 73.4, 42.5, 20.7, 1.7]
-    v_unseen = [46.5, 84.0, 36.8, 56.6, 10.7, 14.3, 6.8]
+    v_dev = [95.8, 69.9, 75.0, 73.4, 42.5, 22.4, 1.7]
+    v_unseen = [46.5, 84.0, 36.8, 56.6, 10.7, 18.4, 6.8]
     xo = np.arange(len(cats))
     wo = 0.36
-    axes[0].bar(xo - wo/2, v_dev, width=wo, color="#38bdf8", edgecolor="#0f172a", label="Dev Slice (PDFs 1–10: 54.1)")
-    b_uns = axes[0].bar(xo + wo/2, v_unseen, width=wo, color="#fbbf24", edgecolor="#0f172a", label="Blind Unseen (PDFs 11–20: 36.5)")
+    axes[0].bar(xo - wo/2, v_dev, width=wo, color="#38bdf8", edgecolor="#0f172a", label="Dev Slice (PDFs 1–10: 54.4)")
+    b_uns = axes[0].bar(xo + wo/2, v_unseen, width=wo, color="#fbbf24", edgecolor="#0f172a", label="Blind Unseen (PDFs 11–20: 37.1)")
     for b, v in zip(b_uns, v_unseen):
         axes[0].text(b.get_x() + b.get_width()/2, v + 1.8, f"{v:.1f}", ha="center", va="bottom",
                      color="#fde68a", fontsize=7.5, fontweight="bold")
-    axes[0].axhline(45.3, color="#34d399", linestyle="--", lw=1.4, label="140-PDF Combined Mean: 45.3")
+    axes[0].axhline(45.8, color="#34d399", linestyle="--", lw=1.4, label="140-PDF Combined Mean: 45.8")
     axes[0].set_xticks(xo)
     axes[0].set_xticklabels(cats, fontsize=7.8)
     axes[0].set_ylim(0, 114)
@@ -94,7 +94,7 @@ def make_benchmarks():
 
     # Panel 2: ParseBench-2 (4-Subset Bag-of-Words Token F1 — self-contained metric)
     pb_cats = ["Financial\nTables", "Text", "Tables", "Dense\nTables", "4-Subset\nMean"]
-    pb_binn = [77.6, 71.8, 64.3, 60.0, 68.4]
+    pb_binn = [77.6, 71.6, 63.7, 60.0, 68.2]
     x = np.arange(len(pb_cats))
     b1 = axes[1].bar(x, pb_binn, color="#38bdf8", edgecolor="#0f172a", width=0.55, label="BiNN-OCR (2.82 MB, Token F1)")
     for b, v in zip(b1, pb_binn):
@@ -109,7 +109,7 @@ def make_benchmarks():
 
     # Panel 3: Mozhi Real Indic Books (BiNN-OCR 597 KB vs Tesseract ~150 MB — 100% clean train/test split)
     m_langs = ["Telugu", "Kannada", "Bengali", "Hindi", "4-Lang\nMean", "Malayalam\n(0-shot)", "Tamil\n(0-shot)"]
-    m_binn = [96.4, 95.5, 94.7, 91.2, 94.45, 83.3, 79.9]
+    m_binn = [96.1, 95.9, 94.3, 90.4, 94.18, 83.7, 78.0]
     m_tess = [95.4, 88.7, 91.3, 95.0, 92.60, 97.3, 91.6]
     xm = np.arange(len(m_langs))
     w = 0.36

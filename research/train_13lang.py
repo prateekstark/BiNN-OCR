@@ -4,13 +4,34 @@ Usage:
   ~/anaconda3/envs/starkml/bin/python -u research/train_13lang.py --ckpt research/full/retnet_13lang \
       --steps 40000 --every 2000 --set mixer=retnet opt=adam abits=8 D=128 lr=2e-3 lrL=1e-1
 """
-import argparse, collections, difflib, math, os, time, unicodedata
+import argparse, collections, difflib, math, os, subprocess, time, unicodedata
 import numpy as np, torch, torch.nn.functional as F
 from model import Cfg, Rec, cost
 from augment import mild, strong
 from optim import make
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def gpu_temp():
+    try:
+        out = subprocess.check_output(
+            ["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader"],
+            stderr=subprocess.DEVNULL, timeout=3
+        ).decode().strip()
+        return int(out.splitlines()[0])
+    except Exception:
+        return 0
+
+
+def thermal_guard(hi=93, lo=80):
+    t = gpu_temp()
+    if t >= hi:
+        print(f"  [THERMAL GUARD] GPU {t}C >= {hi}C, cooling to <= {lo}C...", flush=True)
+        while t > lo:
+            time.sleep(8)
+            t = gpu_temp()
+        print(f"  [THERMAL GUARD] Resumed at {t}C", flush=True)
 
 
 def load13(split):
@@ -228,6 +249,8 @@ def main():
 
     net.train()
     for st in range(start, a.steps):
+        if st > start and st % 100 == 0:
+            thermal_guard()
         f = min(1, (st + 1) / 200) * 0.5 * (1 + math.cos(math.pi * st / a.steps)) + 1e-3
         for o, b in zip(opts, base_lr):
             for g, l in zip(o.param_groups, b):
