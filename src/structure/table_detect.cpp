@@ -90,23 +90,27 @@ PageTableSplit extract_page_tables(const std::vector<DocLine>& page_lines, int p
     });
 
     struct Row {
-        float y0 = 1e9f, y1 = -1e9f;
+        float y0 = 1e9f, y1 = -1e9f, avg_h = 0.f;
         std::vector<size_t> idxs;
     };
     std::vector<Row> rows;
     for (size_t idx : order) {
         const auto& l = page_lines[idx];
+        const float lh = std::max(2.f, l.y1 - l.y0);
         const float cy = 0.5f * (l.y0 + l.y1);
         if (!rows.empty()) {
             const float rcy = 0.5f * (rows.back().y0 + rows.back().y1);
-            if (std::abs(cy - rcy) <= 0.45f * med_h) {
+            const float local_h = std::max(4.f, std::min(med_h, 1.35f * rows.back().avg_h));
+            if (std::abs(cy - rcy) <= 0.48f * local_h) {
+                const float n = static_cast<float>(rows.back().idxs.size());
+                rows.back().avg_h = (rows.back().avg_h * n + lh) / (n + 1.f);
                 rows.back().idxs.push_back(idx);
                 rows.back().y0 = std::min(rows.back().y0, l.y0);
                 rows.back().y1 = std::max(rows.back().y1, l.y1);
                 continue;
             }
         }
-        rows.push_back({l.y0, l.y1, {idx}});
+        rows.push_back({l.y0, l.y1, lh, {idx}});
     }
     for (auto& r : rows) {
         std::sort(r.idxs.begin(), r.idxs.end(), [&](size_t a, size_t b) {
@@ -170,30 +174,71 @@ PageTableSplit extract_page_tables(const std::vector<DocLine>& page_lines, int p
                 }
             }
             auto cols = cluster_columns(spans, 0.45f * med_h);
+            // Guard against 2-column papers where an inset table sits next to a continuous prose column:
+            // if the leftmost or rightmost column has long non-numeric lines AND >=3 lines aligned in that
+            // same horizontal column immediately outside [start, end), drop that sibling prose column!
+            auto strip_sibling_prose_col = [&](bool check_right) {
+                if (cols.size() < 3) return;
+                const size_t tc = check_right ? (cols.size() - 1) : 0;
+                const auto [cx0, cx1] = cols[tc];
+                int in_cnt = 0, long_prose = 0, num_cnt = 0;
+                for (size_t k = start; k < end; ++k) {
+                    for (size_t li : rows[k].idxs) {
+                        const auto& pl = page_lines[li];
+                        float lcx = 0.5f * (pl.x0 + pl.x1);
+                        if (lcx >= cx0 - med_h && lcx <= cx1 + med_h) {
+                            ++in_cnt;
+                            if (pl.text.size() >= 24) ++long_prose;
+                            if (has_digit_val(pl.text)) ++num_cnt;
+                        }
+                    }
+                }
+                if (in_cnt < 3 || long_prose * 2 < in_cnt || num_cnt * 4 > in_cnt) return;
+                int out_aligned = 0;
+                for (size_t k = 0; k < rows.size(); ++k) {
+                    if (k >= start && k < end) continue;
+                    for (size_t li : rows[k].idxs) {
+                        const auto& pl = page_lines[li];
+                        if (pl.x0 >= cx0 - 2.0f * med_h && pl.x1 <= cx1 + 2.0f * med_h && pl.text.size() >= 18) {
+                            ++out_aligned;
+                        }
+                    }
+                }
+                if (out_aligned >= 3) {
+                    cols.erase(cols.begin() + static_cast<ptrdiff_t>(tc));
+                }
+            };
+            strip_sibling_prose_col(true);
+            strip_sibling_prose_col(false);
+
             // Allow long row labels in col 0 (financial statements!), while requiring right-side columns
             // to be short/numeric so 2-column prose is NEVER falsely turned into a table.
             int right_cells = 0, short_right = 0, num_right = 0;
-            for (size_t k = start; k < end; ++k) {
-                for (size_t idx_pos = 1; idx_pos < rows[k].idxs.size(); ++idx_pos) {
-                    const auto& txt = page_lines[rows[k].idxs[idx_pos]].text;
-                    ++right_cells;
-                    if (txt.size() <= 24) ++short_right;
-                    if (has_digit_val(txt)) ++num_right;
-                }
-            }
             int math_cells = 0, total_cells = 0;
-            for (size_t k = start; k < end; ++k) {
-                for (size_t li : rows[k].idxs) {
-                    ++total_cells;
-                    const auto& txt = page_lines[li].text;
-                    if (txt.find('\\') != std::string::npos || txt.find('=') != std::string::npos ||
-                        txt.find("_{") != std::string::npos || txt.find("^{") != std::string::npos) {
-                        ++math_cells;
+            if (!cols.empty()) {
+                const float lxov_min = cols.front().first - 1.5f * med_h;
+                const float lxov_max = cols.back().second + 1.5f * med_h;
+                for (size_t k = start; k < end; ++k) {
+                    bool first_kept = true;
+                    for (size_t li : rows[k].idxs) {
+                        const auto& l = page_lines[li];
+                        if (l.x1 < lxov_min || l.x0 > lxov_max) continue;
+                        ++total_cells;
+                        if (l.text.find('\\') != std::string::npos || l.text.find('=') != std::string::npos ||
+                            l.text.find("_{") != std::string::npos || l.text.find("^{") != std::string::npos) {
+                            ++math_cells;
+                        }
+                        if (!first_kept) {
+                            ++right_cells;
+                            if (l.text.size() <= 24) ++short_right;
+                            if (has_digit_val(l.text)) ++num_right;
+                        }
+                        first_kept = false;
                     }
                 }
             }
             const bool is_math_eq_band = (end - start <= 5 && math_cells >= 2 && math_cells * 4 >= total_cells);
-            const bool looks_like_table = !is_math_eq_band && (
+            const bool looks_like_table = !cols.empty() && !is_math_eq_band && (
                 (cols.size() >= 4) ||
                 (cols.size() >= 3 && right_cells > 0 && short_right * 10 >= right_cells * 7) ||
                 (cols.size() == 2 && multi_cnt >= 4 && right_cells > 0 && num_right * 10 >= right_cells * 7));
@@ -201,11 +246,16 @@ PageTableSplit extract_page_tables(const std::vector<DocLine>& page_lines, int p
                 DocBlock tbl;
                 tbl.role = "table";
                 tbl.page_idx = page_idx;
+                std::vector<size_t> cand_line_idxs;
                 for (size_t k = start; k < end; ++k) {
                     std::vector<std::string> grid_row(cols.size());
                     for (size_t li : rows[k].idxs) {
-                        in_table_line[li] = true;
                         const auto& l = page_lines[li];
+                        // Skip lines that fell outside kept columns when a sibling prose column was stripped
+                        const float lxov_min = cols.front().first - 1.5f * med_h;
+                        const float lxov_max = cols.back().second + 1.5f * med_h;
+                        if (l.x1 < lxov_min || l.x0 > lxov_max) continue;
+                        cand_line_idxs.push_back(li);
                         tbl.lines.push_back(l);
                         // Assign to column with maximum horizontal overlap (or closest center)
                         size_t best_c = 0;
@@ -220,9 +270,8 @@ PageTableSplit extract_page_tables(const std::vector<DocLine>& page_lines, int p
                         grid_row[best_c] += l.text;
                     }
                     // Merge wrapped multi-line continuation rows into the preceding row:
-                    // if this row has fewer filled cells than the previous row, every non-empty column
-                    // here is already populated in the previous row, AND the vertical gap is tight
-                    // (<= 0.70 * med_h, single-spaced cell wrap), append directly into the previous row!
+                    // only merge text-only / single-cell wrapped labels so distinct numeric data rows
+                    // in dense tables (where a cell was missed/empty) are never fused together.
                     bool merged_cont = false;
                     if (k > start && !tbl.table_rows.empty()) {
                         const float vgap = rows[k].y0 - rows[k - 1].y1;
@@ -254,10 +303,20 @@ PageTableSplit extract_page_tables(const std::vector<DocLine>& page_lines, int p
                     }
                     if (!merged_cont) tbl.table_rows.push_back(std::move(grid_row));
                 }
-                out.table_y0.push_back(rows[start].y0);
-                out.tables.push_back(std::move(tbl));
-                r = end;
-                continue;
+                // Reject false-positive prose bands that only contain <=1 multi-cell row
+                int grid_multi_rows = 0;
+                for (const auto& gr : tbl.table_rows) {
+                    int row_nn = 0;
+                    for (const auto& cell : gr) if (!cell.empty()) ++row_nn;
+                    if (row_nn >= 2) ++grid_multi_rows;
+                }
+                if (tbl.table_rows.size() >= 2 && grid_multi_rows >= 2) {
+                    for (size_t li : cand_line_idxs) in_table_line[li] = true;
+                    out.table_y0.push_back(rows[start].y0);
+                    out.tables.push_back(std::move(tbl));
+                    r = end;
+                    continue;
+                }
             }
         }
         r = std::max(r + 1, end);

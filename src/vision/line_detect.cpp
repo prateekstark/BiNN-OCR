@@ -323,23 +323,34 @@ float deskew_image(GrayImage& img) {
     return rad;
 }
 
-std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const std::string& page_id) {
-    std::vector<LineBox> result;
-    if (img.w < 16 || img.h < 16) return result;
+namespace {
 
-    // 1. 2x downsample for fast adaptive binarization & morphology
-    const int ds = (img.w >= 1000) ? 2 : 1;
-    const int W = img.w / ds, H = img.h / ds;
+std::vector<LineBox> detect_lines_impl(const GrayImage& img, int rx0, int ry0, int rx1, int ry1,
+                                       int ds, float max_merge_mult, bool table_mode,
+                                       int page_idx, const std::string& page_id) {
+    std::vector<LineBox> result;
+    rx0 = std::clamp(rx0, 0, img.w);
+    ry0 = std::clamp(ry0, 0, img.h);
+    rx1 = std::clamp(rx1, rx0, img.w);
+    ry1 = std::clamp(ry1, ry0, img.h);
+    const int rw = rx1 - rx0, rh = ry1 - ry0;
+    if (rw < 16 || rh < 16) return result;
+
+    // 1. Sample/downsample ROI into working buffer `small`
+    ds = std::max(1, ds);
+    const int W = rw / ds, H = rh / ds;
+    if (W < 8 || H < 8) return result;
     std::vector<uint8_t> small(static_cast<size_t>(W) * H);
     for (int y = 0; y < H; ++y) {
+        const int sy = ry0 + y * ds;
         for (int x = 0; x < W; ++x) {
+            const int sx = rx0 + x * ds;
             if (ds == 2) {
-                // Min-pooling preserves thin 1px serif/Indic strokes during 2x downsampling
-                uint8_t m = std::min(std::min(img.px[(2 * y) * img.w + 2 * x], img.px[(2 * y) * img.w + 2 * x + 1]),
-                                     std::min(img.px[(2 * y + 1) * img.w + 2 * x], img.px[(2 * y + 1) * img.w + 2 * x + 1]));
+                uint8_t m = std::min(std::min(img.px[sy * img.w + sx], img.px[sy * img.w + sx + 1]),
+                                     std::min(img.px[(sy + 1) * img.w + sx], img.px[(sy + 1) * img.w + sx + 1]));
                 small[y * W + x] = m;
             } else {
-                small[y * W + x] = img.px[y * img.w + x];
+                small[y * W + x] = img.px[sy * img.w + sx];
             }
         }
     }
@@ -368,10 +379,11 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
         }
     }
 
-    // 2b. Erase tall vertical rules / paper edges / book-spine shadows (continuous vertical ink runs >= H/8)
-    //     before RLSA & BFS so text lines near a margin or table border never merge into a giant page-tall component!
+    // 2b. Erase tall vertical rules / paper edges / book-spine shadows and record vertical barriers
+    //     so adjacent table cells separated by an erased rule are never re-merged in step 5b.
+    std::vector<std::vector<std::pair<int, int>>> vrule_spans(W);
     {
-        const int min_vrun = std::max(32, H / 14);
+        const int min_vrun = table_mode ? std::max(28, H / 16) : std::max(32, H / 14);
         for (int x = 0; x < W; ++x) {
             int y = 0;
             while (y < H) {
@@ -383,7 +395,7 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
                     ++y;
                 }
                 if (last_on - y0 + 1 >= min_vrun) {
-                    // Erase this vertical edge/rule (and 1px horizontal neighbors so jagged edges fully disconnect)
+                    vrule_spans[x].emplace_back(y0, last_on + 1);
                     for (int ry = y0; ry <= last_on; ++ry) {
                         ink[ry * W + x] = 0;
                         if (x > 0) ink[ry * W + x - 1] = 0;
@@ -397,7 +409,7 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
     // 2c. Erase long thin horizontal table/header rules (>= max(56, W/5), local vertical span <= 4 px)
     //     while keeping vertical crossings with real glyph stems/descenders intact.
     {
-        const int min_hrun = std::max(56, W / 5);
+        const int min_hrun = table_mode ? std::max(40, W / 6) : std::max(56, W / 5);
         std::vector<uint8_t> h_del(static_cast<size_t>(W) * H, 0);
         for (int y = 0; y < H; ++y) {
             int x = 0;
@@ -434,8 +446,8 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
         for (size_t k = 0; k < ink.size(); ++k) if (h_del[k]) ink[k] = 0;
     }
 
-    // 3. Horizontal RLSA smearing to merge characters/words into lines without crossing column gutters
-    const int smear_x = std::clamp(W / 60, 7, 18);
+    // 3. Horizontal RLSA smearing (tighter inside table ROIs so distinct columns stay separate)
+    const int smear_x = table_mode ? std::clamp(W / 100, 4, 11) : std::clamp(W / 60, 7, 18);
     std::vector<uint8_t> smeared = ink;
     for (int y = 0; y < H; ++y) {
         uint8_t* row = smeared.data() + static_cast<size_t>(y) * W;
@@ -482,11 +494,15 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
                 }
             }
             const int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
-            const bool on_lr_border = (x0 <= W * 0.02f || x1 >= W * 0.98f);
-            const bool on_tb_border = (y0 <= H * 0.02f || y1 >= H * 0.98f);
-            if ((on_lr_border || on_tb_border) &&
-                (ink_px > 0.50f * bw * bh || (on_tb_border && bw > W * 0.65f) || bh < 8)) continue;
-            if (bw >= 8 && bh >= 5 && bh <= H / 3 && ink_px >= 12) {
+            if (!table_mode) {
+                const bool on_lr_border = (x0 <= W * 0.02f || x1 >= W * 0.98f);
+                const bool on_tb_border = (y0 <= H * 0.02f || y1 >= H * 0.98f);
+                if ((on_lr_border || on_tb_border) &&
+                    (ink_px > 0.50f * bw * bh || (on_tb_border && bw > W * 0.65f) || bh < 8)) continue;
+            }
+            const int min_bw = table_mode ? 4 : 8;
+            const int min_ink = table_mode ? 8 : 12;
+            if (bw >= min_bw && bh >= 5 && bh <= H / 2 && ink_px >= min_ink) {
                 raw.push_back({x0, y0, x1 + 1, y1 + 1, ink_px});
             }
         }
@@ -501,14 +517,12 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
     std::vector<RawBox> split_boxes;
     for (const auto& b : raw) {
         const int bh = b.y1 - b.y0;
-        if (bh <= static_cast<int>(1.85f * med_h)) {
+        if (bh <= static_cast<int>((table_mode ? 1.45f : 1.85f) * med_h)) {
             split_boxes.push_back(b);
             continue;
         }
-        // Row projection of original ink pixels inside this box (for wide lines, ignore leftmost 12%
-        // so tall handwritten checkmarks/grades in the margin don't bridge or swallow text lines).
         const int bw = b.x1 - b.x0;
-        const int px0 = (bw >= static_cast<int>(6.f * med_h)) ? (b.x0 + bw / 8) : b.x0;
+        const int px0 = (!table_mode && bw >= static_cast<int>(6.f * med_h)) ? (b.x0 + bw / 8) : b.x0;
         std::vector<int> proj(bh, 0);
         int max_p = 1;
         for (int y = b.y0; y < b.y1; ++y) {
@@ -518,31 +532,29 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
             if (cnt > max_p) max_p = cnt;
         }
         int seg_start = -1;
+        const float active_frac = table_mode ? 0.14f : 0.10f;
         for (int r = 0; r <= bh; ++r) {
-            const bool active = (r < bh) && (proj[r] > max_p * 0.10f);
+            const bool active = (r < bh) && (proj[r] > max_p * active_frac);
             if (active && seg_start < 0) seg_start = r;
             else if (!active && seg_start >= 0) {
                 if (r - seg_start >= 5) {
-                    // Trim x0..x1 tightly to ink in this vertical band
                     int tx0 = b.x1, tx1 = b.x0;
                     for (int y = b.y0 + seg_start; y < b.y0 + r; ++y)
                         for (int x = b.x0; x < b.x1; ++x)
                             if (ink[y * W + x]) { tx0 = std::min(tx0, x); tx1 = std::max(tx1, x + 1); }
-                    if (tx1 > tx0 + 6) split_boxes.push_back({tx0, b.y0 + seg_start, tx1, b.y0 + r, b.ink_px});
+                    if (tx1 > tx0 + (table_mode ? 3 : 6)) split_boxes.push_back({tx0, b.y0 + seg_start, tx1, b.y0 + r, b.ink_px});
                 }
                 seg_start = -1;
             }
         }
     }
 
-    // 5b. Merge justified word fragments on the same baseline unless separated by a page-wide vertical gutter
-    // Compute vertical ink density over the middle 85% of the page (ignoring header/page number)
+    // 5b. Merge fragments on the same baseline unless separated by a vertical gutter or erased vertical rule
     std::vector<int> col_ink(W, 0);
     for (int y = H / 14; y < (H * 13) / 14; ++y)
         for (int x = 0; x < W; ++x) col_ink[x] += ink[y * W + x];
-    // A vertical gutter is a column range of width >= max(6, med_h) where col_ink is nearly zero
     std::vector<uint8_t> is_gutter(W, 0);
-    {
+    if (!table_mode) {
         const int min_gw = std::max(6, static_cast<int>(0.85f * med_h));
         int gs = -1;
         for (int x = 0; x <= W; ++x) {
@@ -556,6 +568,27 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
             }
         }
     }
+
+    auto can_merge_h = [&](const RawBox& a, const RawBox& b) -> bool {
+        const float acy = 0.5f * (a.y0 + a.y1), bcy = 0.5f * (b.y0 + b.y1);
+        const float y_ov = std::min(a.y1, b.y1) - std::max(a.y0, b.y0);
+        if (std::abs(acy - bcy) >= 0.52f * med_h || y_ov <= 0.20f * std::min(a.y1 - a.y0, b.y1 - b.y0)) return false;
+        const int gap = std::max(0, std::max(b.x0 - a.x1, a.x0 - b.x1));
+        if (gap > static_cast<int>(max_merge_mult * med_h)) return false;
+        const int gx0 = std::max(0, std::min(a.x1, b.x1));
+        const int gx1 = std::min(W, std::max(a.x0, b.x0));
+        const int uy0 = std::min(a.y0, b.y0), uy1 = std::max(a.y1, b.y1);
+        for (int x = gx0; x < gx1; ++x) {
+            if (is_gutter[x]) return false;
+            if (table_mode) {
+                for (const auto& [vy0, vy1] : vrule_spans[x]) {
+                    if (std::min(uy1, vy1) > std::max(uy0, vy0)) return false;
+                }
+            }
+        }
+        return true;
+    };
+
     std::sort(split_boxes.begin(), split_boxes.end(), [](const RawBox& a, const RawBox& b) {
         const int ca = (a.y0 + a.y1) / 2, cb = (b.y0 + b.y1) / 2;
         if (std::abs(ca - cb) > 4) return ca < cb;
@@ -564,67 +597,38 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
     std::vector<RawBox> merged;
     for (const auto& b : split_boxes) {
         bool did_merge = false;
-        const float bcy = 0.5f * (b.y0 + b.y1);
         for (auto& m : merged) {
-            const float mcy = 0.5f * (m.y0 + m.y1);
-            const float y_ov = std::min(m.y1, b.y1) - std::max(m.y0, b.y0);
-            if (std::abs(mcy - bcy) < 0.52f * med_h && y_ov > 0.20f * std::min(m.y1 - m.y0, b.y1 - b.y0)) {
-                // Symmetric horizontal gap: overlapping or contained sub-boxes have gap == 0 and ALWAYS merge!
-                const int gap = std::max(0, std::max(b.x0 - m.x1, m.x0 - b.x1));
-                if (gap <= static_cast<int>(4.2f * med_h)) {
-                    bool crosses_gutter = false;
-                    const int gx0 = std::max(0, std::min(m.x1, b.x1));
-                    const int gx1 = std::min(W, std::max(m.x0, b.x0));
-                    for (int x = gx0; x < gx1; ++x) {
-                        if (is_gutter[x]) { crosses_gutter = true; break; }
-                    }
-                    if (!crosses_gutter) {
-                        m.x0 = std::min(m.x0, b.x0); m.y0 = std::min(m.y0, b.y0);
-                        m.x1 = std::max(m.x1, b.x1); m.y1 = std::max(m.y1, b.y1);
-                        m.ink_px += b.ink_px;
-                        did_merge = true;
-                        break;
-                    }
-                }
+            if (can_merge_h(m, b)) {
+                m.x0 = std::min(m.x0, b.x0); m.y0 = std::min(m.y0, b.y0);
+                m.x1 = std::max(m.x1, b.x1); m.y1 = std::max(m.y1, b.y1);
+                m.ink_px += b.ink_px;
+                did_merge = true;
+                break;
             }
         }
         if (!did_merge) merged.push_back(b);
     }
-    // Second pass: collapse any boxes that became overlapping/adjacent after pass 1
     bool changed = true;
     while (changed) {
         changed = false;
         for (size_t i = 0; i < merged.size() && !changed; ++i) {
-            const float icy = 0.5f * (merged[i].y0 + merged[i].y1);
             for (size_t j = i + 1; j < merged.size(); ++j) {
-                const float jcy = 0.5f * (merged[j].y0 + merged[j].y1);
-                const float y_ov = std::min(merged[i].y1, merged[j].y1) - std::max(merged[i].y0, merged[j].y0);
-                if (std::abs(icy - jcy) < 0.52f * med_h &&
-                    y_ov > 0.20f * std::min(merged[i].y1 - merged[i].y0, merged[j].y1 - merged[j].y0)) {
-                    const int gap = std::max(0, std::max(merged[j].x0 - merged[i].x1, merged[i].x0 - merged[j].x1));
-                    if (gap <= static_cast<int>(4.2f * med_h)) {
-                        bool crosses_gutter = false;
-                        const int gx0 = std::max(0, std::min(merged[i].x1, merged[j].x1));
-                        const int gx1 = std::min(W, std::max(merged[i].x0, merged[j].x0));
-                        for (int x = gx0; x < gx1; ++x) if (is_gutter[x]) { crosses_gutter = true; break; }
-                        if (!crosses_gutter) {
-                            merged[i].x0 = std::min(merged[i].x0, merged[j].x0);
-                            merged[i].y0 = std::min(merged[i].y0, merged[j].y0);
-                            merged[i].x1 = std::max(merged[i].x1, merged[j].x1);
-                            merged[i].y1 = std::max(merged[i].y1, merged[j].y1);
-                            merged[i].ink_px += merged[j].ink_px;
-                            merged.erase(merged.begin() + static_cast<ptrdiff_t>(j));
-                            changed = true;
-                            break;
-                        }
-                    }
+                if (can_merge_h(merged[i], merged[j])) {
+                    merged[i].x0 = std::min(merged[i].x0, merged[j].x0);
+                    merged[i].y0 = std::min(merged[i].y0, merged[j].y0);
+                    merged[i].x1 = std::max(merged[i].x1, merged[j].x1);
+                    merged[i].y1 = std::max(merged[i].y1, merged[j].y1);
+                    merged[i].ink_px += merged[j].ink_px;
+                    merged.erase(merged.begin() + static_cast<ptrdiff_t>(j));
+                    changed = true;
+                    break;
                 }
             }
         }
     }
     split_boxes.swap(merged);
 
-    // 6. Convert to LineBox in original pixel coordinates with heuristic roles
+    // 6. Convert back to full-page pixel coordinates
     std::sort(split_boxes.begin(), split_boxes.end(), [](const RawBox& a, const RawBox& b) {
         if (std::abs(a.y0 - b.y0) > 6) return a.y0 < b.y0;
         return a.x0 < b.x0;
@@ -637,20 +641,43 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const
         lb.id = idbuf;
         lb.page_id = page_id;
         lb.page_idx = page_idx;
-        lb.x0 = static_cast<float>(b.x0 * ds);
-        lb.y0 = static_cast<float>(b.y0 * ds);
-        lb.x1 = static_cast<float>(b.x1 * ds);
-        lb.y1 = static_cast<float>(b.y1 * ds);
+        lb.x0 = static_cast<float>(rx0 + b.x0 * ds);
+        lb.y0 = static_cast<float>(ry0 + b.y0 * ds);
+        lb.x1 = static_cast<float>(rx0 + b.x1 * ds);
+        lb.y1 = static_cast<float>(ry0 + b.y1 * ds);
         lb.angle = 0.f;
         const float h_ds = static_cast<float>(b.y1 - b.y0);
         const float w_ds = static_cast<float>(b.x1 - b.x0);
-        if (b.y0 < H * 0.06f && w_ds < W * 0.45f) lb.role = "header";
-        else if (b.y1 > H * 0.93f && w_ds < W * 0.12f) lb.role = "pagenum";
-        else if (h_ds > 1.55f * med_h && w_ds < W * 0.7f) lb.role = "heading";
-        else lb.role = "text";
+        if (table_mode) {
+            lb.role = "text";
+        } else if (b.y0 < H * 0.06f && w_ds < W * 0.45f) {
+            lb.role = "header";
+        } else if (b.y1 > H * 0.93f && w_ds < W * 0.12f) {
+            lb.role = "pagenum";
+        } else if (h_ds > 1.55f * med_h && w_ds < W * 0.7f) {
+            lb.role = "heading";
+        } else {
+            lb.role = "text";
+        }
         result.push_back(std::move(lb));
     }
     return result;
+}
+
+}  // namespace
+
+std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const std::string& page_id) {
+    const int ds = (img.w >= 1000) ? 2 : 1;
+    return detect_lines_impl(img, 0, 0, img.w, img.h, ds, 4.2f, false, page_idx, page_id);
+}
+
+std::vector<LineBox> detect_text_lines_table_roi(const GrayImage& img, const LineBox& roi,
+                                                 int page_idx, const std::string& page_id) {
+    const int rx0 = std::max(0, static_cast<int>(std::floor(roi.x0)) - 6);
+    const int ry0 = std::max(0, static_cast<int>(std::floor(roi.y0)) - 6);
+    const int rx1 = std::min(img.w, static_cast<int>(std::ceil(roi.x1)) + 6);
+    const int ry1 = std::min(img.h, static_cast<int>(std::ceil(roi.y1)) + 6);
+    return detect_lines_impl(img, rx0, ry0, rx1, ry1, 1, 1.28f, true, page_idx, page_id);
 }
 
 }  // namespace binnocr

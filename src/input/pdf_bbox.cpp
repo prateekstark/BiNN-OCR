@@ -389,24 +389,73 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
                 }
             }
 
-            // Find page-level topmost/bottommost y-bounds so isolated running headers/footers up to ~9.5% margin are caught
-            float min_y = pg.height, max_y = 0.f;
-            for (const auto& s : segs) {
-                if (s.y0 < min_y) min_y = s.y0;
-                if (s.y1 > max_y) max_y = s.y1;
-            }
+            // Compute whether each segment in top/bottom margin belongs to a compact isolated
+            // header/footer stack vs an attached body column (e.g. tight-margin 3-col forms).
+            auto x_overlaps = [](const WordBox& a, const WordBox& b) -> bool {
+                return std::min(a.x1, b.x1) > std::max(a.x0, b.x0);
+            };
+            auto is_page_num_or_short_hf = [](const std::string& t) -> bool {
+                if (t.empty() || t.size() > 120) return false;
+                bool has_digit = false;
+                for (unsigned char c : t) if (c >= '0' && c <= '9') { has_digit = true; break; }
+                return (t.size() <= 14 && has_digit) || t.rfind("Page ", 0) == 0 || t.rfind("page ", 0) == 0 ||
+                       t.find("©") != std::string::npos || t.find("Copyright") != std::string::npos ||
+                       t.find("http://") != std::string::npos || t.find("https://") != std::string::npos ||
+                       t.find("www.") != std::string::npos;
+            };
+            // Trace same-column downward/upward tight continuation chains (gap <= 0.65 * med_h).
+            // Only treated as body if the tight chain actually exits the margin zone into the page interior.
+            auto attached_to_body_col = [&](size_t idx, bool downward, int* out_steps = nullptr) -> bool {
+                size_t cur = idx;
+                int steps = 0;
+                for (int hop = 0; hop < 8; ++hop) {
+                    const float cur_h = segs[cur].y1 - segs[cur].y0;
+                    size_t best = segs.size();
+                    float best_gap = 1e9f;
+                    for (size_t j = 0; j < segs.size(); ++j) {
+                        if (j == cur || !x_overlaps(segs[cur], segs[j])) continue;
+                        const float gap = downward ? (segs[j].y0 - segs[cur].y1) : (segs[cur].y0 - segs[j].y1);
+                        if (gap >= -0.35f * med_h && gap <= 0.65f * med_h && gap < best_gap) {
+                            best_gap = gap;
+                            best = j;
+                        }
+                    }
+                    if (best == segs.size()) break;
+                    const float nh = segs[best].y1 - segs[best].y0;
+                    if (std::abs(nh - cur_h) > 0.40f * med_h && cur_h < 0.85f * med_h) break;
+                    cur = best;
+                    ++steps;
+                    if (downward ? (segs[cur].y1 > 0.105f * pg.height && steps >= 2)
+                                 : (segs[cur].y0 < 0.895f * pg.height && steps >= 2)) {
+                        if (out_steps) *out_steps = steps;
+                        return true;
+                    }
+                }
+                if (out_steps) *out_steps = steps;
+                return false;
+            };
+
             // Convert to LineBox + DocLine with header/footer role tagging
             for (size_t i = 0; i < segs.size(); ++i) {
                 const auto& s = segs[i];
                 const std::string id = "p" + std::to_string(pidx) + "_l" + std::to_string(i);
                 std::string role = "text";
                 const float h = s.y1 - s.y0;
-                const bool is_top_band = (s.y0 <= min_y + 0.6f * med_h) && (s.y1 < 0.095f * pg.height);
-                const bool is_bot_band = (s.y1 >= max_y - 0.6f * med_h) && (s.y0 > 0.900f * pg.height);
-                const bool near_top = (s.y1 < 0.068f * pg.height) || is_top_band;
-                const bool near_bot = (s.y0 > 0.932f * pg.height) || is_bot_band;
-                if (near_top && s.text.size() < 120) role = "header";
-                else if (near_bot && s.text.size() < 120) role = "pagenum";
+                const bool not_title = (h <= 1.25f * med_h);
+                const bool small_hf_font = (h <= 0.84f * med_h);
+                int dsteps = 0, usteps = 0;
+                const bool dbody = attached_to_body_col(i, true, &dsteps);
+                const bool ubody = attached_to_body_col(i, false, &usteps);
+                const bool near_top = not_title && !dbody && (
+                    (s.y1 < 0.068f * pg.height) ||
+                    (s.y1 < 0.145f * pg.height &&
+                     (small_hf_font || is_page_num_or_short_hf(s.text) || (s.y1 < 0.095f * pg.height && dsteps == 0))));
+                const bool near_bot = not_title && !ubody && (
+                    (s.y0 > 0.932f * pg.height) ||
+                    (s.y0 > 0.855f * pg.height &&
+                     (small_hf_font || is_page_num_or_short_hf(s.text) || (s.y0 > 0.895f * pg.height && usteps == 0))));
+                if (near_top && s.text.size() < 160) role = "header";
+                else if (near_bot && s.text.size() < 160) role = "pagenum";
                 else if (h > 1.45f * med_h && s.text.size() < 100) role = "heading";
 
                 LineBox lb;

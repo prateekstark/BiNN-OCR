@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -296,6 +297,86 @@ std::string pick_best_model(const std::string& models_dir) {
     return "";
 }
 
+// Interleave extracted page tables into `blocks` at their true vertical y0 anchor while
+// respecting multi-column flow (only pre-empting blocks that share x-overlap or span > 50% width).
+void interleave_page_tables(std::vector<DocBlock>& blocks, std::vector<DocBlock>& tables,
+                            const std::vector<float>& table_y0, float page_w) {
+    if (tables.empty()) return;
+    auto block_xrange = [](const DocBlock& b) -> std::pair<float, float> {
+        if (b.lines.empty()) return {0.f, 0.f};
+        float x0 = b.lines[0].x0, x1 = b.lines[0].x1;
+        for (const auto& l : b.lines) { x0 = std::min(x0, l.x0); x1 = std::max(x1, l.x1); }
+        return {x0, x1};
+    };
+    for (size_t ti = 0; ti < tables.size(); ++ti) {
+        const float ty0 = (ti < table_y0.size()) ? table_y0[ti] : 1e9f;
+        auto [tx0, tx1] = block_xrange(tables[ti]);
+        const bool twide = (page_w > 1.f) && ((tx1 - tx0) > 0.50f * page_w);
+        size_t ins = blocks.size();
+        for (size_t bi = 0; bi < blocks.size(); ++bi) {
+            if (blocks[bi].lines.empty()) continue;
+            const float by0 = blocks[bi].lines.front().y0;
+            if (by0 <= ty0) continue;
+            auto [bx0, bx1] = block_xrange(blocks[bi]);
+            const bool bwide = (page_w > 1.f) && ((bx1 - bx0) > 0.50f * page_w);
+            const float xov = std::min(tx1, bx1) - std::max(tx0, bx0);
+            if (twide || bwide || xov > 0.f) { ins = bi; break; }
+        }
+        blocks.insert(blocks.begin() + static_cast<ptrdiff_t>(ins), std::move(tables[ti]));
+    }
+}
+
+std::string norm_hf_sig(std::string_view s) {
+    std::string out;
+    out.reserve(s.size());
+    bool prev_sp = true;
+    for (unsigned char c : s) {
+        if (std::isspace(c)) {
+            if (!prev_sp) { out.push_back(' '); prev_sp = true; }
+        } else if (std::isdigit(c)) {
+            out.push_back('#'); prev_sp = false;
+        } else {
+            out.push_back(static_cast<char>(std::tolower(c))); prev_sp = false;
+        }
+    }
+    if (!out.empty() && out.back() == ' ') out.pop_back();
+    return out;
+}
+
+template <typename PageVec>
+void tag_multipage_furniture(PageVec& pages) {
+    if (pages.size() < 2) return;
+    std::map<std::string, int> top_cnt, bot_cnt;
+    for (const auto& pg : pages) {
+        if (pg.height <= 1.f) continue;
+        std::set<std::string> seen_t, seen_b;
+        for (const auto& l : pg.lines) {
+            if (l.text.size() > 110 || l.text.size() < 2) continue;
+            std::string sig = norm_hf_sig(l.text);
+            if (sig.size() < 2) continue;
+            if (l.y1 < 0.16f * pg.height) seen_t.insert(sig);
+            if (l.y0 > 0.84f * pg.height) seen_b.insert(sig);
+        }
+        for (const auto& k : seen_t) ++top_cnt[k];
+        for (const auto& k : seen_b) ++bot_cnt[k];
+    }
+    for (auto& pg : pages) {
+        if (pg.height <= 1.f) continue;
+        for (size_t i = 0; i < pg.lines.size(); ++i) {
+            auto& l = pg.lines[i];
+            if (l.text.size() > 110 || l.text.size() < 2) continue;
+            std::string sig = norm_hf_sig(l.text);
+            if (l.y1 < 0.16f * pg.height && top_cnt[sig] >= 2) {
+                l.role = "header";
+                if (i < pg.boxes.size()) pg.boxes[i].role = "header";
+            } else if (l.y0 > 0.84f * pg.height && bot_cnt[sig] >= 2) {
+                l.role = "pagenum";
+                if (i < pg.boxes.size()) pg.boxes[i].role = "pagenum";
+            }
+        }
+    }
+}
+
 // Execute a streaming multi-core book parsing job. Cleans up tdir on completion.
 void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload_path,
                    bool is_pdf, int max_pages, int dpi, std::string pdf_mode,
@@ -354,14 +435,15 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             }
             const bool text_layer_ok = (total_chars >= 40) && (valid_cps > 0) && (pua_cps * 10 < valid_cps);
             if (text_layer_ok) {
-                std::vector<LineBox> all_boxes;
-                std::vector<DocLine> all_lines;
-                std::vector<DocBlock> all_tables;
+                tag_multipage_furniture(bpages);
+                Document doc;
+                doc.num_pages = std::max(1, static_cast<int>(bpages.size()));
                 int total_lines = 0;
+                size_t total_tables = 0;
                 for (auto& bp : bpages) {
                     total_lines += static_cast<int>(bp.lines.size());
                     auto split = extract_page_tables(bp.lines, bp.page_idx);
-                    for (auto& tbl : split.tables) all_tables.push_back(std::move(tbl));
+                    total_tables += split.tables.size();
                     std::map<std::string, LineBox> bmap;
                     for (auto& b : bp.boxes) bmap[b.id] = std::move(b);
 
@@ -457,14 +539,17 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         }
                     }
 
+                    std::vector<LineBox> p_boxes;
+                    std::vector<DocLine> p_lines;
                     for (auto& l : split.non_table) {
-                        if (auto it = bmap.find(l.id); it != bmap.end()) all_boxes.push_back(std::move(it->second));
-                        all_lines.push_back(std::move(l));
+                        if (auto it = bmap.find(l.id); it != bmap.end()) p_boxes.push_back(std::move(it->second));
+                        p_lines.push_back(std::move(l));
                     }
+                    auto plinks = flow_link_order(p_boxes);
+                    Document pdoc = assemble_document(p_lines, plinks, 1);
+                    interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, bp.width);
+                    for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
                 }
-                auto links = flow_link_order(all_boxes);
-                Document doc = assemble_document(all_lines, links, std::max(1, static_cast<int>(bpages.size())));
-                for (auto& tbl : all_tables) doc.blocks.push_back(std::move(tbl));
                 std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
                                    : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);
                 job->total_pages = doc.num_pages;
@@ -479,7 +564,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 job->total_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - job->t_start).count();
                 job->status = "done";
                 std::fprintf(stderr, "[binnocr-server] %s -> %d pages, %d lines, %zu tables, %.1f ms (pdf-bbox)\n",
-                             job->filename.c_str(), doc.num_pages, total_lines, all_tables.size(), job->total_ms);
+                             job->filename.c_str(), doc.num_pages, total_lines, total_tables, job->total_ms);
                 return;
             }
         }
@@ -494,6 +579,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
         job->total_pages = num_pages;
 
         struct PageOut {
+            float width = 0.f, height = 0.f;
             std::vector<LineBox> boxes;
             std::vector<DocLine> lines;
             std::string err;
@@ -592,9 +678,66 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     }
                 }
 
+                // High-res ds=1 line/cell detection inside genuine multi-column BiPageUNet ch=4 table ROIs
+                // so compact scanned tables split cleanly without firing on normal prose/dictionary columns.
+                auto raw_trois = page_net->extract_channel_boxes(
+                    pm, 4, img.w, img.h, pi, "p" + std::to_string(pi) + "_tr", "table");
+                std::vector<LineBox> tbl_cells;
+                std::vector<bool> replaced_by_roi(boxes.size(), false);
+                int tr_idx = 0;
+                for (const auto& troi : raw_trois) {
+                    if (troi.x1 - troi.x0 < 0.22f * img.w || troi.y1 - troi.y0 < 64.f) continue;
+                    // Skip if wide full-page prose lines straddle outside troi vertically
+                    int contained = 0, straddling = 0;
+                    for (const auto& b : boxes) {
+                        const float cy = 0.5f * (b.y0 + b.y1);
+                        if (cy < troi.y0 || cy > troi.y1) continue;
+                        if (b.x0 >= troi.x0 - 24.f && b.x1 <= troi.x1 + 24.f) ++contained;
+                        else if (b.x1 - b.x0 > (troi.x1 - troi.x0) * 1.25f) ++straddling;
+                    }
+                    if (straddling > contained) continue;
+
+                    auto t_cells = detect_text_lines_table_roi(
+                        img, troi, pi, "p" + std::to_string(pi) + "_t" + std::to_string(tr_idx++));
+                    if (t_cells.size() < 4) continue;
+                    std::vector<LineBox> split_cells;
+                    split_cells.reserve(t_cells.size() + 8);
+                    for (auto& tc : t_cells) {
+                        if (tc.x1 - tc.x0 > 48.f) {
+                            auto sub = split_by_mask_cols(tc, 5, 0.50f, 1);
+                            for (auto& c : sub) split_cells.push_back(std::move(c));
+                        } else {
+                            split_cells.push_back(std::move(tc));
+                        }
+                    }
+                    // Verify t_cells actually form >= 2 multi-cell rows before replacing coarse boxes
+                    std::vector<std::pair<float, int>> rbands;
+                    for (const auto& sc : split_cells) {
+                        const float cy = 0.5f * (sc.y0 + sc.y1);
+                        bool hit = false;
+                        for (auto& rb : rbands) {
+                            if (std::abs(cy - rb.first) <= 8.f) { ++rb.second; hit = true; break; }
+                        }
+                        if (!hit) rbands.push_back({cy, 1});
+                    }
+                    int multi_rows = 0;
+                    for (const auto& rb : rbands) if (rb.second >= 2) ++multi_rows;
+                    if (multi_rows < 2) continue;
+
+                    for (size_t i = 0; i < boxes.size(); ++i) {
+                        const float cx = 0.5f * (boxes[i].x0 + boxes[i].x1);
+                        const float cy = 0.5f * (boxes[i].y0 + boxes[i].y1);
+                        if (cx >= troi.x0 && cx <= troi.x1 && cy >= troi.y0 && cy <= troi.y1)
+                            replaced_by_roi[i] = true;
+                    }
+                    for (auto& sc : split_cells) tbl_cells.push_back(std::move(sc));
+                }
+
                 std::vector<LineBox> refined;
-                refined.reserve(boxes.size() + 16);
-                for (const auto& b : boxes) {
+                refined.reserve(boxes.size() + tbl_cells.size() + 16);
+                for (size_t i = 0; i < boxes.size(); ++i) {
+                    if (replaced_by_roi[i]) continue;
+                    const auto& b = boxes[i];
                     const float tbl_cov = pm.box_coverage(4, b.x0, b.y0, b.x1, b.y1, img.w, img.h);
                     if (tbl_cov >= 0.45f) {
                         // Split table rows along neural tgrid vertical separators (ch=5)
@@ -608,6 +751,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         refined.push_back(b);
                     }
                 }
+                for (auto& tc : tbl_cells) refined.push_back(std::move(tc));
                 boxes = std::move(refined);
 
                 // Extract full 2D display_math boxes from BiPageUNet ch=6; split tall stacked equation
@@ -847,6 +991,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     }
                 }
             }
+            page_outs[pi].width = static_cast<float>(img.w);
+            page_outs[pi].height = static_cast<float>(img.h);
             page_outs[pi].boxes = std::move(boxes);
             page_outs[pi].lines = std::move(dlines);
             job->pages_done.fetch_add(1, std::memory_order_relaxed);
@@ -900,8 +1046,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             for (auto& th : pool) th.join();
         }
 
-        // 4. Extract tables and assemble reading order strictly per page so detached fragments
-        //    from an earlier page can never leak after a later page.
+        // 4. Multi-page running header/footer deduplication + per-page table interleaving
+        tag_multipage_furniture(page_outs);
         Document doc;
         doc.num_pages = num_pages;
         size_t total_lines_cnt = 0;
@@ -921,8 +1067,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             }
             auto plinks = flow_link_order(p_boxes);
             Document pdoc = assemble_document(p_lines, plinks, 1);
+            interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, page_outs[pi].width);
             for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
-            for (auto& tbl : split.tables) doc.blocks.push_back(std::move(tbl));
         }
         std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
                            : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);

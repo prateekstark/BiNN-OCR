@@ -29,6 +29,10 @@ float deskew_image(GrayImage& img);
 std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx = 0,
                                        const std::string& page_id = "p0");
 
+// High-resolution (ds=1, tight inter-cell gap) line/cell detector inside a table ROI.
+std::vector<LineBox> detect_text_lines_table_roi(const GrayImage& img, const LineBox& roi,
+                                                 int page_idx = 0, const std::string& page_id = "p0_t");
+
 // Extract a grayscale crop for a LineBox (clamped to image bounds).
 GrayImage crop_line(const GrayImage& img, const LineBox& box, int pad = 2);
 

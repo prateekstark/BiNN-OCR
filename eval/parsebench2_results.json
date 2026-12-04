@@ -1,11 +1,11 @@
 {
-  "model": "rec_retnet_13lang_d256_v9_scans_tables_grpo_sb.binn",
+  "model": "best.binn",
   "per_cat": 8,
   "categories": {
     "text": {
       "n": 8,
-      "token_f1": 72.59259042622435,
-      "norm_sim": 43.47119766526504
+      "token_f1": 72.50761142963101,
+      "norm_sim": 49.07285377144939
     },
     "headings": {
       "n": 0,
@@ -19,21 +19,21 @@
     },
     "tables": {
       "n": 8,
-      "token_f1": 63.720952557278366,
-      "norm_sim": 6.287442251107541
+      "token_f1": 64.3878268158273,
+      "norm_sim": 4.76928922622958
     },
     "financial_tables": {
       "n": 8,
-      "token_f1": 77.63517167589102,
-      "norm_sim": 35.41710347351113
+      "token_f1": 77.35199155593737,
+      "norm_sim": 54.917572360803206
     },
     "dense_tables": {
       "n": 8,
-      "token_f1": 60.01560885566683,
-      "norm_sim": 3.069271577877315
+      "token_f1": 59.78829179147601,
+      "norm_sim": 3.398679064538603
     }
   },
-  "mean_token_f1": 45.66072058584342,
-  "mean_norm_sim": 14.707502494626837,
-  "docs_per_sec": 0.6384925027214289
+  "mean_token_f1": 45.67262026547862,
+  "mean_norm_sim": 18.69306573717013,
+  "docs_per_sec": 0.3816653256826652
 }

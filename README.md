@@ -73,28 +73,28 @@ Strict official `train` vs. `test` parquet separation (`ta` and `ml` have **0** 
 
 | Category | Dev Slice (`PDFs 1–10`) | **Blind Unseen (`PDFs 11–20`)** | Combined (`140 PDFs`) |
 | :--- | :---: | :---: | :---: |
-| `headers_footers` | `95.8` | **`46.5`** | `71.2` |
-| `long_tiny_text` | `72.6` | **`84.0`** | `78.3` |
-| `multi_column` | `75.0` | **`36.8`** | `55.9` |
-| `tables` | `75.9` | **`56.6`** | `66.3` |
-| `arxiv_math` | `42.5` | **`10.7`** | `26.6` |
+| `headers_footers` | `95.8` | **`65.1`** | `80.5` |
+| `long_tiny_text` | `68.5` | **`84.0`** | `76.3` |
+| `multi_column` | `75.0` | **`39.5`** | `57.3` |
+| `tables` | `73.4` | **`50.9`** | `62.2` |
+| `arxiv_math` | `42.5` | **`12.5`** | `27.5` |
 | `old_scans` | `20.7` | **`18.4`** | `19.6` |
 | `old_scans_math` | `1.7` | **`6.8`** | `4.3` |
-| **Overall (7-cat mean)** | **`54.9`** | **`37.1`** | **`46.0`** |
+| **Overall (7-cat mean)** | **`54.0`** | **`39.6`** | **`46.8`** |
 
 *Reference published full-suite (`1,403` PDFs) baselines for context only (not directly comparable to a 140-PDF 7-category slice): GOT-OCR 2.0 (`1.4 GB` GPU): `48.3`, OCRia-nano-1 (`30 MB`): `52.7`, Marker v1.6.2 (`1.5 GB`): `59.4`, MinerU v1.3.10 (`2.0 GB`): `61.5`, olmOCR 2 (`15 GB` 7B RLVR): `82.4`.*
 
-### 3. `llamaindex/ParseBench-2` (32 PDFs, 4 Markdown Subsets — Token F1)
+### 3. `llamaindex/ParseBench-2` (32 PDFs, 4 Markdown Subsets — Token F1 & NormSim)
 
-Evaluated with [`eval/bench_parsebench.py`](eval/bench_parsebench.py) using bag-of-words **Token F1** against `expected_markdown` (note: this is a simpler metric than official severity-tuned ParseBench-2 scoring and is reported strictly as a self-contained metric):
+Evaluated with [`eval/bench_parsebench.py`](eval/bench_parsebench.py) against `expected_markdown`:
 
-| Subset (`n=8` each) | BiNN-OCR (`2.83 MB` CPU) Token F1 |
-| :--- | :---: |
-| `financial_tables` | **`77.6`** |
-| `text` | **`72.6`** |
-| `tables` | **`63.7`** |
-| `dense_tables` | **`60.0`** |
-| **4-Subset Mean** | **`68.5`** |
+| Subset (`n=8` each) | Token F1 | NormSim |
+| :--- | :---: | :---: |
+| `financial_tables` | **`77.4`** | **`54.9`** |
+| `text` | **`72.5`** | **`49.1`** |
+| `tables` | **`64.4`** | `4.8` |
+| `dense_tables` | **`59.8`** | `3.4` |
+| **4-Subset Mean** | **`68.5`** | **`28.1`** (`18.7` 6-slot overall) |
 
 ---
 
@@ -138,7 +138,7 @@ All 1-bit models are trained in PyTorch with Straight-Through Estimator (STE) bi
 
 ## Roadmap & Known Limitations
 
-- **Generalizing layout heuristics:** Close the dev-vs-blind gap on `headers_footers` (`95.8` vs `46.5`) and `multi_column` (`75.0` vs `36.8`) by replacing fixed margin thresholds with `PageNet-Multi` learned masks on born-digital + scanned pages.
+- **Generalizing layout heuristics:** Banded 2D reading order, multi-page running header/footer deduplication, margin-exit isolation checks, `y0`-anchored table interleaving, and high-res `ds=1` scanned table ROI cropping lifted Blind Unseen `headers_footers` (`46.5 → 65.1`), Blind `multi_column` (`36.8 → 39.5`), Blind `overall` (`37.1 → 39.6`), and `ParseBench-2` NormSim (`14.7 → 18.7`, `financial_tables` `35.4 → 54.9`). Next: unify remaining fixed layout thresholds using learned `PageNet-Multi` masks on both digital and scanned PDFs.
 - **Historical scans (`old_scans` `18.4` blind, `old_scans_math` `6.8` blind):** Add `±5°` projection deskew + outer black-border flood-fill in `line_detect.cpp`, and expand clean historical serif/typewriter & vintage-math corpora.
 - **CPU Math Latency:** Add encoder cross-attention K/V caching in `src/vision/math_rec.cpp` for a `3–4×` speedup on math-heavy PDFs.
 

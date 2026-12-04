@@ -1,11 +1,11 @@
 {
-  "model": "rec_retnet_13lang_d256_v9_scans_tables_grpo_sb.binn",
+  "model": "best.binn",
   "pdfs_per_cat": 10,
   "categories": {
     "headers_footers": {
       "pdfs": 10,
       "tests": 43,
-      "binn": 46.51162790697674,
+      "binn": 65.11627906976744,
       "ocria": 100.0
     },
     "long_tiny_text": {
@@ -17,7 +17,7 @@
     "multi_column": {
       "pdfs": 10,
       "tests": 38,
-      "binn": 36.8421052631579,
+      "binn": 39.473684210526315,
       "ocria": 0.0
     },
     "old_scans": {
@@ -29,13 +29,13 @@
     "tables": {
       "pdfs": 10,
       "tests": 53,
-      "binn": 56.60377358490566,
+      "binn": 50.943396226415096,
       "ocria": 0.0
     },
     "arxiv_math": {
       "pdfs": 10,
       "tests": 56,
-      "binn": 10.714285714285714,
+      "binn": 12.5,
       "ocria": 0.0
     },
     "old_scans_math": {
@@ -45,8 +45,8 @@
       "ocria": 0.0
     }
   },
-  "binn_overall": 37.125249463672624,
+  "binn_overall": 39.60547332615589,
   "ocria_overall": 16.61807580174927,
-  "binn_pps": 0.19255851515294534,
+  "binn_pps": 0.16481618040565416,
   "ocria_pps": 0.0
 }
