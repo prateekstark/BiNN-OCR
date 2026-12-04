@@ -345,9 +345,12 @@ std::vector<LineBox> detect_lines_impl(const GrayImage& img, int rx0, int ry0, i
         const int sy = ry0 + y * ds;
         for (int x = 0; x < W; ++x) {
             const int sx = rx0 + x * ds;
-            if (ds == 2) {
-                uint8_t m = std::min(std::min(img.px[sy * img.w + sx], img.px[sy * img.w + sx + 1]),
-                                     std::min(img.px[(sy + 1) * img.w + sx], img.px[(sy + 1) * img.w + sx + 1]));
+            if (ds > 1) {
+                uint8_t m = 255;
+                for (int dy = 0; dy < ds; ++dy) {
+                    const uint8_t* prow = img.px.data() + static_cast<size_t>(sy + dy) * img.w + sx;
+                    for (int dx = 0; dx < ds; ++dx) m = std::min(m, prow[dx]);
+                }
                 small[y * W + x] = m;
             } else {
                 small[y * W + x] = img.px[sy * img.w + sx];
@@ -532,9 +535,10 @@ std::vector<LineBox> detect_lines_impl(const GrayImage& img, int rx0, int ry0, i
             if (cnt > max_p) max_p = cnt;
         }
         int seg_start = -1;
-        const float active_frac = table_mode ? 0.14f : 0.10f;
+        const float active_frac = table_mode ? 0.14f : ((bh * ds > 180) ? 0.05f : 0.10f);
+        const float row_thr = max_p * active_frac;
         for (int r = 0; r <= bh; ++r) {
-            const bool active = (r < bh) && (proj[r] > max_p * active_frac);
+            const bool active = (r < bh) && (proj[r] > row_thr);
             if (active && seg_start < 0) seg_start = r;
             else if (!active && seg_start >= 0) {
                 if (r - seg_start >= 5) {
@@ -667,7 +671,9 @@ std::vector<LineBox> detect_lines_impl(const GrayImage& img, int rx0, int ry0, i
 }  // namespace
 
 std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const std::string& page_id) {
-    const int ds = (img.w >= 1000) ? 2 : 1;
+    // Keep effective detection width near ~900-1400 px for huge >=3200 px archival scans
+    // while preserving exact ds=2 behavior on standard scans (<3200 px).
+    const int ds = (img.w < 1000) ? 1 : ((img.w >= 3200) ? std::max(2, (img.w + 400) / 1100) : 2);
     return detect_lines_impl(img, 0, 0, img.w, img.h, ds, 4.2f, false, page_idx, page_id);
 }
 
@@ -677,7 +683,8 @@ std::vector<LineBox> detect_text_lines_table_roi(const GrayImage& img, const Lin
     const int ry0 = std::max(0, static_cast<int>(std::floor(roi.y0)) - 6);
     const int rx1 = std::min(img.w, static_cast<int>(std::ceil(roi.x1)) + 6);
     const int ry1 = std::min(img.h, static_cast<int>(std::ceil(roi.y1)) + 6);
-    return detect_lines_impl(img, rx0, ry0, rx1, ry1, 1, 1.28f, true, page_idx, page_id);
+    const int tds = (img.w < 1800) ? 1 : std::max(1, img.w / 1400);
+    return detect_lines_impl(img, rx0, ry0, rx1, ry1, tds, 1.28f, true, page_idx, page_id);
 }
 
 }  // namespace binnocr

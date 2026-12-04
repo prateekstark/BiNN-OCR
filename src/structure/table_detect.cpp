@@ -303,14 +303,19 @@ PageTableSplit extract_page_tables(const std::vector<DocLine>& page_lines, int p
                     }
                     if (!merged_cont) tbl.table_rows.push_back(std::move(grid_row));
                 }
-                // Reject false-positive prose bands that only contain <=1 multi-cell row
+                // Reject false-positive prose/scatter bands that only contain <=1 multi-cell row
+                // or ultra-sparse wide grids (>=5 columns with <25% non-empty cells)
                 int grid_multi_rows = 0;
+                size_t grid_non_empty = 0;
                 for (const auto& gr : tbl.table_rows) {
                     int row_nn = 0;
                     for (const auto& cell : gr) if (!cell.empty()) ++row_nn;
+                    grid_non_empty += static_cast<size_t>(row_nn);
                     if (row_nn >= 2) ++grid_multi_rows;
                 }
-                if (tbl.table_rows.size() >= 2 && grid_multi_rows >= 2) {
+                const size_t total_grid_cells = tbl.table_rows.size() * cols.size();
+                const bool density_ok = (cols.size() < 5) || (grid_non_empty * 4 >= total_grid_cells);
+                if (tbl.table_rows.size() >= 2 && grid_multi_rows >= 2 && density_ok) {
                     for (size_t li : cand_line_idxs) in_table_line[li] = true;
                     out.table_y0.push_back(rows[start].y0);
                     out.tables.push_back(std::move(tbl));

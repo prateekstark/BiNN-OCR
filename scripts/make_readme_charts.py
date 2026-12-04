@@ -75,11 +75,11 @@ def make_benchmarks():
 
     # Panel 1: olmOCR-bench Dev (PDFs 1-10) vs Blind Unseen (PDFs 11-20)
     cats = ["Headers\nFooters", "Long Tiny\nText", "Multi\nColumn", "Tables", "ArXiv\nMath", "Old\nScans", "Old Scans\nMath"]
-    v_dev = [95.8, 68.5, 75.0, 73.4, 42.5, 20.7, 1.7]
+    v_dev = [95.8, 68.5, 75.0, 73.4, 42.5, 20.7, 2.6]
     v_unseen = [65.1, 84.0, 39.5, 50.9, 12.5, 18.4, 6.8]
     xo = np.arange(len(cats))
     wo = 0.36
-    axes[0].bar(xo - wo/2, v_dev, width=wo, color="#38bdf8", edgecolor="#0f172a", label="Dev Slice (PDFs 1–10: 54.0)")
+    axes[0].bar(xo - wo/2, v_dev, width=wo, color="#38bdf8", edgecolor="#0f172a", label="Dev Slice (PDFs 1–10: 54.1)")
     b_uns = axes[0].bar(xo + wo/2, v_unseen, width=wo, color="#fbbf24", edgecolor="#0f172a", label="Blind Unseen (PDFs 11–20: 39.6)")
     for b, v in zip(b_uns, v_unseen):
         axes[0].text(b.get_x() + b.get_width()/2, v + 1.8, f"{v:.1f}", ha="center", va="bottom",
@@ -108,9 +108,9 @@ def make_benchmarks():
     axes[1].legend(loc="lower right", facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8)
 
     # Panel 3: Mozhi Real Indic Books (BiNN-OCR 598 KB vs Tesseract ~150 MB — 100% clean train/test split)
-    m_langs = ["Kannada", "Telugu", "Bengali", "Hindi", "4-Lang\nMean", "Malayalam\n(0-shot)", "Tamil\n(0-shot)"]
-    m_binn = [96.0, 95.6, 94.3, 90.9, 94.20, 83.0, 75.3]
-    m_tess = [88.7, 95.4, 91.3, 95.0, 92.60, 97.3, 91.6]
+    m_langs = ["Telugu", "Kannada", "Bengali", "Hindi", "4-Lang\nMean", "Tamil\n(0-shot)", "Malayalam\n(0-shot)"]
+    m_binn = [97.0, 95.1, 94.7, 94.2, 95.25, 82.7, 82.3]
+    m_tess = [95.4, 88.7, 91.3, 95.0, 92.60, 91.6, 97.3]
     xm = np.arange(len(m_langs))
     w = 0.36
     r1 = axes[2].bar(xm - w/2, m_binn, width=w, color="#34d399", edgecolor="#0f172a", label="BiNN-OCR (598 KB)")
@@ -159,7 +159,7 @@ def make_architecture():
     box(2, 20, 15, 12, "Input Document", "PDF (born-digital\nor scanned) / Photo", fc="#1e293b", ec="#e2e8f0")
     box(23, 33, 22, 11, "Born-Digital Fast Path", "pdftotext -bbox-layout\nUnicode->LaTeX + Sub/Sup\nPUA CMap auto-fallback", fc="#172554", ec="#60a5fa")
     box(23, 8, 22, 17, "PageNet-Multi v3 (181.9 KB)", "1-Bit Shared-Backbone U-Net\n8 Dense Layout Heads (88.3% IoU):\nTables (98%) | H/F | Headings\nMath | Core | Lines | Table Grid", fc="#1e1b4b", ec="#a78bfa")
-    box(52, 25, 22, 15, "Rec-RetNet (597.8 KB)", "1-Bit W1A8 CNN + RetNet CTC\n13 Scripts (EN + 12 Indic)\nLogit-Guided Lexicon Rescorer\nGRPO RL Post-Trained", fc="#064e3b", ec="#34d399")
+    box(52, 25, 22, 15, "Rec-RetNet (597.8 KB)", "1-Bit W1A8 CNN + RetNet CTC\n13 Scripts + Real Cursive\nK=8 Prefix Beam + Trie/3-Gram LM\nKL-Anchored SFT + GRPO", fc="#064e3b", ec="#34d399")
     box(52, 6, 22, 15, "BiMathNet v2 (2.07 MB)", "1-Bit 2D CNN + 6L Transformer\nD=384, V=512 LaTeX Tokens\nPaper-Norm + Beam Decode\nGRPO + SFT Anchor Post-Trained", fc="#3b0764", ec="#e879f9")
     box(80, 13, 18, 25, "Structure & Emitters", "Multi-Col Gutter Order\nTable Grid & Header Merge\nSoft De-Hyphenation\n\nMarkdown (KaTeX)\nLaTeX (.tex) | JSON", fc="#1e293b", ec="#38bdf8")
 

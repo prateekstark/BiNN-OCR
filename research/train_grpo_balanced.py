@@ -84,8 +84,10 @@ def main():
     ap.add_argument("--bs", type=int, default=16)
     ap.add_argument("--G", type=int, default=8)
     ap.add_argument("--kl-beta", type=float, default=0.08)
+    ap.add_argument("--splits", default="old_scans_train,mozhi_train,train13_v2,fin_tables_train",
+                    help="Comma-separated training splits")
     ap.add_argument("--weights", default="0.40,0.25,0.25,0.10",
-                    help="Comma weights for old_scans_train,mozhi_train,train13_v2,fin_tables_train")
+                    help="Comma weights matching --splits")
     args = ap.parse_args()
 
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -101,26 +103,29 @@ def main():
         p.requires_grad_(False)
     ref_net.eval()
 
-    # Load all 4 balanced training splits + both held-out val splits
+    sp_names = [s.strip() for s in args.splits.split(",") if s.strip()]
     ws = [float(w) for w in args.weights.split(",")]
-    assert len(ws) == 4, "--weights must have 4 comma-separated floats"
-    splits = [
-        ("old_scans_train", ws[0], *load13("old_scans_train")[:3]),
-        ("mozhi_train",     ws[1], *load13("mozhi_train")[:3]),
-        ("train13_v2",      ws[2], *load13("train13_v2")[:3]),
-        ("fin_tables_train",ws[3], *load13("fin_tables_train")[:3]),
-    ]
+    assert len(ws) == len(sp_names), "--weights length must match --splits"
+    splits = []
+    for nm, w in zip(sp_names, ws):
+        P, O, T_txt = load13(nm)[:3]
+        splits.append((nm, w, P, O, T_txt, np.argsort(np.diff(O))))
     probs_sp = np.array([s[1] for s in splits], dtype=np.float64)
     probs_sp /= probs_sp.sum()
 
     px_ov, off_ov, txt_ov, lg_ov, _ = load13("old_scans_val")
     px_v, off_v, txt_v, lg_v, _ = load13("val13")
+    has_cur = os.path.exists(f"{HERE}/data/cursive_val.npz")
+    if has_cur:
+        px_cv, off_cv, txt_cv, lg_cv, _ = load13("cursive_val")
 
     v13_0, v13_pl0, v13_em0 = eval_full(net, px_v, off_v, txt_v, lg_v, chars, dev, nl)
     os_0, _, os_em0 = eval_full(net, px_ov, off_ov, txt_ov, lg_ov, chars, dev, nl)
-    best_joint = 0.5 * v13_0 + 0.5 * os_0
+    cur_0, _, cur_em0 = eval_full(net, px_cv, off_cv, txt_cv, lg_cv, chars, dev, nl) if has_cur else (0.0, None, 0.0)
+    best_joint = (0.40 * v13_0 + 0.30 * os_0 + 0.30 * cur_0) if has_cur else (0.5 * v13_0 + 0.5 * os_0)
     print(f"[BEFORE GRPO] val13={v13_0*100:.2f}% (en={v13_pl0[0]*100:.2f}%, EM={v13_em0*100:.1f}%) | "
-          f"old_scans_val={os_0*100:.2f}% (EM={os_em0*100:.1f}%) | joint={best_joint*100:.2f}%", flush=True)
+          f"old_scans_val={os_0*100:.2f}% (EM={os_em0*100:.1f}%) | "
+          f"cursive_val={cur_0*100:.2f}% (EM={cur_em0*100:.1f}%) | joint={best_joint*100:.2f}%", flush=True)
 
     opts, _ = make(net, "adam", lr=6e-5, lrL=1.2e-3)
     base_lr = [[g["lr"] for g in o.param_groups] for o in opts]
@@ -144,8 +149,11 @@ def main():
                 g["lr"] = b * f
 
         sp_idx = int(rng.choice(len(splits), p=probs_sp))
-        sp_name, _, P, O, T_txt = splits[sp_idx]
-        ids = rng.integers(0, len(T_txt), size=args.bs)
+        sp_name, _, P, O, T_txt, w_ord = splits[sp_idx]
+        c_i = int(rng.integers(0, len(w_ord)))
+        lo = max(0, c_i - 400)
+        hi = min(len(w_ord), c_i + 400)
+        ids = w_ord[rng.integers(lo, hi, size=args.bs)]
         aug = "strong" if (sp_name in ("old_scans_train", "fin_tables_train", "train13_v2") and rng.random() < 0.25) else "mild"
         x, w = make_batch(ids, P, O, dev, aug_mode=aug)
         valid_t = (w // 4).clamp_min(1)
@@ -202,7 +210,8 @@ def main():
         if st % args.every == 0 or st == args.steps:
             v13_c, v13_pl, v13_em = eval_full(net, px_v, off_v, txt_v, lg_v, chars, dev, nl)
             os_c, _, os_em = eval_full(net, px_ov, off_ov, txt_ov, lg_ov, chars, dev, nl)
-            joint = 0.5 * v13_c + 0.5 * os_c
+            cur_c, _, cur_em = eval_full(net, px_cv, off_cv, txt_cv, lg_cv, chars, dev, nl) if has_cur else (0.0, None, 0.0)
+            joint = (0.40 * v13_c + 0.30 * os_c + 0.30 * cur_c) if has_cur else (0.5 * v13_c + 0.5 * os_c)
             mark = ""
             if joint < best_joint:
                 best_joint = joint
@@ -212,7 +221,8 @@ def main():
                 mark = " [NEW BEST]"
             print(f"  [GRPO @{st:4d}/{args.steps}] kl={kl_loss.item():.4f} | "
                   f"val13={v13_c*100:.2f}% (en={v13_pl[0]*100:.2f}%, EM={v13_em*100:.1f}%) | "
-                  f"old_scans={os_c*100:.2f}% (EM={os_em*100:.1f}%) | joint={joint*100:.2f}% | {time.time()-t0:.0f}s{mark}", flush=True)
+                  f"old_scans={os_c*100:.2f}% (EM={os_em*100:.1f}%) | "
+                  f"cursive={cur_c*100:.2f}% (EM={cur_em*100:.1f}%) | joint={joint*100:.2f}% | {time.time()-t0:.0f}s{mark}", flush=True)
 
 
 if __name__ == "__main__":

@@ -25,6 +25,7 @@ models/*
 !models/math_1bit.binn
 !models/pagenet_multi_1bit.binn
 !models/rec_retnet_13lang_d256_v7_grpo2_sb.binn
+!models/rec_retnet_13lang_d256_v10_cursive.binn
 !models/math_1bit_v2_grpo_t4.binn
 !models/en_lexicon.txt
 

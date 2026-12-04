@@ -1,11 +1,13 @@
 #include "vision/recognizer.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
+#include <unordered_map>
 #include <unordered_set>
 
 #include "core/kernels.h"
@@ -16,23 +18,97 @@ namespace binnocr {
 
 namespace {
 
-const std::unordered_set<std::string>& en_lexicon() {
-    static const std::unordered_set<std::string> lex = []() {
-        std::unordered_set<std::string> s;
+// Compact English Prefix Trie + Character 3-Gram Language Model (built once from models/en_lexicon.txt)
+struct EnLexModel {
+    static constexpr int kAlpha = 28;  // 0 = word boundary/BOS, 1..26 = 'a'..'z', 27 = word EOS
+    std::vector<std::array<int32_t, 26>> trie;
+    std::vector<uint8_t> is_word;
+    std::array<float, kAlpha * kAlpha * kAlpha> tri_lp{};
+
+    static int trigram_idx(int c1, int c2, int c3) {
+        return (c1 * kAlpha + c2) * kAlpha + c3;
+    }
+
+    float char_lp(int c1, int c2, int c3) const {
+        return tri_lp[trigram_idx(c1, c2, c3)];
+    }
+
+    void insert_word(const std::string& w) {
+        int32_t node = 0;
+        for (char ch : w) {
+            if (ch < 'a' || ch > 'z') return;
+            int idx = ch - 'a';
+            int32_t nxt = trie[node][idx];
+            if (nxt < 0) {
+                nxt = static_cast<int32_t>(trie.size());
+                trie[node][idx] = nxt;
+                trie.push_back({});
+                trie.back().fill(-1);
+                is_word.push_back(0);
+            }
+            node = nxt;
+        }
+        is_word[node] = 1;
+    }
+};
+
+const EnLexModel& en_lex_model() {
+    static const EnLexModel model = []() {
+        EnLexModel m;
+        m.trie.push_back({});
+        m.trie.back().fill(-1);
+        m.is_word.push_back(0);
+
+        std::array<double, EnLexModel::kAlpha * EnLexModel::kAlpha * EnLexModel::kAlpha> cnt{};
+        cnt.fill(0.25);  // Laplace smoothing
+
+        auto add_word = [&](const std::string& w) {
+            for (unsigned char uc : w) {
+                if (uc < 'a' || uc > 'z') return;
+            }
+            if (w.size() >= 2) m.insert_word(w);
+            int c1 = 0, c2 = 0;
+            for (char ch : w) {
+                int c3 = (ch - 'a') + 1;
+                cnt[EnLexModel::trigram_idx(c1, c2, c3)] += 1.0;
+                c1 = c2;
+                c2 = c3;
+            }
+            cnt[EnLexModel::trigram_idx(c1, c2, 27)] += 1.0;
+        };
+
+        static const char* kCore2[] = {
+            "of","to","in","is","it","as","by","at","on","be","or","we","he","an","my","so","up","if","no","do","go","me","us","am"
+        };
+        for (const char* w : kCore2) add_word(w);
+
         for (const char* path : {"models/en_lexicon.txt", "../models/en_lexicon.txt"}) {
             std::ifstream in(path);
             if (!in) continue;
-            s.reserve(40000);
+            m.trie.reserve(130000);
+            m.is_word.reserve(130000);
             std::string w;
             while (std::getline(in, w)) {
                 if (!w.empty() && w.back() == '\r') w.pop_back();
-                if (w.size() >= 3) s.insert(std::move(w));
+                if (w.size() >= 3) add_word(w);
             }
-            if (!s.empty()) break;
+            if (m.trie.size() > 50) break;
         }
-        return s;
+
+        for (int c1 = 0; c1 < EnLexModel::kAlpha; ++c1) {
+            for (int c2 = 0; c2 < EnLexModel::kAlpha; ++c2) {
+                double sum = 0.0;
+                const int base = EnLexModel::trigram_idx(c1, c2, 0);
+                for (int c3 = 0; c3 < EnLexModel::kAlpha; ++c3) sum += cnt[base + c3];
+                const double log_sum = std::log(sum);
+                for (int c3 = 0; c3 < EnLexModel::kAlpha; ++c3) {
+                    m.tri_lp[base + c3] = static_cast<float>(std::log(cnt[base + c3]) - log_sum);
+                }
+            }
+        }
+        return m;
     }();
-    return lex;
+    return model;
 }
 
 // Minimal JSON field extractors for meta.json (trusted model metadata, simple flat dict).
@@ -845,6 +921,180 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
             return out;
         };
 
+        auto decode_ctc_beam = [&](bool mask, const std::string& lang, float& c_sum, int& c_cnt) -> std::vector<Emit> {
+            const EnLexModel& lm = en_lex_model();
+            constexpr int kBeam = 8;
+            constexpr int kTopK = 6;
+            constexpr float kNegInf = -1e30f;
+            auto lse = [](float a, float b) -> float {
+                if (a <= kNegInf * 0.5f) return b;
+                if (b <= kNegInf * 0.5f) return a;
+                const float m = std::max(a, b);
+                return m + std::log1p(std::exp(-std::abs(a - b)));
+            };
+            struct Beam {
+                std::vector<int> seq;
+                std::vector<int> emit_t;
+                uint64_t hash = 14695981039346656037ULL;
+                float p_b = kNegInf, p_nb = kNegInf, p_ctc = kNegInf;
+                int32_t trie_node = 0;
+                uint16_t word_len = 0, n_upper = 0;
+                bool first_upper = false, prev_digit = false;
+                uint8_t c1 = 0, c2 = 0;
+                float lm_score = 0.f;
+                float total() const { return p_ctc + lm_score; }
+            };
+            auto flush_word = [&](Beam& b) {
+                if (b.word_len > 0) {
+                    if (!b.prev_digit && b.n_upper <= 1) {
+                        b.lm_score += 0.14f * lm.char_lp(b.c1, b.c2, 27);
+                    }
+                    if (!b.prev_digit && b.word_len >= 3 && b.word_len <= 18 && b.trie_node > 0 && lm.is_word[b.trie_node]) {
+                        if (b.n_upper == 0 || (b.n_upper == 1 && b.first_upper)) {
+                            b.lm_score += (b.word_len >= 5) ? 1.45f : 1.10f;
+                        }
+                    }
+                    b.trie_node = 0; b.word_len = 0; b.n_upper = 0;
+                    b.first_upper = false; b.c1 = 0; b.c2 = 0;
+                }
+            };
+            auto advance_lm = [&](Beam& b, char32_t cp) {
+                if ((cp >= U'a' && cp <= U'z') || (cp >= U'A' && cp <= U'Z')) {
+                    const bool is_u = (cp >= U'A' && cp <= U'Z');
+                    const int c3 = static_cast<int>(is_u ? (cp - U'A') : (cp - U'a')) + 1;
+                    if (b.word_len == 0) b.first_upper = is_u;
+                    if (is_u) ++b.n_upper;
+                    ++b.word_len;
+                    if (b.trie_node >= 0 && b.n_upper <= 1 && !b.prev_digit) {
+                        b.trie_node = lm.trie[b.trie_node][c3 - 1];
+                        if (b.trie_node >= 0) b.lm_score += 0.04f;
+                    } else {
+                        b.trie_node = -1;
+                    }
+                    if (b.n_upper <= 1 && !b.prev_digit) {
+                        b.lm_score += 0.12f * lm.char_lp(b.c1, b.c2, c3);
+                        b.c1 = b.c2;
+                        b.c2 = static_cast<uint8_t>(c3);
+                    }
+                } else {
+                    const bool is_dg = (cp >= U'0' && cp <= U'9');
+                    if (is_dg) b.prev_digit = true;
+                    flush_word(b);
+                    b.prev_digit = is_dg;
+                }
+            };
+
+            std::vector<Beam> beams(1);
+            beams[0].p_b = 0.f;
+            beams[0].p_ctc = 0.f;
+
+            std::vector<float> frame_pmax(T, 0.f);
+            std::vector<float> logp(impl_->n_cls, kNegInf);
+            std::vector<std::pair<float, int>> topc;
+            topc.reserve(impl_->n_cls);
+
+            for (int t = 0; t < T; ++t) {
+                const float* lp = logits.data() + static_cast<size_t>(t) * impl_->n_cls;
+                float max_v = lp[0];
+                for (int c = 1; c < impl_->n_cls; ++c) {
+                    if (mask && !char_allowed_for_lang(impl_->vocab[c - 1], lang)) continue;
+                    if (lp[c] > max_v) max_v = lp[c];
+                }
+                float z = std::exp(lp[0] - max_v);
+                for (int c = 1; c < impl_->n_cls; ++c) {
+                    if (mask && !char_allowed_for_lang(impl_->vocab[c - 1], lang)) continue;
+                    z += std::exp(lp[c] - max_v);
+                }
+                const float log_z = max_v + std::log(std::max(z, 1e-12f));
+                frame_pmax[t] = 1.0f / std::max(z, 1.0f);
+                logp[0] = lp[0] - log_z;
+                topc.clear();
+                for (int c = 1; c < impl_->n_cls; ++c) {
+                    if (mask && !char_allowed_for_lang(impl_->vocab[c - 1], lang)) continue;
+                    float v = lp[c] - log_z;
+                    logp[c] = v;
+                    if (v >= (max_v - log_z) - 5.5f) topc.emplace_back(v, c);
+                }
+                if (static_cast<int>(topc.size()) > kTopK) {
+                    std::partial_sort(topc.begin(), topc.begin() + kTopK, topc.end(),
+                                      [](const auto& a, const auto& b) { return a.first > b.first; });
+                    topc.resize(kTopK);
+                }
+
+                std::vector<Beam> next_beams;
+                next_beams.reserve(beams.size() * (topc.size() + 2));
+                auto merge_beam = [&](const std::vector<int>& seq, uint64_t h, const Beam& proto,
+                                      float add_b, float add_nb, bool apply_lm, char32_t emit_cp, int emit_t_new) {
+                    for (auto& nb : next_beams) {
+                        if (nb.hash == h && nb.seq == seq) {
+                            nb.p_b = lse(nb.p_b, add_b);
+                            nb.p_nb = lse(nb.p_nb, add_nb);
+                            nb.p_ctc = lse(nb.p_b, nb.p_nb);
+                            return;
+                        }
+                    }
+                    Beam nb = proto;
+                    nb.seq = seq;
+                    nb.hash = h;
+                    if (emit_t_new >= 0) nb.emit_t.push_back(emit_t_new);
+                    if (apply_lm) advance_lm(nb, emit_cp);
+                    nb.p_b = add_b;
+                    nb.p_nb = add_nb;
+                    nb.p_ctc = lse(nb.p_b, nb.p_nb);
+                    next_beams.push_back(std::move(nb));
+                };
+
+                for (const auto& b : beams) {
+                    // Blank step preserves collapsed sequence and LM state
+                    merge_beam(b.seq, b.hash, b, b.p_ctc + logp[0], kNegInf, false, 0, -1);
+                    for (const auto& [lp_c, c] : topc) {
+                        if (!b.seq.empty() && b.seq.back() == c) {
+                            // Extend non-blank run without duplicating character
+                            merge_beam(b.seq, b.hash, b, kNegInf, b.p_nb + lp_c, false, 0, -1);
+                            // Emit genuine double letter only via blank bridge (b.p_b)
+                            if (b.p_b > kNegInf * 0.5f) {
+                                std::vector<int> ns = b.seq;
+                                ns.push_back(c);
+                                uint64_t nh = (b.hash ^ static_cast<uint64_t>(c)) * 1099511628211ULL;
+                                merge_beam(ns, nh, b, kNegInf, b.p_b + lp_c, true, impl_->vocab[c - 1], t);
+                            }
+                        } else {
+                            std::vector<int> ns = b.seq;
+                            ns.push_back(c);
+                            uint64_t nh = (b.hash ^ static_cast<uint64_t>(c)) * 1099511628211ULL;
+                            merge_beam(ns, nh, b, kNegInf, b.p_ctc + lp_c, true, impl_->vocab[c - 1], t);
+                        }
+                    }
+                }
+                if (static_cast<int>(next_beams.size()) > kBeam) {
+                    std::partial_sort(next_beams.begin(), next_beams.begin() + kBeam, next_beams.end(),
+                                      [](const Beam& a, const Beam& b) { return a.total() > b.total(); });
+                    next_beams.resize(kBeam);
+                }
+                beams = std::move(next_beams);
+            }
+
+            size_t best_idx = 0;
+            float best_sc = -1e30f;
+            for (size_t i = 0; i < beams.size(); ++i) {
+                flush_word(beams[i]);
+                if (beams[i].total() > best_sc) { best_sc = beams[i].total(); best_idx = i; }
+            }
+            const auto& win = beams[best_idx];
+            std::vector<Emit> out;
+            out.reserve(win.seq.size());
+            c_sum = 0.f; c_cnt = 0;
+            for (size_t i = 0; i < win.seq.size(); ++i) {
+                int t_em = (i < win.emit_t.size()) ? win.emit_t[i] : 0;
+                const float* lp = logits.data() + static_cast<size_t>(t_em) * impl_->n_cls;
+                const int cls = win.seq[i];
+                out.push_back({impl_->vocab[cls - 1], t_em, lp[cls]});
+                c_sum += frame_pmax[t_em];
+                ++c_cnt;
+            }
+            return out;
+        };
+
         float c_sum = 0.f; int c_cnt = 0;
         std::vector<Emit> emits = decode_greedy(use_mask, slice_lang, c_sum, c_cnt);
 
@@ -861,18 +1111,22 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
             emits = decode_greedy(true, slice_lang, c_sum, c_cnt);
             n_indic = 0;
         }
-        conf_sum += c_sum;
-        conf_cnt += c_cnt;
 
-        // Logit-guided CTC context disambiguation for noisy Latin/English prose (e.g., 1910s typewriter scans):
-        // resolves ambiguous digit-in-word (shou1d->should, thi8->this, wi11->will) and mid-word case flips
-        // ONLY when the neural network's own runner-up ASCII letter logit is within a tight margin.
+        // Upgrade English/Latin non-math prose lines from 1-step greedy to K=8 CTC Prefix Beam Search
+        // with Trie Lexicon Prefix/Word + Char 3-Gram LM bonuses (handles insertions/deletions/splits).
         bool is_prose_en = (slice_lang == "en" || (n_latin >= 4 && n_indic == 0));
         if (is_prose_en) {
             for (const auto& e : emits) {
                 if (e.cp == U'=' || e.cp == 0x2211 || e.cp == 0x222B) { is_prose_en = false; break; }
             }
         }
+        if (is_prose_en && T > 0 && en_lex_model().trie.size() > 1) {
+            emits = decode_ctc_beam(use_mask, slice_lang, c_sum, c_cnt);
+        }
+        conf_sum += c_sum;
+        conf_cnt += c_cnt;
+
+        // Post-beam logit-guided digit-in-word (shou1d->should) and mid-word case polish
         if (is_prose_en && emits.size() >= 3) {
             auto is_lo = [](char32_t c) { return c >= U'a' && c <= U'z'; };
             auto is_hi = [](char32_t c) { return c >= U'A' && c <= U'Z'; };
@@ -910,94 +1164,6 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
                             break;
                         }
                     }
-                }
-            }
-
-            // Logit-guided English word rescorer: for out-of-vocabulary lowercase/Title-case words (len >= 3),
-            // check if 1-char (delta <= 2.6) or 2-char (each <= 1.8, sum <= 3.0) runner-up CTC letters form a valid word.
-            const auto& lex = en_lexicon();
-            if (!lex.empty()) {
-                // Precompute ASCII letter class indices once per slice
-                int lo_idx[26], hi_idx[26];
-                for (int a = 0; a < 26; ++a) { lo_idx[a] = -1; hi_idx[a] = -1; }
-                for (int c = 1; c < impl_->n_cls; ++c) {
-                    char32_t vc = impl_->vocab[c - 1];
-                    if (vc >= U'a' && vc <= U'z') lo_idx[vc - U'a'] = c;
-                    else if (vc >= U'A' && vc <= U'Z') hi_idx[vc - U'A'] = c;
-                }
-                size_t pos = 0;
-                while (pos < emits.size()) {
-                    if (!is_lo(emits[pos].cp) && !is_hi(emits[pos].cp)) { ++pos; continue; }
-                    size_t end = pos;
-                    while (end < emits.size() && (is_lo(emits[end].cp) || is_hi(emits[end].cp))) ++end;
-                    const size_t wlen = end - pos;
-                    // Only touch lowercase, Title-case, or mostly-lowercase words (skip ALL-CAPS acronyms & words adjacent to digits)
-                    int n_hi = 0;
-                    for (size_t j = pos; j < end; ++j) if (is_hi(emits[j].cp)) ++n_hi;
-                    const bool mostly_lo = (n_hi <= 1) || (n_hi == 2 && is_hi(emits[pos].cp) && wlen >= 4);
-                    const bool adj_digit = (pos > 0 && is_dg(emits[pos - 1].cp)) || (end < emits.size() && is_dg(emits[end].cp));
-                    if (wlen >= 3 && wlen <= 18 && mostly_lo && !adj_digit) {
-                        const bool first_cap = is_hi(emits[pos].cp);
-                        std::string word(wlen, ' ');
-                        for (size_t j = 0; j < wlen; ++j) {
-                            char32_t ch = emits[pos + j].cp;
-                            word[j] = static_cast<char>(is_hi(ch) ? (ch + 32) : ch);
-                        }
-                        if (lex.find(word) == lex.end()) {
-                            // Collect close runner-up letters at each position
-                            struct Cand { size_t j; char ch; float cost; };
-                            std::vector<Cand> cands;
-                            for (size_t j = 0; j < wlen; ++j) {
-                                const float* lp = logits.data() + static_cast<size_t>(emits[pos + j].t) * impl_->n_cls;
-                                const float mv = emits[pos + j].max_v;
-                                for (int a = 0; a < 26; ++a) {
-                                    char ch = static_cast<char>('a' + a);
-                                    if (ch == word[j]) continue;
-                                    int ci = (j == 0 && first_cap) ? hi_idx[a] : lo_idx[a];
-                                    if (ci <= 0) continue;
-                                    float cost = mv - lp[ci];
-                                    if (cost <= 3.5f) cands.push_back({j, ch, cost});
-                                }
-                            }
-                            float best_cost = 1e9f;
-                            std::string best_w;
-                            // 1-char substitutions
-                            for (const auto& cd : cands) {
-                                std::string tw = word;
-                                tw[cd.j] = cd.ch;
-                                if (lex.find(tw) != lex.end() && cd.cost < best_cost) {
-                                    best_cost = cd.cost;
-                                    best_w = std::move(tw);
-                                }
-                            }
-                            // 2-char substitutions (strictly bounded, only if no 1-char match)
-                            if (best_w.empty() && wlen >= 4) {
-                                for (size_t a = 0; a < cands.size(); ++a) {
-                                    if (cands[a].cost > 1.8f) continue;
-                                    for (size_t b = a + 1; b < cands.size(); ++b) {
-                                        if (cands[b].j == cands[a].j || cands[b].cost > 1.8f) continue;
-                                        float tot = cands[a].cost + cands[b].cost;
-                                        if (tot > 3.0f || tot >= best_cost) continue;
-                                        std::string tw = word;
-                                        tw[cands[a].j] = cands[a].ch;
-                                        tw[cands[b].j] = cands[b].ch;
-                                        if (lex.find(tw) != lex.end()) {
-                                            best_cost = tot;
-                                            best_w = std::move(tw);
-                                        }
-                                    }
-                                }
-                            }
-                            if (!best_w.empty()) {
-                                for (size_t j = 0; j < wlen; ++j) {
-                                    char ch = best_w[j];
-                                    if (j == 0 && first_cap) ch = static_cast<char>(ch - 32);
-                                    emits[pos + j].cp = static_cast<char32_t>(ch);
-                                }
-                            }
-                        }
-                    }
-                    pos = end;
                 }
             }
         }

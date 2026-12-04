@@ -812,7 +812,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
 
                 for (const auto& mb : mboxes) {
                     const float mw = mb.x1 - mb.x0, mh = mb.y1 - mb.y0;
-                    if (mw < 36.f || mh < 22.f || mh > 0.25f * img.h) continue;
+                    if (mw < 36.f || mh < 22.f || mh > 0.25f * img.h || mw > 14.0f * mh) continue;
                     LineBox u = mb;
                     int hits = 0;
                     for (size_t i = 0; i < boxes.size(); ++i) {
@@ -836,7 +836,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     if (absorbed[i]) continue;
                     auto b = boxes[i];
                     bool is_nm = false;
-                    if (pm.box_coverage(6, b.x0, b.y0, b.x1, b.y1, img.w, img.h) >= 0.55f) {
+                    const float bw = b.x1 - b.x0, bh = std::max(1.f, b.y1 - b.y0);
+                    if (bw <= 14.0f * bh && pm.box_coverage(6, b.x0, b.y0, b.x1, b.y1, img.w, img.h) >= 0.55f) {
                         is_nm = true;
                         b.role = "body";
                     } else if (pm.box_coverage(3, b.x0, b.y0, b.x1, b.y1, img.w, img.h) >= 0.45f) {
