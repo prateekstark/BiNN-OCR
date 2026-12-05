@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <string_view>
 
 namespace binnocr {
@@ -59,7 +60,64 @@ std::string xml_unescape(std::string_view s) {
 struct WordBox {
     float x0, y0, x1, y1;
     std::string text;
+    int line = -1;  // pdftotext <line> index on the page (column-aware grouping), -1 = unknown
 };
+
+// Script candidates: short tokens, or up to 14 bytes of math-ish content (e.g. "N\\times 1", "t-M+1")
+// with no prose run of >= 4 ASCII letters outside a LaTeX command.
+bool script_len_ok(const std::string& t) {
+    if (t.size() <= 5) return true;
+    if (t.size() > 14) return false;
+    int run = 0;
+    bool in_cmd = false;
+    for (unsigned char c : t) {
+        if (c == '\\') { in_cmd = true; run = 0; continue; }
+        if (std::isalpha(c)) {
+            if (!in_cmd && ++run >= 4) return false;
+        } else {
+            in_cmd = false;
+            run = 0;
+        }
+    }
+    return true;
+}
+
+// pdftotext maps blackboard-bold (msbm) glyphs to plain ASCII capitals. Recover \\mathbb{R,C,Q,Z}
+// only for a standalone capital in an unambiguous set-theoretic slot: right after \\in / \\subset /
+// \\times / arrows / \\notin, or directly followed by "\\times" or a ^ superscript.
+void recover_blackboard(std::string& t) {
+    static const char* kPrev[] = {"\\in", "\\notin", "\\subset", "\\subseteq", "\\times",
+                                  "\\rightarrow", "\\to", "\\mapsto", "\\cup", "\\cap"};
+    std::string out;
+    out.reserve(t.size() + 16);
+    for (size_t i = 0; i < t.size(); ++i) {
+        const char c = t[i];
+        const bool cand = (c == 'R' || c == 'C' || c == 'Q' || c == 'Z') &&
+                          (i == 0 || !(std::isalnum(static_cast<unsigned char>(t[i - 1])) || t[i - 1] == '\\' ||
+                                       t[i - 1] == '{' || t[i - 1] == '_' || t[i - 1] == '^')) &&
+                          (i + 1 >= t.size() || !std::isalnum(static_cast<unsigned char>(t[i + 1])));
+        if (cand) {
+            size_t p = out.size();
+            while (p > 0 && out[p - 1] == ' ') --p;
+            bool prev_ok = false;
+            for (const char* pv : kPrev) {
+                const size_t L = std::strlen(pv);
+                if (p >= L && out.compare(p - L, L, pv) == 0) { prev_ok = true; break; }
+            }
+            size_t q = i + 1;
+            while (q < t.size() && t[q] == ' ') ++q;
+            const bool next_ok = (q < t.size() && t[q] == '^') || t.compare(q, 6, "\\times") == 0;
+            if (prev_ok || next_ok) {
+                out += "\\mathbb{";
+                out.push_back(c);
+                out.push_back('}');
+                continue;
+            }
+        }
+        out.push_back(c);
+    }
+    t = std::move(out);
+}
 
 }  // namespace
 
@@ -84,9 +142,15 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
         // Extract all <word ...>...</word> elements on this page
         std::vector<WordBox> words;
         size_t cur = ptag_end + 1;
+        int line_id = -1;
+        size_t next_line = xml.find("<line ", cur);
         while (cur < pend) {
             auto ws = xml.find("<word ", cur);
             if (ws == std::string::npos || ws >= pend) break;
+            while (next_line != std::string::npos && next_line < ws) {
+                ++line_id;
+                next_line = xml.find("<line ", next_line + 1);
+            }
             auto wte = xml.find('>', ws);
             auto we = xml.find("</word>", wte);
             if (wte == std::string::npos || we == std::string::npos || we > pend) break;
@@ -97,6 +161,7 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
             wb.x1 = attr_float(wtag, "xMax");
             wb.y1 = attr_float(wtag, "yMax");
             wb.text = xml_unescape(std::string_view(xml.data() + wte + 1, we - wte - 1));
+            wb.line = line_id;
             if (!wb.text.empty() && wb.x1 > wb.x0 && wb.y1 > wb.y0) words.push_back(std::move(wb));
             cur = we + 7;
         }
@@ -117,13 +182,57 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
                 return a.x0 < b.x0;
             });
 
+            // Typical inter-word space on this page (median positive gap between x-adjacent words on the
+            // same baseline). Tiny-font / OCR text layers space words at ~0.8x word height, which the fixed
+            // 0.72x med_h split would shatter into fragments (and the top ones get eaten as headers).
+            float typ_space = 0.f;
+            {
+                std::vector<float> gaps;
+                for (size_t k = 1; k < words.size(); ++k) {
+                    const auto& p = words[k - 1];
+                    const auto& q = words[k];
+                    const float pcy = 0.5f * (p.y0 + p.y1), qcy = 0.5f * (q.y0 + q.y1);
+                    if (std::abs(pcy - qcy) > 0.25f * med_h) continue;
+                    const float g = q.x0 - p.x1;
+                    if (g > 0.05f * med_h && g < 2.0f * med_h) gaps.push_back(g);
+                }
+                if (gaps.size() >= 20) {
+                    std::nth_element(gaps.begin(), gaps.begin() + gaps.size() / 2, gaps.end());
+                    typ_space = gaps[gaps.size() / 2];
+                }
+            }
+
+            // Page-wide x coverage (words per 1pt column). A column gutter is a near-empty vertical strip;
+            // relaxed word-gap merging must never bridge one.
+            std::vector<int> x_cov(static_cast<size_t>(std::max(1.f, pg.width)) + 2, 0);
+            for (const auto& w : words) {
+                const int a0 = std::clamp(static_cast<int>(w.x0), 0, static_cast<int>(x_cov.size()) - 1);
+                const int a1 = std::clamp(static_cast<int>(w.x1), 0, static_cast<int>(x_cov.size()) - 1);
+                for (int x = a0; x <= a1; ++x) ++x_cov[x];
+            }
+            const int peak_cov = *std::max_element(x_cov.begin(), x_cov.end());
+            auto gap_is_gutter = [&](float gx0, float gx1) -> bool {
+                const int a0 = std::clamp(static_cast<int>(std::ceil(gx0)), 0, static_cast<int>(x_cov.size()) - 1);
+                const int a1 = std::clamp(static_cast<int>(std::floor(gx1)), 0, static_cast<int>(x_cov.size()) - 1);
+                int mn = peak_cov;
+                for (int x = a0; x <= a1; ++x) mn = std::min(mn, x_cov[x]);
+                return a0 <= a1 && mn * 12 <= peak_cov;
+            };
+
             struct SegTok {
                 float x0, y0, x1, y1;
                 size_t c0, c1;
                 std::string text;
+                // Base glyph box before any sub/superscript was attached (-1 = unset, use y0/y1)
+                float by0 = -1.f, by1 = -1.f;
+                // Last attached script group on this token: kind ('_'/'^'), start offset in seg text, right edge
+                char script_kind = 0;
+                size_t script_c = 0;
+                float script_x1 = 0.f;
             };
             std::vector<WordBox> segs;
             std::vector<std::vector<SegTok>> seg_toks;
+            std::vector<int> seg_line;  // pdftotext line of the last word appended to each segment
 // Convert Unicode math & Greek symbols emitted by pdftotext into canonical LaTeX commands.
 // Normal ASCII prose is untouched (zero risk to headers/tables/prose benchmarks).
             auto unicode_math_to_latex = [](const std::string& s) -> std::string {
@@ -243,12 +352,12 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
             case 0x27E9: case 0x232A: case 0x3009: append_cmd("\\rangle"); break;
             case 0x2295: case 0x2A01: append_cmd("\\oplus"); break;
             case 0x2297: case 0x2A02: append_cmd("\\otimes"); break;
-            case 0x2205: case 0x2300: append_cmd("\\varnothing"); break;
+            case 0x2205: case 0x2300: append_cmd("\\emptyset"); break;
             case 0x22EF: append_cmd("\\cdots"); break;
             case 0x2225: append_cmd("\\|"); break;
             case 0x2212: out.push_back('-'); break;
             case 0x2026: append_cmd("\\ldots"); break;
-            case 0x2032: append_cmd("\\prime"); break;
+            case 0x2032: out.push_back('\''); break;
             case 0x2283: append_cmd("\\supset"); break;
             case 0x2287: append_cmd("\\supseteq"); break;
             case 0x22A5: append_cmd("\\perp"); break;
@@ -259,6 +368,8 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
             case 0x2227: append_cmd("\\wedge"); break;
             case 0x2228: append_cmd("\\vee"); break;
             case 0x00AC: append_cmd("\\neg"); break;
+            // Combining long solidus overlay (pdftotext emits it before the negated relation: "̸∈")
+            case 0x0338: append_cmd("\\not"); break;
             // Combining math accents (wrap preceding ASCII letter when present)
             case 0x0302: case 0x0303: case 0x0304: case 0x0307: case 0x0308: case 0x20D7: {
                 const char* acc = (cp == 0x0302) ? "\\hat" : (cp == 0x0303) ? "\\tilde" :
@@ -312,10 +423,6 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
                         w.text.empty() || w.text.find('|') != std::string::npos ||
                         w.text.back() == ',' || w.text.back() == '.' || w.text.back() == ';' ||
                         (w.text.front() == '(' && (w.text.back() != ')' || wh > 0.72f * sh));
-                    const bool small_tok = (!bad_script_tok && wh <= 0.84f * sh && w.text.size() <= 5 &&
-                                            gap >= -0.20f * med_h && gap <= 0.16f * med_h &&
-                                            !s.text.empty() && s.text.back() != ' ' &&
-                                            s.text.back() != '.' && s.text.back() != ',' && s.text.back() != ':');
                     auto is_single_latex_atom = [](const std::string& t) {
                         if (t.size() == 1) return true;
                         if (t.size() >= 2 && t[0] == '\\') {
@@ -325,35 +432,71 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
                         }
                         return false;
                     };
-                    if (small_tok && wcy > scy + 0.18f * sh && wcy <= scy + 0.75f * sh) {
-                        s.x1 = std::max(s.x1, w.x1);
-                        const std::string sub = is_single_latex_atom(w.text) ? ("_" + w.text) : ("_{" + w.text + "}");
-                        s.text += sub;
-                        if (!seg_toks[i].empty()) {
-                            auto& lt = seg_toks[i].back();
-                            lt.x1 = std::max(lt.x1, w.x1);
-                            lt.y0 = std::min(lt.y0, w.y0);
-                            lt.y1 = std::max(lt.y1, w.y1);
-                            lt.c1 = s.text.size();
-                            lt.text += sub;
+                    // Sub/superscript attach, anchored on the base TOKEN the script trails (not the whole
+                    // segment box, which earlier scripts/tall glyphs inflate). Words are sorted by baseline
+                    // band, so a script that drops/rises past the band tolerance arrives after the whole base
+                    // line was built: find the trailing token anywhere in the segment and splice in place.
+                    if (!bad_script_tok && script_len_ok(w.text) && !seg_toks[i].empty()) {
+                        auto& toks = seg_toks[i];
+                        size_t best_k = toks.size();
+                        float best_g = 1e9f;
+                        for (size_t k = 0; k < toks.size(); ++k) {
+                            const float g = w.x0 - toks[k].x1;
+                            if (g >= -0.20f * med_h && g <= 0.16f * med_h && std::abs(g) < best_g) {
+                                best_g = std::abs(g);
+                                best_k = k;
+                            }
                         }
-                        merged = true;
-                        break;
-                    }
-                    if (small_tok && wcy < scy - 0.18f * sh && wcy >= scy - 0.75f * sh) {
-                        s.x1 = std::max(s.x1, w.x1);
-                        const std::string sup = is_single_latex_atom(w.text) ? ("^" + w.text) : ("^{" + w.text + "}");
-                        s.text += sup;
-                        if (!seg_toks[i].empty()) {
-                            auto& lt = seg_toks[i].back();
-                            lt.x1 = std::max(lt.x1, w.x1);
-                            lt.y0 = std::min(lt.y0, w.y0);
-                            lt.y1 = std::max(lt.y1, w.y1);
-                            lt.c1 = s.text.size();
-                            lt.text += sup;
+                        if (best_k < toks.size()) {
+                            auto& lt = toks[best_k];
+                            const float b0 = lt.by0 >= 0.f ? lt.by0 : lt.y0;
+                            const float b1 = lt.by1 >= 0.f ? lt.by1 : lt.y1;
+                            const float th = std::max(1.f, b1 - b0);
+                            const float tcy = 0.5f * (b0 + b1);
+                            const char prev_ch = lt.c1 > 0 ? s.text[lt.c1 - 1] : ' ';
+                            const bool base_ok = prev_ch != ' ' && prev_ch != '.' && prev_ch != ',' && prev_ch != ':';
+                            const bool paren_ok = !(w.text.front() == '(' && (w.text.back() != ')' || wh > 0.72f * th));
+                            const bool is_sub = wcy > tcy + 0.18f * th && wcy <= tcy + 0.75f * th;
+                            const bool is_sup = wcy < tcy - 0.18f * th && wcy >= tcy - 0.75f * th;
+                            if (base_ok && paren_ok && wh <= 0.84f * th && (is_sub || is_sup)) {
+                                const char kind = is_sub ? '_' : '^';
+                                const size_t at = lt.c1;
+                                size_t sc = at;
+                                std::string grp;
+                                size_t old_len = 0;
+                                if (lt.script_kind == kind && lt.script_c < at &&
+                                    w.x0 - lt.script_x1 <= 0.16f * med_h) {
+                                    // Extend the adjacent same-level group: x_{t-M} + "+1" -> x_{t-M+1}
+                                    sc = lt.script_c;
+                                    std::string body = s.text.substr(sc + 1, at - sc - 1);
+                                    if (body.size() >= 2 && body.front() == '{' && body.back() == '}')
+                                        body = body.substr(1, body.size() - 2);
+                                    grp = std::string(1, kind) + "{" + body + w.text + "}";
+                                    old_len = at - sc;
+                                } else {
+                                    grp = is_single_latex_atom(w.text) ? (std::string(1, kind) + w.text)
+                                                                       : (std::string(1, kind) + "{" + w.text + "}");
+                                }
+                                s.text.replace(sc, old_len, grp);
+                                const long delta = static_cast<long>(grp.size()) - static_cast<long>(old_len);
+                                for (size_t k = 0; k < toks.size(); ++k) {
+                                    if (k == best_k) continue;
+                                    if (toks[k].c0 >= at) { toks[k].c0 += delta; toks[k].c1 += delta; }
+                                }
+                                if (lt.by0 < 0.f) { lt.by0 = lt.y0; lt.by1 = lt.y1; }
+                                lt.c1 = static_cast<size_t>(static_cast<long>(at) + delta);
+                                lt.text = s.text.substr(lt.c0, lt.c1 - lt.c0);
+                                lt.x1 = std::max(lt.x1, w.x1);
+                                lt.y0 = std::min(lt.y0, w.y0);
+                                lt.y1 = std::max(lt.y1, w.y1);
+                                lt.script_kind = kind;
+                                lt.script_c = sc;
+                                lt.script_x1 = w.x1;
+                                s.x1 = std::max(s.x1, w.x1);
+                                merged = true;
+                                break;
+                            }
                         }
-                        merged = true;
-                        break;
                     }
                     auto has_digit = [](const std::string& str) {
                         for (unsigned char ch : str) if (ch >= '0' && ch <= '9') return true;
@@ -374,7 +517,13 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
                     const bool table_like_gap = has_digit(w.text) ||
                         (!seg_toks[i].empty() && has_digit(seg_toks[i].back().text)) ||
                         (s.text.size() <= 18 && w.text.size() <= 18);
-                    const float max_gap = table_like_gap ? (0.72f * med_h) : (0.95f * med_h);
+                    // Relax to the page's measured word spacing only within one pdftotext line: its layout
+                    // analysis already split columns, so a narrow gutter is never bridged.
+                    const bool same_pdf_line = (w.line >= 0 && w.line == seg_line[i]) &&
+                                               gap > 0.72f * med_h && !gap_is_gutter(s.x1, w.x0);
+                    const float rel = same_pdf_line ? typ_space : 0.f;
+                    const float max_gap = table_like_gap ? std::max(0.72f * med_h, 1.45f * rel)
+                                                         : std::max(0.95f * med_h, 1.75f * rel);
                     if (!eq_tag_separated && std::abs(wcy - scy) <= 0.45f * med_h && gap >= -0.5f * med_h && gap <= max_gap) {
                         s.x0 = std::min(s.x0, w.x0);
                         s.y0 = std::min(s.y0, w.y0);
@@ -391,12 +540,14 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
                         const size_t c0 = s.text.size();
                         s.text += w.text;
                         seg_toks[i].push_back(SegTok{w.x0, w.y0, w.x1, w.y1, c0, s.text.size(), w.text});
+                        seg_line[i] = w.line;
                         merged = true;
                         break;
                     }
                 }
                 if (!merged) {
                     seg_toks.push_back({SegTok{w.x0, w.y0, w.x1, w.y1, 0, w.text.size(), w.text}});
+                    seg_line.push_back(w.line);
                     segs.push_back(std::move(w));
                 }
             }
@@ -496,7 +647,13 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
                     dl.text.find("_{") != std::string::npos || dl.text.find("^{") != std::string::npos) {
                     replace_all(dl.text, "\xE2\x86\x92", "\\rightarrow ");
                     replace_all(dl.text, "\xE2\x86\x90", "\\leftarrow ");
-                    static const char* kMathFns[] = {"log", "ln", "sin", "cos", "tan", "exp", "det"};
+                    static const char* kMathFns[] = {"log", "ln", "sin", "cos", "tan", "exp", "det",
+                                                     "max", "min", "sup", "inf", "lim", "dim", "ker",
+                                                     "gcd", "deg", "arg"};
+                    replace_all(dl.text, "\\not =", "\\neq ");
+                    recover_blackboard(dl.text);
+                    replace_all(dl.text, "_{max}", "_{\\max}");
+                    replace_all(dl.text, "_{min}", "_{\\min}");
                     for (const char* fn : kMathFns) {
                         const std::string fns(fn);
                         size_t p = 0;
@@ -504,6 +661,7 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
                             const bool left_ok = (p == 0 || (!std::isalpha(static_cast<unsigned char>(dl.text[p - 1])) && dl.text[p - 1] != '\\'));
                             const size_t q = p + fns.size();
                             const bool right_ok = (q < dl.text.size() && (dl.text[q] == '(' || dl.text[q] == '|' ||
+                                dl.text[q] == '{' || dl.text[q] == '_' ||
                                 (dl.text[q] == ' ' && q + 1 < dl.text.size() &&
                                  (dl.text[q + 1] == '(' || dl.text[q + 1] == '|' || dl.text[q + 1] == '\\' ||
                                   (std::isalpha(static_cast<unsigned char>(dl.text[q + 1])) &&

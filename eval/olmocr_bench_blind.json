@@ -6,13 +6,13 @@
       "pdfs": 10,
       "tests": 43,
       "binn": 65.11627906976744,
-      "ocria": 100.0
+      "ocria": 11.627906976744185
     },
     "long_tiny_text": {
       "pdfs": 10,
       "tests": 50,
-      "binn": 84.0,
-      "ocria": 0.0
+      "binn": 86.0,
+      "ocria": 16.0
     },
     "multi_column": {
       "pdfs": 10,
@@ -24,7 +24,7 @@
       "pdfs": 10,
       "tests": 49,
       "binn": 16.3265306122449,
-      "ocria": 16.3265306122449
+      "ocria": 24.489795918367346
     },
     "tables": {
       "pdfs": 10,
@@ -35,18 +35,18 @@
     "arxiv_math": {
       "pdfs": 10,
       "tests": 56,
-      "binn": 8.928571428571429,
-      "ocria": 0.0
+      "binn": 10.714285714285714,
+      "ocria": 37.5
     },
     "old_scans_math": {
       "pdfs": 10,
       "tests": 117,
-      "binn": 5.982905982905983,
-      "ocria": 0.0
+      "binn": 7.6923076923076925,
+      "ocria": 6.837606837606837
     }
   },
-  "binn_overall": 38.68162393291874,
-  "ocria_overall": 16.61807580174927,
-  "binn_pps": 0.16875780732584972,
+  "binn_overall": 39.4666405036496,
+  "ocria_overall": 13.77932996181691,
+  "binn_pps": 0.1792773938657474,
   "ocria_pps": 0.0
 }
