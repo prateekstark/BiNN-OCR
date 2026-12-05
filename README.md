@@ -31,9 +31,9 @@ Zero Python runtime. Zero GPU required. Beats **Tesseract 5** (`~150 MB` Indic) 
 flowchart LR
     A["Input PDF / Photo"] --> B{"Born-Digital\nText Layer?"}
     B -- "Yes (Clean CMap)" --> C["pdf_bbox Fast Path\nUnicode→LaTeX + Sub/Sup"]
-    B -- "No / Scanned / Broken PUA" --> D["PageNet-Multi v3 (181.9 KB)\n8-Head 1-Bit Layout U-Net"]
+    B -- "No / Scanned / Broken PUA" --> D["PageNet-Multi v4 (181.9 KB)\n8-Head 1-Bit Layout U-Net"]
     C --> E["Display Math Groups"]
-    E --> F["BiMathNet v2 (2.07 MB)\n1-Bit 2D CNN + 6L Transformer"]
+    E --> F["BiMathNet v3 (2.07 MB)\n1-Bit 2D CNN + 6L Transformer"]
     D --> G["Rec-RetNet (597.8 KB)\n13-Lang 1-Bit CTC + Lexicon"]
     D --> F
     C --> H["Structure & Emitters\nMulti-Col Order • Table Grid • De-Hyphen"]
@@ -69,7 +69,7 @@ Strict official `train` vs. `test` parquet separation (`ta` and `ml` have **0** 
 
 ### 2. Official `allenai/olmOCR-bench` (Dev Slice vs. Blind Unseen Held-Out Slice)
 
-> **Methodology Disclosure:** Our local streaming evaluator ([`eval/bench_olmocr.py`](eval/bench_olmocr.py)) evaluates 7 categories using canonicalized LaTeX substring checks (vs. the full `1,403`-PDF 8-category official KaTeX-AST suite). All training corpora for `v10_cursive.binn` (`v9` + frozen-BN KL-anchored cursive SFT on `IAM`/`Bentham`/`jhofff` + synthetic `Z003`) and `PageNet-Multi v3` are 100% leak-free (disjoint from all evaluation PDFs). Because C++20 layout heuristics were iterated against `PDFs #1–#10/cat` (Dev Slice), we also report a **100% blind unseen held-out slice (`PDFs #11–#20/cat`, never inspected or tuned on)** to measure true out-of-sample generalization.
+> **Methodology Disclosure:** Our local streaming evaluator ([`eval/bench_olmocr.py`](eval/bench_olmocr.py)) evaluates 7 categories using canonicalized LaTeX substring checks (vs. the full `1,403`-PDF 8-category official KaTeX-AST suite). All training corpora for `v10_cursive.binn` (`v9` + frozen-BN KL-anchored cursive SFT on `IAM`/`Bentham`/`jhofff` + synthetic `Z003`) and `PageNet-Multi v4` are 100% leak-free (disjoint from all evaluation PDFs). Because C++20 layout heuristics were iterated against `PDFs #1–#10/cat` (Dev Slice), we also report a **100% blind unseen held-out slice (`PDFs #11–#20/cat`, never inspected or tuned on)** to measure true out-of-sample generalization.
 
 | Category | Dev Slice (`PDFs 1–10`) | **Blind Unseen (`PDFs 11–20`)** | Combined (`140 PDFs`) | OCRia-nano-1 Blind (same slice) |
 | :--- | :---: | :---: | :---: | :---: |

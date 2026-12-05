@@ -20,36 +20,44 @@ def make_pareto():
     fig.patch.set_facecolor("#0f172a")
     ax.set_facecolor("#1e293b")
 
+    # Published full-suite numbers (official scorer) for the other parsers.
     models = [
-        ("BiNN-OCR (1-bit C++20 CPU)\n140-PDF slice (blind: 38.7)", 2.83, 47.1, "#38bdf8", 280, (0, 42), True),
-        ("OCRia-nano-1 (full suite)", 30.0, 52.7, "#a78bfa", 150, (12, -16), False),
-        ("GOT-OCR 2.0 (580M, full)", 1400.0, 48.3, "#f87171", 150, (-135, -18), False),
-        ("Marker v1.6.2 (full)", 1500.0, 59.4, "#fbbf24", 150, (-105, 14), False),
-        ("MinerU v1.3.10 (full)", 2000.0, 61.5, "#34d399", 150, (12, -14), False),
-        ("olmOCR 2 (7B RLVR, full)", 15000.0, 82.4, "#e2e8f0", 180, (-150, -18), False),
+        ("OCRia-nano-1 (published)", 30.0, 52.7, "#a78bfa", 150, (12, 8), False),
+        ("GOT-OCR 2.0 (580M, published)", 1400.0, 48.3, "#f87171", 150, (-150, -22), False),
+        ("Marker v1.6.2 (published)", 1500.0, 59.4, "#fbbf24", 150, (-120, 14), False),
+        ("MinerU v1.3.10 (published)", 2000.0, 61.5, "#34d399", 150, (12, -14), False),
+        ("olmOCR 2 (7B RLVR, published)", 15000.0, 82.4, "#e2e8f0", 180, (-170, -18), False),
     ]
 
-    px = [2.83, 30.0, 1500.0, 2000.0, 15000.0]
-    py = [47.1, 52.7, 59.4, 61.5, 82.4]
-    ax.plot(px, py, linestyle="--", color="#38bdf8", alpha=0.50, linewidth=1.6, zorder=2,
-            label="Size-Accuracy Trend (BiNN-OCR: 140-PDF 7-cat slice; others: full 1,403-PDF suite)")
+    px = [30.0, 1500.0, 2000.0, 15000.0]
+    py = [52.7, 59.4, 61.5, 82.4]
+    ax.plot(px, py, linestyle="--", color="#94a3b8", alpha=0.45, linewidth=1.4, zorder=2,
+            label="Published full-suite results (official scorer)")
+
+    # Same-harness head-to-head on all 1,403 PDFs / 7,019 tests (local 7-category scorer).
+    ax.plot([2.83, 30.0], [40.6, 17.5], linestyle=":", color="#38bdf8", alpha=0.8, linewidth=1.6, zorder=2,
+            label="Local head-to-head, all 1,403 PDFs (same local scorer)")
+    ax.scatter(30.0, 17.5, s=150, facecolors="none", edgecolors="#a78bfa", linewidths=2.0, zorder=4)
+    ax.annotate("OCRia-nano-1, local run\n(30 MB | 17.5, same scorer)", (30.0, 17.5), xytext=(14, -6),
+                textcoords="offset points", color="#cbd5e1", fontsize=8.2,
+                bbox=dict(boxstyle="round,pad=0.3", facecolor="#0f172a", edgecolor="#a78bfa", alpha=0.88, lw=1.1))
+    ax.scatter(2.83, 40.6, s=280, color="#38bdf8", edgecolors="#ffffff", linewidths=2.2, zorder=5)
+    ax.annotate("BiNN-OCR (1-bit C++20 CPU)\nall 1,403 PDFs, local scorer\n(2.83 MB | 40.6)", (2.83, 40.6),
+                xytext=(16, -14), textcoords="offset points", color="#f8fafc", fontsize=8.8, fontweight="bold",
+                bbox=dict(boxstyle="round,pad=0.3", facecolor="#0f172a", edgecolor="#38bdf8", alpha=0.88, lw=1.1))
 
     for name, sz, sc, col, msz, (dx, dy), is_ours in models:
-        edge = "#ffffff" if is_ours else "#0f172a"
-        lw = 2.2 if is_ours else 1.2
-        ax.scatter(sz, sc, s=msz, color=col, edgecolors=edge, linewidths=lw, zorder=4)
-        label = f"{name}\n({sz:.2f} MB | {sc:.1f})" if sz < 10 else f"{name}\n({int(sz):,} MB | {sc:.1f})"
+        ax.scatter(sz, sc, s=msz, color=col, edgecolors="#0f172a", linewidths=1.2, zorder=4)
+        label = f"{name}\n({int(sz):,} MB | {sc:.1f})"
         ax.annotate(
             label, (sz, sc), xytext=(dx, dy), textcoords="offset points",
-            color="#f8fafc" if is_ours else "#cbd5e1",
-            fontsize=8.8 if is_ours else 8.2,
-            fontweight="bold" if is_ours else "normal",
+            color="#cbd5e1", fontsize=8.2,
             bbox=dict(boxstyle="round,pad=0.3", facecolor="#0f172a", edgecolor=col, alpha=0.88, lw=1.1)
         )
 
     ax.set_xscale("log")
     ax.set_xlim(1.2, 40000)
-    ax.set_ylim(38, 90)
+    ax.set_ylim(10, 90)
     ax.grid(True, which="major", linestyle=":", color="#475569", alpha=0.55)
     ax.set_xlabel("Total Model Footprint (MB, log scale)", color="#e2e8f0", fontsize=11, fontweight="bold", labelpad=8)
     ax.set_ylabel("allenai/olmOCR-bench Overall (%)", color="#e2e8f0", fontsize=11, fontweight="bold", labelpad=8)
@@ -57,6 +65,8 @@ def make_pareto():
                  color="#f8fafc", fontsize=12.5, fontweight="bold", pad=14)
     ax.tick_params(colors="#cbd5e1", labelsize=9.5)
     ax.legend(loc="upper left", facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8.3)
+    ax.text(0.99, 0.02, "Local and published scores use different scorers; compare within each series only.",
+            transform=ax.transAxes, ha="right", va="bottom", color="#94a3b8", fontsize=7.8)
     plt.tight_layout()
     plt.savefig("docs/size_vs_accuracy.png", dpi=180, facecolor=fig.get_facecolor())
     plt.close()
@@ -73,28 +83,30 @@ def make_benchmarks():
         ax.tick_params(colors="#cbd5e1", labelsize=8.5)
         ax.grid(axis="y", linestyle=":", color="#475569", alpha=0.5)
 
-    # Panel 1: olmOCR-bench Dev (PDFs 1-10) vs Blind Unseen (PDFs 11-20)
+    # Panel 1: olmOCR-bench full suite (1,403 PDFs / 7,019 tests), BiNN vs OCRia-nano-1, same local scorer
     cats = ["Headers\nFooters", "Long Tiny\nText", "Multi\nColumn", "Tables", "ArXiv\nMath", "Old\nScans", "Old Scans\nMath"]
-    v_dev = [95.8, 68.5, 75.0, 73.4, 50.0, 20.7, 5.2]
-    v_unseen = [65.1, 84.0, 39.5, 50.9, 8.9, 16.3, 6.0]
+    v_binn = [82.1, 52.7, 57.2, 49.7, 19.3, 14.6, 8.7]
+    v_ocria = [18.3, 34.4, 10.7, 0.5, 33.6, 18.1, 7.0]
     xo = np.arange(len(cats))
     wo = 0.36
-    axes[0].bar(xo - wo/2, v_dev, width=wo, color="#38bdf8", edgecolor="#0f172a", label="Dev Slice (PDFs 1–10: 55.5)")
-    b_uns = axes[0].bar(xo + wo/2, v_unseen, width=wo, color="#fbbf24", edgecolor="#0f172a", label="Blind Unseen (PDFs 11–20: 38.7)")
-    for b, v in zip(b_uns, v_unseen):
-        axes[0].text(b.get_x() + b.get_width()/2, v + 1.8, f"{v:.1f}", ha="center", va="bottom",
-                     color="#fde68a", fontsize=7.5, fontweight="bold")
-    axes[0].axhline(47.1, color="#34d399", linestyle="--", lw=1.4, label="140-PDF Combined Mean: 47.1")
+    b_binn = axes[0].bar(xo - wo/2, v_binn, width=wo, color="#38bdf8", edgecolor="#0f172a", label="BiNN-OCR 2.83 MB (overall 40.6)")
+    b_oc = axes[0].bar(xo + wo/2, v_ocria, width=wo, color="#a78bfa", edgecolor="#0f172a", label="OCRia-nano-1 30 MB (overall 17.5)")
+    for bars, vals, col in ((b_binn, v_binn, "#bae6fd"), (b_oc, v_ocria, "#ddd6fe")):
+        for b, v in zip(bars, vals):
+            axes[0].text(b.get_x() + b.get_width()/2, v + 1.2, f"{v:.1f}", ha="center", va="bottom",
+                         color=col, fontsize=6.8, fontweight="bold")
+    axes[0].axhline(40.6, color="#38bdf8", linestyle="--", lw=1.2, alpha=0.7)
+    axes[0].axhline(17.5, color="#a78bfa", linestyle="--", lw=1.2, alpha=0.7)
     axes[0].set_xticks(xo)
     axes[0].set_xticklabels(cats, fontsize=7.8)
-    axes[0].set_ylim(0, 114)
-    axes[0].set_title("allenai/olmOCR-bench (Dev vs. Blind Unseen)", color="#f8fafc", fontsize=10.5, fontweight="bold", pad=10)
+    axes[0].set_ylim(0, 100)
+    axes[0].set_title("olmOCR-bench full suite (1,403 PDFs, same local scorer)", color="#f8fafc", fontsize=10.5, fontweight="bold", pad=10)
     axes[0].set_ylabel("Pass Rate (%)", color="#e2e8f0", fontsize=9.5)
     axes[0].legend(loc="upper right", facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=7.4)
 
     # Panel 2: ParseBench-2 (4-Subset Bag-of-Words Token F1 — self-contained metric)
     pb_cats = ["Financial\nTables", "Text", "Tables", "Dense\nTables", "4-Subset\nMean"]
-    pb_binn = [77.4, 72.5, 64.4, 59.8, 68.5]
+    pb_binn = [77.2, 72.0, 64.6, 59.8, 68.4]
     x = np.arange(len(pb_cats))
     b1 = axes[1].bar(x, pb_binn, color="#38bdf8", edgecolor="#0f172a", width=0.55, label="BiNN-OCR (2.83 MB, Token F1)")
     for b, v in zip(b1, pb_binn):
@@ -157,10 +169,10 @@ def make_architecture():
             ha="center", va="center", color="#f8fafc", fontsize=13, fontweight="bold")
 
     box(2, 20, 15, 12, "Input Document", "PDF (born-digital\nor scanned) / Photo", fc="#1e293b", ec="#e2e8f0")
-    box(23, 33, 22, 11, "Born-Digital Fast Path", "pdftotext -bbox-layout\nUnicode->LaTeX + Sub/Sup\nPUA CMap auto-fallback", fc="#172554", ec="#60a5fa")
-    box(23, 8, 22, 17, "PageNet-Multi v3 (181.9 KB)", "1-Bit Shared-Backbone U-Net\n8 Dense Layout Heads (88.3% IoU):\nTables (98%) | H/F | Headings\nMath | Core | Lines | Table Grid", fc="#1e1b4b", ec="#a78bfa")
-    box(52, 25, 22, 15, "Rec-RetNet (597.8 KB)", "1-Bit W1A8 CNN + RetNet CTC\n13 Scripts + Real Cursive\nK=8 Prefix Beam + Trie/3-Gram LM\nKL-Anchored SFT + GRPO", fc="#064e3b", ec="#34d399")
-    box(52, 6, 22, 15, "BiMathNet v2 (2.07 MB)", "1-Bit 2D CNN + 6L Transformer\nD=384, V=512 LaTeX Tokens\nPaper-Norm + Beam Decode\nGRPO + SFT Anchor Post-Trained", fc="#3b0764", ec="#e879f9")
+    box(23, 33, 22, 11, "Born-Digital Fast Path", "pdftotext -bbox-layout\nUnicode->LaTeX + Sub/Sup\nTiny-Font Word Gaps", fc="#172554", ec="#60a5fa")
+    box(23, 8, 22, 17, "PageNet-Multi v4 (181.9 KB)", "1-Bit Shared-Backbone U-Net\n8 Dense Layout Heads\nFine-Tuned on Real DocLayNet\nTables | H/F | Headings | Math\nCore | Lines | Table Grid", fc="#1e1b4b", ec="#a78bfa")
+    box(52, 25, 22, 15, "Rec-RetNet (597.8 KB)", "1-Bit W1A8 CNN + RetNet CTC\n13 Scripts + Real Cursive\nK=8 Prefix Beam + Trie/3-Gram LM\nLexicon Scan Correction", fc="#064e3b", ec="#34d399")
+    box(52, 6, 22, 15, "BiMathNet v3 (2.07 MB)", "1-Bit 2D CNN + 6L Transformer\nD=384, V=512, W_max=576\nUniMER + Vintage Real Data\nMulti-Domain GRPO + SFT Anchor", fc="#3b0764", ec="#e879f9")
     box(80, 13, 18, 25, "Structure & Emitters", "Multi-Col Gutter Order\nTable Grid & Header Merge\nSoft De-Hyphenation\n\nMarkdown (KaTeX)\nLaTeX (.tex) | JSON", fc="#1e293b", ec="#38bdf8")
 
     arrow(17.5, 29, 22.5, 37.5, "#60a5fa")
