@@ -86,6 +86,24 @@ Strict official `train` vs. `test` parquet separation (`ta` and `ml` have **0** 
 
 *Reference published full-suite (`1,403` PDFs) baselines for context only (not directly comparable to a 140-PDF 7-category slice): GOT-OCR 2.0 (`1.4 GB` GPU): `48.3`, OCRia-nano-1 (`30 MB`): `52.7`, Marker v1.6.2 (`1.5 GB`): `59.4`, MinerU v1.3.10 (`2.0 GB`): `61.5`, olmOCR 2 (`15 GB` 7B RLVR): `82.4`.*
 
+#### Full suite: all `1,403` PDFs / `7,019` tests, BiNN vs. OCRia-nano-1 head-to-head
+
+Run with [`eval/bench_olmocr_full.py`](eval/bench_olmocr_full.py) (per-test results: [`eval/olmocr_bench_full.json`](eval/olmocr_bench_full.json)). Both systems parse the identical PDFs (first page) and are scored by the same local evaluator. BiNN runs on CPU (8 threads); a request that exceeds the `120 s` client timeout scores as empty output (6 scanned PDFs).
+
+| Category | Tests | BiNN | OCRia-nano-1 (local `lit parse`) |
+| :--- | :---: | :---: | :---: |
+| `headers_footers` | `760` | **`82.1`** | `18.3` |
+| `long_tiny_text` | `442` | **`52.7`** | `34.4` |
+| `multi_column` | `884` | **`57.2`** | `10.7` |
+| `tables` | `1,022` | **`49.7`** | `0.5` |
+| `arxiv_math` | `2,927` | `19.3` | **`33.6`** |
+| `old_scans` | `526` | `14.6` | **`18.1`** |
+| `old_scans_math` | `458` | **`8.7`** | `7.0` |
+| **Overall (7-cat mean)** | `7,019` | **`40.6`** | `17.5` |
+| Excluding all tuned PDFs (`#1–10`, `#21–40` per cat; `5,812` tests) | | **`37.3`** | `16.0` |
+
+*Caveats: (1) The local evaluator compares curly quotes / dashes literally and omits the official `baseline` category, so absolute numbers are not comparable to the official leaderboard (OCRia's published `52.7` vs. `17.5` here; its plain-text `lit parse` output also carries no table structure, hence `0.5` on `tables`). (2) BiNN loses on `arxiv_math` (−14.3) and `old_scans` (−3.5). (3) Scanned pages are slow on CPU: `45–207 s/page` for BiNN vs. `~1–3 s/page` for OCRia.*
+
 ### 3. `llamaindex/ParseBench-2` (32 PDFs, 4 Markdown Subsets — Token F1 & NormSim)
 
 Evaluated with [`eval/bench_parsebench.py`](eval/bench_parsebench.py) against `expected_markdown`:
