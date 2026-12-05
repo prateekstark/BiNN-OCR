@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <limits>
 #include <stdexcept>
 #include <unordered_map>
@@ -1165,6 +1166,111 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
                         }
                     }
                 }
+            }
+        }
+
+        // Lexicon-constrained word correction (typewriter/old-scan confusions: 1eg1slators -> legislators,
+        // Bome -> some). For each out-of-lexicon word span, search per-character logit alternatives at the
+        // emit frame through the lexicon trie and take the cheapest in-lexicon word within a logit budget.
+        // Digits embedded in letter words must be replaced; pure-letter words get a tighter budget so
+        // correct proper nouns survive.
+        if (is_prose_en && emits.size() >= 3 && en_lex_model().trie.size() > 1) {
+            const EnLexModel& lm = en_lex_model();
+            auto is_lo = [](char32_t c) { return c >= U'a' && c <= U'z'; };
+            auto is_hi = [](char32_t c) { return c >= U'A' && c <= U'Z'; };
+            auto is_dg = [](char32_t c) { return c >= U'0' && c <= U'9'; };
+            auto is_wc = [&](char32_t c) { return is_lo(c) || is_hi(c) || is_dg(c); };
+            auto lex_has = [&](const std::u32string& w) -> bool {
+                int32_t node = 0;
+                for (char32_t c : w) {
+                    const char32_t l = is_hi(c) ? c + 32 : c;
+                    if (!is_lo(l)) return false;
+                    node = lm.trie[node][l - U'a'];
+                    if (node < 0) return false;
+                }
+                return node > 0 && lm.is_word[node];
+            };
+            size_t a = 0;
+            while (a < emits.size()) {
+                if (!is_wc(emits[a].cp)) { ++a; continue; }
+                size_t b = a;
+                while (b < emits.size() && is_wc(emits[b].cp)) ++b;
+                const size_t n = b - a;
+                int n_dg = 0, n_up = 0;
+                for (size_t k = a; k < b; ++k) {
+                    if (is_dg(emits[k].cp)) ++n_dg;
+                    if (is_hi(emits[k].cp)) ++n_up;
+                }
+                std::u32string cur;
+                for (size_t k = a; k < b; ++k) cur.push_back(emits[k].cp);
+                const bool first_up = is_hi(emits[a].cp);
+                const bool case_ok = (n_up == 0) || (n_up == 1 && first_up);
+                const size_t min_n = (n_dg > 0) ? 2 : 3;
+                const bool skip = n < min_n || n > 18 || n_dg * 2 > static_cast<int>(n) ||
+                                  (n == 2 && n_dg != 1) ||
+                                  !case_ok || (n_dg == 0 && lex_has(cur));
+                if (!skip) {
+                    const float per_char = (n_dg > 0) ? 4.5f : 2.2f;
+                    const float budget = (n_dg > 0) ? 9.0f : 3.0f;
+                    const int max_sub = (n_dg > 0) ? std::max(3, n_dg + 1) : 2;
+                    // Per-position candidates: (lowercase letter, cost); original letter costs 0
+                    std::vector<std::vector<std::pair<char32_t, float>>> cand(n);
+                    for (size_t k = 0; k < n; ++k) {
+                        const Emit& e = emits[a + k];
+                        const float* lp = logits.data() + static_cast<size_t>(e.t) * impl_->n_cls;
+                        const char32_t orig_l = is_hi(e.cp) ? e.cp + 32 : e.cp;
+                        if (is_lo(orig_l)) cand[k].push_back({orig_l, 0.f});
+                        // Typewriter / worn-type digit-for-letter confusions at a fixed cost, since the
+                        // model is often confidently wrong on them (logit gap alone never recovers them).
+                        if (is_dg(e.cp)) {
+                            static const char* kConf[10] = {"o", "li", "z", "", "d", "s", "b", "", "s", "g"};
+                            for (const char* q = kConf[e.cp - U'0']; *q; ++q)
+                                cand[k].push_back({static_cast<char32_t>(*q), 1.0f});
+                        }
+                        std::vector<std::pair<float, char32_t>> alts;
+                        for (int c = 1; c < impl_->n_cls; ++c) {
+                            char32_t vc = impl_->vocab[c - 1];
+                            if (is_hi(vc)) vc += 32;
+                            if (!is_lo(vc) || vc == orig_l) continue;
+                            const float gap = e.max_v - lp[c];
+                            if (gap <= per_char) alts.push_back({gap, vc});
+                        }
+                        std::sort(alts.begin(), alts.end());
+                        // Collapse case duplicates, keep best 4
+                        int kept = 0;
+                        for (const auto& [g, vc] : alts) {
+                            bool dup = false;
+                            for (const auto& cc : cand[k]) if (cc.first == vc) { dup = true; break; }
+                            if (dup) continue;
+                            cand[k].push_back({vc, std::max(0.05f, g)});
+                            if (++kept >= 4) break;
+                        }
+                    }
+                    std::u32string best_w, path(n, U'a');
+                    float best_cost = budget + 1e-3f;
+                    std::function<void(size_t, int32_t, float, int)> dfs = [&](size_t k, int32_t node, float cost, int subs) {
+                        if (cost >= best_cost || subs > max_sub) return;
+                        if (k == n) {
+                            if (lm.is_word[node]) { best_cost = cost; best_w = path; }
+                            return;
+                        }
+                        for (const auto& [lc, c_cost] : cand[k]) {
+                            const int32_t nx = lm.trie[node][lc - U'a'];
+                            if (nx < 0) continue;
+                            path[k] = lc;
+                            dfs(k + 1, nx, cost + c_cost, subs + (c_cost > 0.f ? 1 : 0));
+                        }
+                    };
+                    dfs(0, 0, 0.f, 0);
+                    if (!best_w.empty()) {
+                        for (size_t k = 0; k < n; ++k) {
+                            char32_t c = best_w[k];
+                            if (k == 0 && first_up) c -= 32;
+                            emits[a + k].cp = c;
+                        }
+                    }
+                }
+                a = b;
             }
         }
 

@@ -71,16 +71,18 @@ Strict official `train` vs. `test` parquet separation (`ta` and `ml` have **0** 
 
 > **Methodology Disclosure:** Our local streaming evaluator ([`eval/bench_olmocr.py`](eval/bench_olmocr.py)) evaluates 7 categories using canonicalized LaTeX substring checks (vs. the full `1,403`-PDF 8-category official KaTeX-AST suite). All training corpora for `v10_cursive.binn` (`v9` + frozen-BN KL-anchored cursive SFT on `IAM`/`Bentham`/`jhofff` + synthetic `Z003`) and `PageNet-Multi v3` are 100% leak-free (disjoint from all evaluation PDFs). Because C++20 layout heuristics were iterated against `PDFs #1–#10/cat` (Dev Slice), we also report a **100% blind unseen held-out slice (`PDFs #11–#20/cat`, never inspected or tuned on)** to measure true out-of-sample generalization.
 
-| Category | Dev Slice (`PDFs 1–10`) | **Blind Unseen (`PDFs 11–20`)** | Combined (`140 PDFs`) |
-| :--- | :---: | :---: | :---: |
-| `headers_footers` | `95.8` | **`65.1`** | `80.5` |
-| `long_tiny_text` | `68.5` | **`84.0`** | `76.3` |
-| `multi_column` | `75.0` | **`39.5`** | `57.3` |
-| `tables` | `73.4` | **`50.9`** | `62.2` |
-| `arxiv_math` | **`50.0`** | **`8.9`** | `29.5` |
-| `old_scans` | `20.7` | **`16.3`** | `18.5` |
-| `old_scans_math` | **`5.2`** | **`6.0`** | `5.6` |
-| **Overall (7-cat mean)** | **`55.5`** | **`38.7`** | **`47.1`** |
+| Category | Dev Slice (`PDFs 1–10`) | **Blind Unseen (`PDFs 11–20`)** | Combined (`140 PDFs`) | OCRia-nano-1 Blind (same slice) |
+| :--- | :---: | :---: | :---: | :---: |
+| `headers_footers` | `95.8` | **`65.1`** | `80.5` | `11.6` |
+| `long_tiny_text` | `71.2` | **`86.0`** | `78.6` | `16.0` |
+| `multi_column` | `75.0` | **`39.5`** | `57.3` | `0.0` |
+| `tables` | `73.4` | **`50.9`** | `62.2` | `0.0` |
+| `arxiv_math` | **`50.0`** | **`10.7`** | `30.4` | `37.5` |
+| `old_scans` | `24.1` | **`16.3`** | `20.2` | `24.5` |
+| `old_scans_math` | **`5.2`** | **`7.7`** | `6.5` | `6.8` |
+| **Overall (7-cat mean)** | **`56.4`** | **`39.5`** | **`47.9`** | `13.8` |
+
+*OCRia-nano-1 column: LiteParse + OCRia-nano-1 (`lit parse`) run locally on the identical blind PDFs and scored by the same evaluator (dev slice: OCRia `23.9` vs BiNN `56.4`).*
 
 *Reference published full-suite (`1,403` PDFs) baselines for context only (not directly comparable to a 140-PDF 7-category slice): GOT-OCR 2.0 (`1.4 GB` GPU): `48.3`, OCRia-nano-1 (`30 MB`): `52.7`, Marker v1.6.2 (`1.5 GB`): `59.4`, MinerU v1.3.10 (`2.0 GB`): `61.5`, olmOCR 2 (`15 GB` 7B RLVR): `82.4`.*
 
@@ -91,10 +93,10 @@ Evaluated with [`eval/bench_parsebench.py`](eval/bench_parsebench.py) against `e
 | Subset (`n=8` each) | Token F1 | NormSim |
 | :--- | :---: | :---: |
 | `financial_tables` | **`77.2`** | **`54.7`** |
-| `text` | **`73.0`** | **`52.3`** |
+| `text` | **`72.0`** | **`57.2`** |
 | `tables` | **`64.6`** | `4.8` |
-| `dense_tables` | **`59.7`** | `3.4` |
-| **4-Subset Mean** | **`68.6`** | **`28.8`** (`19.2` 6-slot overall, `0.52 docs/s`) |
+| `dense_tables` | **`59.8`** | `4.6` |
+| **4-Subset Mean** | **`68.4`** | **`30.3`** (`20.2` 6-slot overall, `0.87 docs/s`) |
 
 ---
 
