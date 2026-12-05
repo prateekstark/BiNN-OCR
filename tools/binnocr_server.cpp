@@ -454,10 +454,44 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         for (const auto& l : split.non_table) hs.push_back(std::max(1.f, l.y1 - l.y0));
                         std::sort(hs.begin(), hs.end());
                         const float med_h = hs[hs.size() / 2];
+                        auto is_eq_tag = [](const std::string& t) -> bool {
+                            size_t a = 0, b = t.size();
+                            while (a < b && t[a] == ' ') ++a;
+                            while (b > a && t[b - 1] == ' ') --b;
+                            if (b - a < 3 || b - a > 12 || t[a] != '(' || t[b - 1] != ')') return false;
+                            bool has_dig = false;
+                            for (size_t k = a + 1; k + 1 < b; ++k) {
+                                unsigned char c = static_cast<unsigned char>(t[k]);
+                                if (c >= '0' && c <= '9') has_dig = true;
+                                else if (!std::isalpha(c) && c != '.' && c != '-') return false;
+                            }
+                            return has_dig;
+                        };
+                        auto has_math_op = [](const std::string& t) -> bool {
+                            if (t.find('\\') != std::string::npos || t.find("_{") != std::string::npos ||
+                                t.find("^{") != std::string::npos) return true;
+                            for (unsigned char c : t) {
+                                if (c == '=' || c == '+' || c == '-' || c == '/' ||
+                                    c == '<' || c == '>' || c >= 0x80) return true;
+                            }
+                            return false;
+                        };
+                        auto count_prose_words = [](const std::string& t) -> int {
+                            int words = 0, run = 0;
+                            for (unsigned char c : t) {
+                                if (std::isalpha(c)) ++run;
+                                else { if (run >= 4) ++words; run = 0; }
+                            }
+                            if (run >= 4) ++words;
+                            return words;
+                        };
                         std::vector<bool> is_m(split.non_table.size(), false);
                         int m_count = 0;
                         for (size_t li = 0; li < split.non_table.size(); ++li) {
                             const auto& l = split.non_table[li];
+                            if ((l.role == "header" || l.role == "pagenum") && !has_math_op(l.text)) continue;
+                            if (l.role == "heading" && !has_math_op(l.text)) continue;
+                            if (is_eq_tag(l.text)) continue;
                             if (is_likely_math_line(l.text, static_cast<int>(l.x1 - l.x0),
                                                     static_cast<int>(l.y1 - l.y0), med_h)) {
                                 is_m[li] = true;
@@ -481,8 +515,11 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                     for (size_t lj = 0; lj < split.non_table.size(); ++lj) {
                                         if (used[lj]) continue;
                                         const auto& o = split.non_table[lj];
-                                        // Only absorb other math lines OR short fraction numerator/denominator fragments
-                                        bool short_frag = (o.text.size() <= 18 && o.x1 - o.x0 < 0.45f * bp.width);
+                                        if (((o.role == "header" || o.role == "pagenum") && !has_math_op(o.text)) ||
+                                            is_eq_tag(o.text)) continue;
+                                        // Only absorb other math lines OR short non-prose fraction/limit fragments
+                                        bool short_frag = (o.text.size() <= 18 && o.x1 - o.x0 < 0.45f * bp.width &&
+                                                           count_prose_words(o.text) <= 1);
                                         if (!is_m[lj] && !short_frag) continue;
                                         const float vgap = std::max(0.f, std::max(g.y0 - o.y1, o.y0 - g.y1));
                                         const float hgap = std::max(0.f, std::max(g.x0 - o.x1, o.x0 - g.x1));
@@ -506,7 +543,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 const float sx = static_cast<float>(pimg.w) / std::max(1.f, bp.width);
                                 const float sy = static_cast<float>(pimg.h) / std::max(1.f, bp.height);
                                 auto is_clean_math = [](const MathResult& mr, float min_conf) {
-                                    if (mr.tokens < 2 || mr.tokens >= 95 || mr.avg_conf < min_conf || mr.latex.empty()) return false;
+                                    if (mr.tokens < 2 || mr.tokens >= 135 || mr.avg_conf < min_conf || mr.latex.empty()) return false;
                                     size_t n_brace = 0, n_acc = 0;
                                     for (char ch_c : mr.latex) if (ch_c == '{' || ch_c == '}') ++n_brace;
                                     for (size_t k = 0; k + 3 < mr.latex.size(); ++k) {
@@ -514,23 +551,78 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                             mr.latex.compare(k, 4, "\\hat") == 0 ||
                                             mr.latex.compare(k, 4, "\\dot") == 0) ++n_acc;
                                     }
-                                    if (n_brace > 22 || n_acc >= 5) return false;
+                                    if (n_brace > 34 || n_acc >= 5) return false;
                                     if (mr.latex.find("{{{") != std::string::npos ||
                                         mr.latex.find("{}{}") != std::string::npos ||
                                         mr.latex.find("IIII") != std::string::npos) return false;
                                     return true;
                                 };
                                 for (const auto& g : groups) {
+                                    // Split stacked multi-line equations cleanly row-by-row only when >=2 full relation
+                                    // lines (=, \leq, \geq, \approx, etc.) are stacked vertically, so single tall
+                                    // fractions like "s = (m - x_2) / t(x_1 - x_2)" stay intact.
+                                    std::vector<LineBox> rows_to_rec;
+                                    auto is_rel_line = [](const std::string& t) -> bool {
+                                        return t.find('=') != std::string::npos || t.find("\\leq") != std::string::npos ||
+                                               t.find("\\geq") != std::string::npos || t.find("\\approx") != std::string::npos ||
+                                               t.find("\\equiv") != std::string::npos || t.find("\\sim") != std::string::npos;
+                                    };
+                                    int eq_members = 0;
+                                    for (size_t lj : g.members) if (is_rel_line(split.non_table[lj].text)) ++eq_members;
+                                    if (eq_members >= 2 && (g.y1 - g.y0) > 2.2f * med_h) {
+                                        std::vector<size_t> m_ids = g.members;
+                                        std::sort(m_ids.begin(), m_ids.end(), [&](size_t a, size_t b) {
+                                            return split.non_table[a].y0 < split.non_table[b].y0;
+                                        });
+                                        auto push_rbox = [&](float bx0, float by0, float bx1, float by1) {
+                                            LineBox rb;
+                                            rb.x0 = bx0 * sx; rb.y0 = by0 * sy;
+                                            rb.x1 = bx1 * sx; rb.y1 = by1 * sy;
+                                            rows_to_rec.push_back(rb);
+                                        };
+                                        float cy0 = split.non_table[m_ids[0]].y0, cy1 = split.non_table[m_ids[0]].y1;
+                                        float cx0 = split.non_table[m_ids[0]].x0, cx1 = split.non_table[m_ids[0]].x1;
+                                        for (size_t k = 1; k < m_ids.size(); ++k) {
+                                            const auto& ml = split.non_table[m_ids[k]];
+                                            if (ml.y0 - cy1 > 0.35f * med_h) {
+                                                push_rbox(cx0, cy0, cx1, cy1);
+                                                cx0 = ml.x0; cy0 = ml.y0; cx1 = ml.x1; cy1 = ml.y1;
+                                            } else {
+                                                cx0 = std::min(cx0, ml.x0); cy0 = std::min(cy0, ml.y0);
+                                                cx1 = std::max(cx1, ml.x1); cy1 = std::max(cy1, ml.y1);
+                                            }
+                                        }
+                                        push_rbox(cx0, cy0, cx1, cy1);
+                                    }
                                     LineBox pxb;
                                     pxb.x0 = g.x0 * sx; pxb.y0 = g.y0 * sy;
                                     pxb.x1 = g.x1 * sx; pxb.y1 = g.y1 * sy;
                                     if ((pxb.x1 - pxb.x0) < 40.f) continue;
-                                    GrayImage crop = crop_line(pimg, pxb, 8);
-                                    MathResult mr = math_rec->recognize(crop.px.data(), crop.w, crop.h);
-                                    if (is_clean_math(mr, 0.55f)) {
-                                        split.non_table[g.anchor].text = "$$" + mr.latex + "$$";
-                                        for (size_t lj : g.members) {
-                                            if (lj != g.anchor) split.non_table[lj].text.clear();
+                                    if (rows_to_rec.size() <= 1) {
+                                        GrayImage crop = crop_line(pimg, pxb, 8);
+                                        MathResult mr = math_rec->recognize(crop.px.data(), crop.w, crop.h);
+                                        if (is_clean_math(mr, 0.55f)) {
+                                            split.non_table[g.anchor].text = "$$" + mr.latex + "$$";
+                                            for (size_t lj : g.members) {
+                                                if (lj != g.anchor) split.non_table[lj].text.clear();
+                                            }
+                                        }
+                                    } else {
+                                        std::string combined;
+                                        for (const auto& rbox : rows_to_rec) {
+                                            if ((rbox.x1 - rbox.x0) < 40.f) continue;
+                                            GrayImage crop = crop_line(pimg, rbox, 8);
+                                            MathResult mr = math_rec->recognize(crop.px.data(), crop.w, crop.h);
+                                            if (is_clean_math(mr, 0.55f)) {
+                                                if (!combined.empty()) combined += "\n\n";
+                                                combined += "$$" + mr.latex + "$$";
+                                            }
+                                        }
+                                        if (!combined.empty()) {
+                                            split.non_table[g.anchor].text = std::move(combined);
+                                            for (size_t lj : g.members) {
+                                                if (lj != g.anchor) split.non_table[lj].text.clear();
+                                            }
                                         }
                                     }
                                 }

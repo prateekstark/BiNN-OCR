@@ -839,7 +839,7 @@ bool is_likely_math_line(const std::string& ocr_text, int box_w, int box_h, floa
     if (rule_chars >= 4 && rule_chars * 2 > non_space && uni_math == 0) return false;
     if (tall && alpha_words <= 2 && (digits + math_ops + uni_math >= 1 || letters >= 2)) return true;
     if (uni_math >= 1 && alpha_words <= 2 && non_space >= 2) return true;
-    if (has_eq >= 1 && alpha_words <= 1 && non_space >= 3) return true;
+    if (has_eq >= 1 && ((alpha_words <= 1 && non_space >= 3) || (alpha_words == 0 && non_space >= 2))) return true;
     if (non_space >= 4 && math_ops >= 2 && alpha_words <= 1 &&
         static_cast<float>(math_ops) / static_cast<float>(non_space) >= 0.16f) {
         return true;

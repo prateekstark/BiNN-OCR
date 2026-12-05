@@ -27,6 +27,8 @@ models/*
 !models/rec_retnet_13lang_d256_v7_grpo2_sb.binn
 !models/rec_retnet_13lang_d256_v10_cursive.binn
 !models/math_1bit_v2_grpo_t4.binn
+!models/math_1bit_v3_grpo.binn
+!models/pagenet_multi_v4_4k_1bit.binn
 !models/en_lexicon.txt
 
 # Temp & eval artifacts

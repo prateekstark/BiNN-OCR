@@ -359,11 +359,23 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml) {
                         for (unsigned char ch : str) if (ch >= '0' && ch <= '9') return true;
                         return false;
                     };
+                    auto is_eq_tag = [](const std::string& str) -> bool {
+                        if (str.size() < 3 || str.size() > 12) return false;
+                        if (str.front() != '(' || str.back() != ')') return false;
+                        bool has_dig = false;
+                        for (size_t k = 1; k + 1 < str.size(); ++k) {
+                            unsigned char ch = static_cast<unsigned char>(str[k]);
+                            if (ch >= '0' && ch <= '9') has_dig = true;
+                            else if (!std::isalpha(ch) && ch != '.' && ch != '-') return false;
+                        }
+                        return has_dig;
+                    };
+                    const bool eq_tag_separated = is_eq_tag(w.text) && gap > 0.25f * med_h;
                     const bool table_like_gap = has_digit(w.text) ||
                         (!seg_toks[i].empty() && has_digit(seg_toks[i].back().text)) ||
                         (s.text.size() <= 18 && w.text.size() <= 18);
                     const float max_gap = table_like_gap ? (0.72f * med_h) : (0.95f * med_h);
-                    if (std::abs(wcy - scy) <= 0.45f * med_h && gap >= -0.5f * med_h && gap <= max_gap) {
+                    if (!eq_tag_separated && std::abs(wcy - scy) <= 0.45f * med_h && gap >= -0.5f * med_h && gap <= max_gap) {
                         s.x0 = std::min(s.x0, w.x0);
                         s.y0 = std::min(s.y0, w.y0);
                         s.x1 = std::max(s.x1, w.x1);

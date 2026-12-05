@@ -14,8 +14,8 @@ Zero Python runtime. Zero GPU required. Beats **Tesseract 5** (`~150 MB` Indic) 
 
 - **2.83 MB Total 1-Bit Neural Stack** (plus `324.6 KB` English lexicon):
   - **`Rec-RetNet` (`597.8 KB`)**: 1-bit W1A8 CNN + RetNet CTC recognizer covering **13 languages** (English + 12 Indian scripts: Hindi, Marathi, Sanskrit, Bengali, Assamese, Gujarati, Punjabi, Odia, Tamil, Telugu, Kannada, Malayalam) plus real cursive handwriting (`IAM` + `Bentham` + `jhofff` + synthetic `Z003`), decoded via **`K=8` CTC Prefix Beam Search + English Prefix Trie & char 3-gram LM** (`src/vision/recognizer.cpp`).
-  - **`PageNet-Multi v3` (`181.9 KB`)**: 1-bit shared-backbone U-Net (`base=32`) predicting **8 dense layout heads** simultaneously (`tables` `98.0%` IoU, `headers/footers` `90.6%`, `headings` `87.2%`, `column gutters` `89.9%`, `display math` `85.9%`, `core text` `85.6%`, `line masks` `91.0%`, `table grids` `78.2%` — `88.3%` mean IoU on expanded multi-domain val).
-  - **`BiMathNet v2` (`2.07 MB`)**: 1-bit 2D CNN + 6-layer autoregressive Transformer (`D=384, V=512`) for Vision-to-LaTeX equation recognition, post-trained with **Multi-Domain GRPO + `0.15×` SFT Anchor** on Colab T4.
+  - **`PageNet-Multi v4` (`181.9 KB`)**: 1-bit shared-backbone U-Net (`base=32`) predicting **8 dense layout heads** simultaneously, fine-tuned on **`4,700` real annotated `DocLayNet-v1.2` pages** mixed with synthetic `pages_multi_v3` using channel-valid masked BCE+Dice loss (lifted held-out `DocLayNet` 3-class mIoU `0.3116 → 0.4432`, `tbl 0.348 → 0.574`, `head 0.308 → 0.461`).
+  - **`BiMathNet v3` (`2.07 MB`)**: 1-bit 2D CNN + 6-layer autoregressive Transformer (`D=384, L=6, V=512, W_max=576`) for Vision-to-LaTeX equation recognition, trained on `24,000` real `UniMER-Train` (`W <= 576`) + `5,600` local `pdflatex` vintage integrals + `44,914` `math_train` and post-trained with **Multi-Domain GRPO + `0.15×` SFT Anchor** (`UniMER` CER `183.28% → 24.50%`, `vintage` `65.93% → 0.13%`, `m_scan` `26.47% → 10.15%`).
 - **Pure C++20 + AVX2 Inference Engine**: Custom 1-bit packed weight kernels, multi-threaded page/line parallelism, zero Python/PyTorch/ONNX runtime dependencies in production.
 - **Live Web UI**: Built-in HTTP server (`binnocr-server`) with drag-and-drop PDF/photo upload, live **KaTeX** math rendering, and Markdown / LaTeX (`.tex`) / JSON export.
 
@@ -77,10 +77,10 @@ Strict official `train` vs. `test` parquet separation (`ta` and `ml` have **0** 
 | `long_tiny_text` | `68.5` | **`84.0`** | `76.3` |
 | `multi_column` | `75.0` | **`39.5`** | `57.3` |
 | `tables` | `73.4` | **`50.9`** | `62.2` |
-| `arxiv_math` | `42.5` | **`12.5`** | `27.5` |
-| `old_scans` | `20.7` | **`18.4`** | `19.6` |
-| `old_scans_math` | `2.6` | **`6.8`** | `4.7` |
-| **Overall (7-cat mean)** | **`54.1`** | **`39.6`** | **`46.8`** |
+| `arxiv_math` | **`50.0`** | **`8.9`** | `29.5` |
+| `old_scans` | `20.7` | **`16.3`** | `18.5` |
+| `old_scans_math` | **`5.2`** | **`6.0`** | `5.6` |
+| **Overall (7-cat mean)** | **`55.5`** | **`38.7`** | **`47.1`** |
 
 *Reference published full-suite (`1,403` PDFs) baselines for context only (not directly comparable to a 140-PDF 7-category slice): GOT-OCR 2.0 (`1.4 GB` GPU): `48.3`, OCRia-nano-1 (`30 MB`): `52.7`, Marker v1.6.2 (`1.5 GB`): `59.4`, MinerU v1.3.10 (`2.0 GB`): `61.5`, olmOCR 2 (`15 GB` 7B RLVR): `82.4`.*
 
@@ -90,11 +90,11 @@ Evaluated with [`eval/bench_parsebench.py`](eval/bench_parsebench.py) against `e
 
 | Subset (`n=8` each) | Token F1 | NormSim |
 | :--- | :---: | :---: |
-| `financial_tables` | **`77.4`** | **`54.9`** |
-| `text` | **`72.5`** | **`48.8`** |
-| `tables` | **`64.4`** | `4.8` |
-| `dense_tables` | **`59.8`** | `3.4` |
-| **4-Subset Mean** | **`68.5`** | **`28.0`** (`18.7` 6-slot overall, `0.49 docs/s`) |
+| `financial_tables` | **`77.2`** | **`54.7`** |
+| `text` | **`73.0`** | **`52.3`** |
+| `tables` | **`64.6`** | `4.8` |
+| `dense_tables` | **`59.7`** | `3.4` |
+| **4-Subset Mean** | **`68.6`** | **`28.8`** (`19.2` 6-slot overall, `0.52 docs/s`) |
 
 ---
 

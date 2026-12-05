@@ -314,7 +314,8 @@ PageTableSplit extract_page_tables(const std::vector<DocLine>& page_lines, int p
                     if (row_nn >= 2) ++grid_multi_rows;
                 }
                 const size_t total_grid_cells = tbl.table_rows.size() * cols.size();
-                const bool density_ok = (cols.size() < 5) || (grid_non_empty * 4 >= total_grid_cells);
+                const bool density_ok = (cols.size() < 4) ||
+                    (cols.size() == 4 ? (grid_non_empty * 3 >= total_grid_cells) : (grid_non_empty * 4 >= total_grid_cells));
                 if (tbl.table_rows.size() >= 2 && grid_multi_rows >= 2 && density_ok) {
                     for (size_t li : cand_line_idxs) in_table_line[li] = true;
                     out.table_y0.push_back(rows[start].y0);

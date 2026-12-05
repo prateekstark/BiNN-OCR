@@ -29,6 +29,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("ckpt", help="Path to BiMathNet .pt checkpoint")
     ap.add_argument("out", help="Output .binn path")
+    ap.add_argument("--W-max", type=int, default=384, help="Max image width at H=64")
     args = ap.parse_args()
 
     ck = torch.load(args.ckpt, map_location="cpu", weights_only=False)
@@ -37,12 +38,13 @@ def main():
     L = int(ck["L"])
     heads = int(ck["heads"])
     V = len(vocab)
+    w_max = int(ck.get("W_max", args.W_max))
 
     net = BiMathNet(V, D=D, L=L, heads=heads).eval()
     net.load_state_dict(ck["net"])
 
     w = BinnWriter()
-    meta = dict(arch="bimath_v1", D=D, L=L, heads=heads, V=V, H=64, W_max=384,
+    meta = dict(arch="bimath_v1", D=D, L=L, heads=heads, V=V, H=64, W_max=w_max,
                 bos_id=1, eos_id=2, pad_id=0, step=int(ck.get("step", 0)))
     w.add_utf8("meta.json", json.dumps(meta, separators=(",", ":")))
     w.add_utf8("vocab.json", json.dumps(vocab, ensure_ascii=False, separators=(",", ":")))

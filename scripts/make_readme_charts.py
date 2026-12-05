@@ -21,7 +21,7 @@ def make_pareto():
     ax.set_facecolor("#1e293b")
 
     models = [
-        ("BiNN-OCR (1-bit C++20 CPU)\n140-PDF slice (blind: 39.6)", 2.83, 46.8, "#38bdf8", 280, (0, 42), True),
+        ("BiNN-OCR (1-bit C++20 CPU)\n140-PDF slice (blind: 38.7)", 2.83, 47.1, "#38bdf8", 280, (0, 42), True),
         ("OCRia-nano-1 (full suite)", 30.0, 52.7, "#a78bfa", 150, (12, -16), False),
         ("GOT-OCR 2.0 (580M, full)", 1400.0, 48.3, "#f87171", 150, (-135, -18), False),
         ("Marker v1.6.2 (full)", 1500.0, 59.4, "#fbbf24", 150, (-105, 14), False),
@@ -30,7 +30,7 @@ def make_pareto():
     ]
 
     px = [2.83, 30.0, 1500.0, 2000.0, 15000.0]
-    py = [46.8, 52.7, 59.4, 61.5, 82.4]
+    py = [47.1, 52.7, 59.4, 61.5, 82.4]
     ax.plot(px, py, linestyle="--", color="#38bdf8", alpha=0.50, linewidth=1.6, zorder=2,
             label="Size-Accuracy Trend (BiNN-OCR: 140-PDF 7-cat slice; others: full 1,403-PDF suite)")
 
@@ -75,16 +75,16 @@ def make_benchmarks():
 
     # Panel 1: olmOCR-bench Dev (PDFs 1-10) vs Blind Unseen (PDFs 11-20)
     cats = ["Headers\nFooters", "Long Tiny\nText", "Multi\nColumn", "Tables", "ArXiv\nMath", "Old\nScans", "Old Scans\nMath"]
-    v_dev = [95.8, 68.5, 75.0, 73.4, 42.5, 20.7, 2.6]
-    v_unseen = [65.1, 84.0, 39.5, 50.9, 12.5, 18.4, 6.8]
+    v_dev = [95.8, 68.5, 75.0, 73.4, 50.0, 20.7, 5.2]
+    v_unseen = [65.1, 84.0, 39.5, 50.9, 8.9, 16.3, 6.0]
     xo = np.arange(len(cats))
     wo = 0.36
-    axes[0].bar(xo - wo/2, v_dev, width=wo, color="#38bdf8", edgecolor="#0f172a", label="Dev Slice (PDFs 1–10: 54.1)")
-    b_uns = axes[0].bar(xo + wo/2, v_unseen, width=wo, color="#fbbf24", edgecolor="#0f172a", label="Blind Unseen (PDFs 11–20: 39.6)")
+    axes[0].bar(xo - wo/2, v_dev, width=wo, color="#38bdf8", edgecolor="#0f172a", label="Dev Slice (PDFs 1–10: 55.5)")
+    b_uns = axes[0].bar(xo + wo/2, v_unseen, width=wo, color="#fbbf24", edgecolor="#0f172a", label="Blind Unseen (PDFs 11–20: 38.7)")
     for b, v in zip(b_uns, v_unseen):
         axes[0].text(b.get_x() + b.get_width()/2, v + 1.8, f"{v:.1f}", ha="center", va="bottom",
                      color="#fde68a", fontsize=7.5, fontweight="bold")
-    axes[0].axhline(46.8, color="#34d399", linestyle="--", lw=1.4, label="140-PDF Combined Mean: 46.8")
+    axes[0].axhline(47.1, color="#34d399", linestyle="--", lw=1.4, label="140-PDF Combined Mean: 47.1")
     axes[0].set_xticks(xo)
     axes[0].set_xticklabels(cats, fontsize=7.8)
     axes[0].set_ylim(0, 114)
