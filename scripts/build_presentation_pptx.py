@@ -26,11 +26,11 @@ OUT_PPTX = "docs/BiNN-OCR_Multilingual_OCR_Presentation.pptx"
 
 
 def load_bench_summary():
-    dev_p = "/tmp/dev_full_v4_v3.json" if os.path.exists("/tmp/dev_full_v4_v3.json") else "eval/olmocr_bench_results.json"
-    bld_p = "/tmp/blind_full_v4_v3.json" if os.path.exists("/tmp/blind_full_v4_v3.json") else "eval/olmocr_bench_blind.json"
-    dev = json.load(open(dev_p))
-    bld = json.load(open(bld_p))
-    return dev, bld
+    dev = json.load(open("eval/olmocr_bench_results.json"))
+    bld = json.load(open("eval/olmocr_bench_blind.json"))
+    full = json.load(open("eval/olmocr_bench_full.json"))
+    pb = json.load(open("eval/parsebench2_results.json"))
+    return dev, bld, full, pb
 
 
 def new_slide(prs, title, subtitle="", section_tag=""):
@@ -145,7 +145,8 @@ def add_img(slide, path, x, y, w=None, h=None):
 
 
 def build():
-    dev, bld = load_bench_summary()
+    dev, bld, full, pb = load_bench_summary()
+    pb_line = f"ParseBench-2: {pb['mean_token_f1']:.1f} F1 @ {pb['docs_per_sec']:.2f} docs/s CPU"
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -176,8 +177,8 @@ def build():
     ], accent=PURPLE, body_pt=11.5)
     add_card(s, 8.8, 4.3, 3.7, 2.2, "Verified Public Benchmarks", [
         "Mozhi Indic: 95.25% (+2.65% vs Tesseract)",
-        f"olmOCR-bench Dev: {dev['binn_overall']:.1f} | Blind: {bld['binn_overall']:.1f}",
-        "ParseBench-2: 45.7 F1 @ 0.64 docs/s CPU",
+        f"olmOCR full 1,403 PDFs: {full['binn_overall']:.1f} vs OCRia {full['ocria_overall']:.1f}",
+        pb_line,
     ], accent=AMBER, body_pt=11.5)
 
     # ---- SLIDE 2: AGENDA ----
@@ -414,25 +415,19 @@ def build():
     ], accent=AMBER, body_pt=10.8)
 
     # ---- SLIDE 23: PUBLIC BENCHMARKS (MOZHI + OLMOCR + PARSEBENCH) ----
-    comb = 0.5 * (dev["binn_overall"] + bld["binn_overall"])
-    s = new_slide(prs, "Verified Public Benchmarks: Mozhi, olmOCR-bench & ParseBench-2",
-                  f"Dev olmOCR: {dev['binn_overall']:.1f}  |  Blind Unseen: {bld['binn_overall']:.1f}  |  Combined: {comb:.1f}  |  Mozhi 4-Lang: 95.25%  |  ParseBench-2: 45.7 F1",
+    s = new_slide(prs, "Public Benchmarks: olmOCR, ParseBench-2 & Mozhi",
+                  f"olmOCR 1,403 PDFs: BiNN {full['binn_overall']:.1f} vs OCRia {full['ocria_overall']:.1f}  |  {pb_line}  |  Mozhi 4-Lang: 95.25%",
                   "Part V • Public Benchmarks")
     add_img(s, "docs/benchmark_comparison.png", 0.45, 1.48, w=12.4)
+    cats = ["headers_footers", "long_tiny_text", "multi_column", "tables", "arxiv_math", "old_scans", "old_scans_math"]
+    fc = full["cats"]
     add_table(s, 0.55, 5.58, 12.2, 1.42,
               ["Benchmark", "Headers/HF", "Long Tiny", "Multi-Col", "Tables", "ArXiv Math", "Old Scans", "Old Math", "Overall"],
               [
-                  ["olmOCR Dev (70 PDFs)", f"{dev['categories']['headers_footers']['binn']:.1f}",
-                   f"{dev['categories']['long_tiny_text']['binn']:.1f}", f"{dev['categories']['multi_column']['binn']:.1f}",
-                   f"{dev['categories']['tables']['binn']:.1f}", f"{dev['categories']['arxiv_math']['binn']:.1f}",
-                   f"{dev['categories']['old_scans']['binn']:.1f}", f"{dev['categories']['old_scans_math']['binn']:.1f}",
-                   f"{dev['binn_overall']:.1f}"],
-                  ["olmOCR Blind (70 PDFs)", f"{bld['categories']['headers_footers']['binn']:.1f}",
-                   f"{bld['categories']['long_tiny_text']['binn']:.1f}", f"{bld['categories']['multi_column']['binn']:.1f}",
-                   f"{bld['categories']['tables']['binn']:.1f}", f"{bld['categories']['arxiv_math']['binn']:.1f}",
-                   f"{bld['categories']['old_scans']['binn']:.1f}", f"{bld['categories']['old_scans_math']['binn']:.1f}",
-                   f"{bld['binn_overall']:.1f}"],
-              ], font_pt=9.8)
+                  ["BiNN, full suite (1,403 PDFs)"] + [f"{fc[c]['binn']:.1f}" for c in cats] + [f"{full['binn_overall']:.1f}"],
+                  ["OCRia-nano-1, full suite"] + [f"{fc[c]['ocria']:.1f}" for c in cats] + [f"{full['ocria_overall']:.1f}"],
+                  ["BiNN, blind slice (70 PDFs)"] + [f"{bld['categories'][c]['binn']:.1f}" for c in cats] + [f"{bld['binn_overall']:.1f}"],
+              ], font_pt=9.2)
 
     # ---- SLIDE 24: PRODUCTION DEPLOYMENT & ROADMAP ----
     s = new_slide(prs, "Production C++20 Deployment & Next Research Frontier", "Running locally today at http://127.0.0.1:8080 with 4/4 passing CTest", "Part V • Conclusion")
