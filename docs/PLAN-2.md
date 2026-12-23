@@ -1,6 +1,6 @@
 # BiNN-OCR: plan for the next version
 
-Status: proposal, 2026-12-23. Nothing below has been implemented.
+Status, 2026-12-23: stages 0 and 1 are done (results in section 9). Stages 2 to 8 are not started.
 Extends [PLAN.md](PLAN.md); its goals S1 to S9 and its size limit still hold.
 
 ## 1. Where we are
@@ -178,3 +178,33 @@ With only 100 units: do stages 2 and 3, then stage 4 if units remain.
 
 Stage 0, then 1, then 2 and 3. Stage 4's rule fixes can run on the laptop while Colab trains stage 3.
 Then stages 5, 6, 7 and 8.
+
+## 9. Results of stages 0 and 1 (2026-12-23)
+
+**Stage 0**
+- `eval/gate.py` checks a build against `eval/release.json`. Two runs of the same build gave identical Markdown on all
+  1,403 PDFs, so scores are repeatable.
+- Official ParseBench-2: BiNN 48.9, OCRia 59.2 (published). BiNN leads on forms (73.0 against 69.8; best local parser
+  70.2) and trails most on layout (44.3 against 72.4) and formatting (67.2 against 82.2).
+- Mozhi with the same input for both: BiNN 91.4, OCRia 83.7. BiNN loses only Tamil, 82.6 to 96.8.
+- New scanned-math hold-out (159 formulas): BiNN 10.1%, OCRia 0.6%.
+- The deck and the README show the corrected numbers.
+
+**Stage 1**
+
+| Pages | Before (ms) | After (ms) |
+|---|---|---|
+| Old scans | 4,646 | 899 |
+| Scanned math | 1,320 | 777 |
+| Tiny text | 1,631 | 829 |
+| arXiv | 69 | 50 |
+| Tables | 62 | 41 |
+
+Markdown is byte-identical on all 1,403 PDFs. The retention loop was left alone: after the other changes the binary
+kernel is the largest single cost, at 39% of one-thread time.
+
+**What this changes in the plan**
+- Tamil is the largest Indic gap, so it leads the stage 3 data.
+- ParseBench-2 layout and formatting need no training for their first gains: figure regions, bold, underline and
+  strikeout. Do them alongside stage 4 instead of waiting for stage 7.
+- JPEG input is missing. It costs 21 ParseBench-2 pages and blocks phone photos.

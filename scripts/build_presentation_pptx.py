@@ -26,11 +26,11 @@ OUT_PPTX = "docs/BiNN-OCR_Multilingual_OCR_Presentation.pptx"
 
 
 def load_bench_summary():
-    dev = json.load(open("eval/olmocr_bench_results.json"))
-    bld = json.load(open("eval/olmocr_bench_blind.json"))
-    full = json.load(open("eval/olmocr_bench_full.json"))
-    pb = json.load(open("eval/parsebench2_results.json"))
-    return dev, bld, full, pb
+    """Scores under the official olmOCR-bench rules (eval/official/score.py), ParseBench-2 from its own scorer."""
+    full = json.load(open("eval/olmocr_official_full.json"))
+    pb = json.load(open("eval/parsebench2_official.json"))
+    mozhi = json.load(open("eval/mozhi_vs_ocria.json"))
+    return full, pb, mozhi
 
 
 def new_slide(prs, title, subtitle="", section_tag=""):
@@ -145,8 +145,9 @@ def add_img(slide, path, x, y, w=None, h=None):
 
 
 def build():
-    dev, bld, full, pb = load_bench_summary()
-    pb_line = f"ParseBench-2: {pb['mean_token_f1']:.1f} F1 @ {pb['docs_per_sec']:.2f} docs/s CPU"
+    full, pb, mozhi = load_bench_summary()
+    pb_line = f"ParseBench-2: {pb['overall']:.1f} vs OCRia {pb['published']['LiteParse + OCRia-nano-1']['overall']:.1f}"
+    lines = {k: sum(v[k]["ca"] for v in mozhi.values()) / len(mozhi) for k in ("binn", "ocria")}
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -176,8 +177,9 @@ def build():
         "Live KaTeX Web UI (:8080) + CLI + CTest",
     ], accent=PURPLE, body_pt=11.5)
     add_card(s, 8.8, 4.3, 3.7, 2.2, "Verified Public Benchmarks", [
-        "Mozhi Indic: 95.25% (+2.65% vs Tesseract)",
-        f"olmOCR full 1,403 PDFs: {full['binn_overall']:.1f} vs OCRia {full['ocria_overall']:.1f}",
+        "Mozhi, 4 trained scripts: 95.25% (Tesseract 92.60%)",
+        f"Mozhi lines, 6 scripts: {lines['binn']:.1f}% vs OCRia {lines['ocria']:.1f}%",
+        f"olmOCR full 1,403 PDFs: {full['overall']['binn']:.1f} vs OCRia {full['overall']['ocria']:.1f}",
         pb_line,
     ], accent=AMBER, body_pt=11.5)
 
@@ -244,12 +246,12 @@ def build():
         "Sub/Superscript Geometry: detects small adjacent tokens shifted vertically (±0.18*sh) and wraps into _{...} / ^{...}.",
         "Equation-Tag Separation: right-aligned (1), (2.3), (A.1) separated by > 0.25*med_h stay independent LineBoxes.",
     ], accent=CYAN, body_pt=12)
-    add_card(s, 6.8, 1.5, 5.95, 5.3, "Born-Digital Display Math Grouping", [
-        "is_likely_math_line flags display equations (operators, Unicode math, tall aspect, or pure 's =' prefixes with >=2 non-space chars).",
-        "Excludes headers, page numbers (unless has_math_op is true on bottom-of-page equations!), titles, and eq_tags (13)-(17).",
-        "MathGroup absorbs nearby fraction numerators/denominators/limits while rejecting multi-word prose (count_prose_words <= 1).",
-        "Stacked multi-line align equations (>= 2 vertically separated relation lines with =, <=, >=) split row-by-row cleanly.",
-        "Renders single math page at 200 DPI (empirically beat 260 DPI: 50.0 vs 47.5 on Dev arxiv_math) and routes crops to BiMathNet v3.",
+    add_card(s, 6.8, 1.5, 5.95, 5.3, "Exact Math & Tables From the PDF Itself", [
+        "binnocr-pdfglyphs (separate GPL Poppler helper) dumps every glyph name, baseline, size and ruling line.",
+        "glyph_math.cpp rebuilds LaTeX from positions: scripts, fractions, roots, limits, accents and matrices. No neural net.",
+        "rule_table.cpp builds tables from ruling lines, then from white-space alignment, with merged cells and header rows.",
+        "olmOCR arxiv_math rose from 5.7 to 76.7 and tables from 37.8 to 62.7 with unchanged models.",
+        "Without the helper, display math is rendered and read by BiMathNet v3 as before.",
     ], accent=GREEN, body_pt=12)
 
     # ---- SLIDE 7: VISUAL PREPROCESSING ----
@@ -416,33 +418,32 @@ def build():
 
     # ---- SLIDE 23: PUBLIC BENCHMARKS (MOZHI + OLMOCR + PARSEBENCH) ----
     s = new_slide(prs, "Public Benchmarks: olmOCR, ParseBench-2 & Mozhi",
-                  f"olmOCR 1,403 PDFs: BiNN {full['binn_overall']:.1f} vs OCRia {full['ocria_overall']:.1f}  |  {pb_line}  |  Mozhi 4-Lang: 95.25%",
+                  f"olmOCR 1,403 PDFs: BiNN {full['overall']['binn']:.1f} vs OCRia {full['overall']['ocria']:.1f}  |  {pb_line}  |  Mozhi 4-Lang: 95.25%",
                   "Part V • Public Benchmarks")
     add_img(s, "docs/benchmark_comparison.png", 0.45, 1.48, w=12.4)
-    cats = ["headers_footers", "long_tiny_text", "multi_column", "tables", "arxiv_math", "old_scans", "old_scans_math"]
+    cats = ["headers_footers", "long_tiny_text", "multi_column", "tables", "arxiv_math", "old_scans", "old_scans_math", "baseline"]
     fc = full["cats"]
     add_table(s, 0.55, 5.58, 12.2, 1.42,
-              ["Benchmark", "Headers/HF", "Long Tiny", "Multi-Col", "Tables", "ArXiv Math", "Old Scans", "Old Math", "Overall"],
+              ["Benchmark", "Headers/HF", "Long Tiny", "Multi-Col", "Tables", "ArXiv Math", "Old Scans", "Old Math", "Baseline", "Overall"],
               [
-                  ["BiNN, full suite (1,403 PDFs)"] + [f"{fc[c]['binn']:.1f}" for c in cats] + [f"{full['binn_overall']:.1f}"],
-                  ["OCRia-nano-1, full suite"] + [f"{fc[c]['ocria']:.1f}" for c in cats] + [f"{full['ocria_overall']:.1f}"],
-                  ["BiNN, blind slice (70 PDFs)"] + [f"{bld['categories'][c]['binn']:.1f}" for c in cats] + [f"{bld['binn_overall']:.1f}"],
+                  [label] + [f"{fc[c][k]:.1f}" for c in cats] + [f"{full['overall'][k]:.1f}"]
+                  for label, k in [("BiNN-OCR (2.83 MB)", "binn"), ("OCRia-nano-1 (30 MB)", "ocria"), ("BiNN before Dec 2026", "binn_before")]
               ], font_pt=9.2)
 
     # ---- SLIDE 24: PRODUCTION DEPLOYMENT & ROADMAP ----
-    s = new_slide(prs, "Production C++20 Deployment & Next Research Frontier", "Running locally today at http://127.0.0.1:8080 with 4/4 passing CTest", "Part V • Conclusion")
+    s = new_slide(prs, "Production C++20 Deployment & Next Research Frontier", "Running locally today at http://127.0.0.1:8080 with 6/6 passing CTest", "Part V • Conclusion")
     add_img(s, "docs/size_vs_accuracy.png", 0.55, 1.48, w=6.8)
     add_card(s, 7.55, 1.48, 5.2, 2.55, "Production System Highlights", [
         "Single native binary (binnocr-server) with 2-level page/line threadpool.",
         "Live drag-and-drop Web UI with real-time KaTeX math rendering.",
-        "CTest 4/4 passing (kernels, text, recognizer, parser) in 0.55s.",
+        "CTest 6/6 passing (kernels, thread pool, text, recognizer, parser, glyph math).",
         "Beats Tesseract 5 (~150 MB) on Mozhi 4-trained Indic (+2.65%) in 598 KB.",
     ], accent=GREEN, body_pt=11.0)
     add_card(s, 7.55, 4.2, 5.2, 2.65, "Next High-Impact Frontier", [
-        "Ruled-paper line removal & ±5° deskew for 1914 archival cursive letters.",
-        "Inline math cropping on born-digital bold vector formulas (pg.inline_math).",
-        "Cross-attention K/V pre-caching optimization for 3x faster CPU math.",
-        "Larger multi-collection DocLayNet + scientific Formula val splits.",
+        "Larger 1-bit recognizer (0.6 to about 1.4 MB) with real Tamil and Malayalam data.",
+        "Small structure network for tables without rules and for column order.",
+        "Formula detection and mixed text/math lines on scanned pages.",
+        "Plan and gates: docs/PLAN-2.md.",
     ], accent=CYAN, body_pt=11.0)
 
     os.makedirs(os.path.dirname(OUT_PPTX), exist_ok=True)

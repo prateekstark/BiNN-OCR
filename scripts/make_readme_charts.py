@@ -1,5 +1,6 @@
 """Generate publication-grade, scientifically honest benchmark & architecture visuals for BiNN-OCR."""
 import os
+import json
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
@@ -103,20 +104,25 @@ def make_benchmarks():
     axes[0].set_ylabel("Pass Rate (%)", color="#e2e8f0", fontsize=9.5)
     axes[0].legend(loc="upper right", facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=7.4)
 
-    # Panel 2: ParseBench-2 (4-Subset Bag-of-Words Token F1 — self-contained metric)
-    pb_cats = ["Financial\nTables", "Text", "Tables", "Dense\nTables", "4-Subset\nMean"]
-    pb_binn = [77.2, 72.0, 64.6, 59.8, 68.4]
+    # Panel 2: ParseBench-2 full suite, official parse-bench scorer (eval/parsebench2_official.json)
+    pb = json.load(open("eval/parsebench2_official.json"))
+    keys = ["text", "formatting", "tables", "charts", "layout", "forms"]
+    pub = pb["published"]["LiteParse + OCRia-nano-1"]
+    pb_cats = [k.capitalize() for k in keys] + ["Overall"]
+    pb_binn = [pb["dimensions"][k] for k in keys] + [pb["overall"]]
+    pb_oc = [pub[k] for k in keys] + [pub["overall"]]
     x = np.arange(len(pb_cats))
-    b1 = axes[1].bar(x, pb_binn, color="#38bdf8", edgecolor="#0f172a", width=0.55, label="BiNN-OCR (2.83 MB, Token F1)")
-    for b, v in zip(b1, pb_binn):
-        axes[1].text(b.get_x() + b.get_width()/2, v + 1.5, f"{v:.1f}", ha="center", va="bottom",
-                     color="#f8fafc", fontsize=8.5, fontweight="bold")
+    for off, vals, face, ink, lab in ((-0.18, pb_binn, "#38bdf8", "#bae6fd", "BiNN-OCR 2.83 MB (our run)"),
+                                      (0.18, pb_oc, "#a78bfa", "#ddd6fe", "OCRia-nano-1 30 MB (published)")):
+        for b, v in zip(axes[1].bar(x + off, vals, color=face, edgecolor="#0f172a", width=0.36, label=lab), vals):
+            axes[1].text(b.get_x() + b.get_width()/2, v + 1.2, f"{v:.1f}", ha="center", va="bottom",
+                         color=ink, fontsize=6.8, fontweight="bold")
     axes[1].set_xticks(x)
     axes[1].set_xticklabels(pb_cats)
-    axes[1].set_ylim(0, 95)
-    axes[1].set_title("llamaindex/ParseBench-2 (32 PDFs, Token F1)", color="#f8fafc", fontsize=10.5, fontweight="bold", pad=10)
-    axes[1].set_ylabel("Bag-of-Words Token F1 (%)", color="#e2e8f0", fontsize=9.5)
-    axes[1].legend(loc="lower right", facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8)
+    axes[1].set_ylim(0, 105)
+    axes[1].set_title("ParseBench-2 full suite (official scorer)", color="#f8fafc", fontsize=10.5, fontweight="bold", pad=10)
+    axes[1].set_ylabel("Score", color="#e2e8f0", fontsize=9.5)
+    axes[1].legend(loc="upper right", facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8)
 
     # Panel 3: Mozhi Real Indic Books (BiNN-OCR 598 KB vs Tesseract ~150 MB — 100% clean train/test split)
     m_langs = ["Telugu", "Kannada", "Bengali", "Hindi", "4-Lang\nMean", "Tamil\n(0-shot)", "Malayalam\n(0-shot)"]

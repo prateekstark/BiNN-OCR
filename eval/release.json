@@ -1,0 +1,45 @@
+{
+ "tag": "s1b",
+ "model_mb": 2.969308,
+ "speed_ms": {
+  "old_scans": 899,
+  "old_scans_math": 777,
+  "long_tiny_text": 829,
+  "arxiv_math": 50,
+  "tables": 41
+ },
+ "mozhi": {
+  "hindi": 94.24011103400416,
+  "bengali": 94.67140319715807,
+  "tamil": 82.69728331177232,
+  "kannada": 95.05016722408027,
+  "telugu": 96.95732838589981,
+  "malayalam": 82.31476473769605,
+  "mean": 90.98850964843511
+ },
+ "mozhi_ms_per_word": 17.472875614960987,
+ "olmocr": {
+  "all": {
+   "arxiv_math": 76.73385719166382,
+   "headers_footers": 91.97368421052632,
+   "long_tiny_text": 65.61085972850678,
+   "multi_column": 68.21266968325791,
+   "old_scans": 14.258555133079849,
+   "old_scans_math": 11.790393013100436,
+   "tables": 62.720156555772995,
+   "baseline": 99.28263988522238,
+   "overall": 61.32285192514131
+  },
+  "dev": {
+   "arxiv_math": 78.24296499656829,
+   "headers_footers": 90.93198992443325,
+   "long_tiny_text": 81.37254901960785,
+   "multi_column": 68.37294332723948,
+   "old_scans": 16.193181818181817,
+   "old_scans_math": 11.790393013100436,
+   "tables": 62.11180124223603,
+   "baseline": 99.2619926199262,
+   "overall": 63.53472699516167
+  }
+ }
+}

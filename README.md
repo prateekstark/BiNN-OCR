@@ -16,9 +16,9 @@ Zero Python runtime. Zero GPU required. Beats **Tesseract 5** (`~150 MB` Indic) 
   - **`Rec-RetNet` (`597.8 KB`)**: 1-bit W1A8 CNN + RetNet CTC recognizer covering **13 languages** (English + 12 Indian scripts: Hindi, Marathi, Sanskrit, Bengali, Assamese, Gujarati, Punjabi, Odia, Tamil, Telugu, Kannada, Malayalam) plus real cursive handwriting (`IAM` + `Bentham` + `jhofff` + synthetic `Z003`), decoded via **`K=8` CTC Prefix Beam Search + English Prefix Trie & char 3-gram LM** (`src/vision/recognizer.cpp`).
   - **`PageNet-Multi v4` (`181.9 KB`)**: 1-bit shared-backbone U-Net (`base=32`) predicting **8 dense layout heads** simultaneously, fine-tuned on **`4,700` real annotated `DocLayNet-v1.2` pages** mixed with synthetic `pages_multi_v3` using channel-valid masked BCE+Dice loss (lifted held-out `DocLayNet` 3-class mIoU `0.3116 → 0.4432`, `tbl 0.348 → 0.574`, `head 0.308 → 0.461`).
   - **`BiMathNet v3` (`2.07 MB`)**: 1-bit 2D CNN + 6-layer autoregressive Transformer (`D=384, L=6, V=512, W_max=576`) for Vision-to-LaTeX equation recognition, trained on `24,000` real `UniMER-Train` (`W <= 576`) + `5,600` local `pdflatex` vintage integrals + `44,914` `math_train` and post-trained with **Multi-Domain GRPO + `0.15×` SFT Anchor** (`UniMER` CER `183.28% → 24.50%`, `vintage` `65.93% → 0.13%`, `m_scan` `26.47% → 10.15%`).
-- **Exact born-digital math without a network** ([`src/input/glyph_math.cpp`](src/input/glyph_math.cpp)): LaTeX rebuilt from glyph names, baselines and fraction bars, about `0.2 s` per page.
+- **Exact born-digital math without a network** ([`src/input/glyph_math.cpp`](src/input/glyph_math.cpp)): LaTeX rebuilt from glyph names, baselines and fraction bars, about `0.05 s` per page.
 - **Pure C++20 + AVX2 Inference Engine**: Custom 1-bit packed weight kernels, multi-threaded page/line parallelism, zero Python/PyTorch/ONNX runtime dependencies in production.
-- **Live Web UI**: Built-in HTTP server (`binnocr-server`) with drag-and-drop PDF/photo upload, live **KaTeX** math rendering, and Markdown / LaTeX (`.tex`) / JSON export.
+- **Live Web UI**: Built-in HTTP server (`binnocr-server`) with drag-and-drop PDF/PNG upload, live **KaTeX** math rendering, and Markdown / LaTeX (`.tex`) / JSON export.
 
 ---
 
@@ -90,17 +90,42 @@ Scored with [`eval/official/score.py`](eval/official/score.py), a reimplementati
 
 **Correction.** Earlier versions of this README reported `40.6` vs `17.5` in favour of BiNN. That comparison was wrong: OCRia was run in plain-text instead of Markdown mode, and the scorer used string matching for math. Under the rules above the old pipeline scored `46.7` and OCRia `59.0`.
 
-### 3. `llamaindex/ParseBench-2` (32 PDFs, 4 Markdown Subsets — Token F1 & NormSim)
+### 3. `llamaindex/ParseBench-2`: full suite, official scorer
 
-Evaluated with [`eval/bench_parsebench.py`](eval/bench_parsebench.py) against `expected_markdown`:
+All 13 subsets (`4,317` cases), scored by the unmodified `parse-bench 2.3.0` package through [`eval/parsebench_provider.py`](eval/parsebench_provider.py). The other systems are the published numbers from the [OCRia-nano-1 report](https://arxiv.org/abs/2611.38018), not our runs.
 
-| Subset (`n=8` each) | Token F1 | NormSim |
-| :--- | :---: | :---: |
-| `financial_tables` | **`77.2`** | **`54.7`** |
-| `text` | **`72.0`** | **`57.2`** |
-| `tables` | **`64.6`** | `4.8` |
-| `dense_tables` | **`59.8`** | `4.6` |
-| **4-Subset Mean** | **`68.4`** | **`30.3`** (`20.2` 6-slot overall, `0.87 docs/s`) |
+| Dimension | BiNN-OCR | LiteParse + OCRia-nano-1 | Indra 1.1.2 | LiteParse (Tesseract) |
+| :--- | :---: | :---: | :---: | :---: |
+| Text | `57.2` | **`68.5`** | `68.4` | `58.8` |
+| Formatting | `67.2` | **`82.2`** | `76.1` | `78.0` |
+| Tables | `48.0` | **`59.5`** | `47.6` | `36.2` |
+| Charts | **`3.7`** | `3.1` | `3.1` | `1.2` |
+| Layout | `44.3` | **`72.4`** | `65.2` | `49.4` |
+| Forms | **`73.0`** | `69.8` | `70.2` | `68.5` |
+| **Overall** | `48.9` | **`59.2`** | `55.1` | `48.7` |
+
+BiNN loses this benchmark overall. It cannot read JPEG files yet, so the 21 JPEG pages in the layout subset count as failures. Earlier versions of this README showed a word-overlap score on 32 PDFs; it was not the benchmark's metric.
+
+### 4. Mozhi against OCRia-nano-1
+
+Real Mozhi word images pasted as text lines on white pages, identical input for both systems ([`eval/bench_mozhi_pages.py`](eval/bench_mozhi_pages.py), 400 words per script, character accuracy without spaces):
+
+| | Hindi | Bengali | Tamil | Kannada | Telugu | Malayalam | Mean |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| BiNN-OCR | **`95.6`** | **`94.2`** | `82.6` | **`94.3`** | **`95.7`** | **`86.2`** | **`91.4`** |
+| OCRia-nano-1 | `87.9` | `88.9` | **`96.8`** | `65.1` | `78.8` | `84.5` | `83.7` |
+
+### 5. New scanned-math hold-out
+
+`159` formulas on 30 pages of six books that are not in olmOCR-bench ([`eval/heldout_math`](eval/heldout_math)): BiNN `10.1%`, OCRia-nano-1 `0.6%`. This agrees with `old_scans_math` above. Scanned math is weak in both systems.
+
+### Speed
+
+Median milliseconds per page through the server on a 4-core i7-8550U, development-split pages, one at a time:
+
+| Old scans | Scanned math | Tiny text | arXiv pages | Table pages |
+| :---: | :---: | :---: | :---: | :---: |
+| `899` | `777` | `829` | `50` | `41` |
 
 ---
 
@@ -120,7 +145,7 @@ cmake --build build -j$(nproc)
 ./build/binnocr-server --port 8080 --models-dir models --web-dir web
 ```
 
-Open **`http://127.0.0.1:8080`** in your browser to drag-and-drop PDFs or phone photos and view live KaTeX-rendered Markdown, LaTeX, or JSON output.
+Open **`http://127.0.0.1:8080`** in your browser to drag-and-drop PDFs or PNG page images and view live KaTeX-rendered Markdown, LaTeX, or JSON output.
 
 ### Command line
 
@@ -142,6 +167,14 @@ curl -s --data-binary @input.pdf "http://127.0.0.1:8080/api/parse?filename=input
 python eval/bench_olmocr_full.py --tag run --ocria --resume && python eval/official/score.py binn=$HOME/.cache/binn-olmocr-bench/out/run ocria=$HOME/.cache/binn-olmocr-bench/cache/ocria_markdown
 ```
 
+### Check a change before release
+
+```bash
+python eval/gate.py --tag my-change
+```
+
+Runs the tests, the olmOCR development split, Mozhi and the speed pages, and fails when anything drops below [`eval/release.json`](eval/release.json).
+
 ---
 
 ## Training & GRPO Reinforcement Learning
@@ -162,7 +195,9 @@ All 1-bit models are trained in PyTorch with Straight-Through Estimator (STE) bi
 - **Cursive handwriting (`old_scans` `14.3`)** is mostly unread: 19th and early 20th century letters. This needs a larger handwriting recognizer, not layout work.
 - **Tables (`62.7` vs OCRia `70.8`)**: remaining misses are tables without rules, vertically centred labels, and scanned tables.
 - **Scanned math (`11.8`)**: equation regions and inline formulas are often missed on scans.
-- **Speed**: about `0.2 s` per born-digital page and `5–15 s` per scanned page on a 4-core i7-8550U.
+- **ParseBench-2 layout (`44.3` vs `72.4`) and formatting (`67.2` vs `82.2`)**: figures are not reported as regions, and bold, underline and strikeout are ignored.
+- **JPEG input** is not supported: PDF, PNG and PGM only.
+- **Next steps**: [`docs/PLAN-2.md`](docs/PLAN-2.md).
 
 ---
 
