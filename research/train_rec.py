@@ -1,0 +1,275 @@
+"""Recognizer trainer for the laptop and for Colab: same script, same checkpoints.
+
+Progress is counted in training lines, not steps, so a run may move between machines with different batch sizes. The
+learning rate depends only on progress, batches only on (seed, step). `last.pt` is replaced atomically.
+
+    python research/train_rec.py --ckpt research/full/rec_v11_d384 --total 12e6 --bs 32 --minutes 600 \
+        --set D=384 L=6 heads=6 C2=64 C3=128 --warm-start research/full/retnet_13lang_d256_v10_cursive_grpo/final.pt
+"""
+import argparse, json, math, os, subprocess, sys, time
+import numpy as np, torch, torch.nn.functional as F
+import augment, model
+from data_rec import DATA, Mix, Split, collate
+from optim import make
+
+SOURCES = "train13_v2:0.34,mozhi_full:0.36:join,old_scans_train:0.14,cursive_train:0.06,fin_tables_train:0.06,inline_math:0.04"
+VALS = dict(mozhi_val=0.35, val13=0.25, old_scans_val=0.15, tiny=0.15, cursive_val=0.10)  # weights of the selection score
+
+
+def edit(a, b):
+    r = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        d, r[0] = r[0], i
+        for j, y in enumerate(b, 1):
+            d, r[j] = r[j], min(d + (x != y), r[j] + 1, r[j - 1] + 1)
+    return r[-1]
+
+
+def to_ink(x, dev):
+    return 1 - torch.from_numpy(x).to(dev, non_blocking=True).float()[:, None] / 255
+
+
+def tiny(x, scale):
+    """The line as it looks when scanned at `scale` of its size: small, blurred, then enlarged again."""
+    H, W = x.shape[2:]
+    lo = F.interpolate(x, size=(max(8, round(H * scale)), max(8, round(W * scale))), mode="area")
+    return F.interpolate(lo, size=(H, W), mode="bilinear", align_corners=False)
+
+
+def gpu_temp():
+    try:
+        return int(subprocess.check_output(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader"], timeout=5))
+    except Exception:
+        return 0
+
+
+class Evaluator:
+    def __init__(s, chars, langs, dev, limit):
+        s.chars, s.dev, s.langs = chars, dev, langs
+        s.sets = {}
+        for name in VALS:
+            f = "old_scans_val" if name == "tiny" else name
+            if os.path.exists(f"{DATA}/{f}.npz"):
+                sp = Split(f)
+                ids = np.arange(len(sp.text))
+                if len(ids) > limit:
+                    ids = np.sort(np.random.default_rng(0).choice(ids, limit, replace=False))
+                s.sets[name] = (sp, ids[np.argsort(sp.w[ids], kind="stable")])
+
+    @torch.no_grad()
+    def run(s, net, bs=64):
+        net.eval()
+        out, by_lang = {}, {}
+        for name, (sp, ids) in s.sets.items():
+            err, tot = np.zeros(len(sp.langs)), np.zeros(len(sp.langs))
+            for i in range(0, len(ids), bs):
+                part = [(sp.crop(j), sp.text[j], sp.lang[j]) for j in ids[i:i + bs]]
+                x, w = collate(part)
+                x = to_ink(x, s.dev)
+                if name == "tiny":
+                    x = tiny(x, 0.42)
+                q = net(x, torch.as_tensor(w, device=s.dev))[0].argmax(-1).cpu().numpy()
+                for n, (_, t, l) in enumerate(part):
+                    k = q[n, :w[n] // 4]
+                    hyp = "".join(s.chars[c - 1] for p, c in enumerate(k) if c and (p == 0 or c != k[p - 1]))
+                    err[l] += edit(hyp, t)
+                    tot[l] += len(t)
+            have = tot > 0
+            out[name] = float((err[have] / tot[have]).mean())
+            by_lang[name] = {sp.langs[l]: round(float(err[l] / tot[l]), 4) for l in np.flatnonzero(have)}
+        ws = sum(VALS[n] for n in out)
+        return sum(VALS[n] * v for n, v in out.items()) / ws, out, by_lang
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ckpt", required=True)
+    ap.add_argument("--set", nargs="*", default=[])
+    ap.add_argument("--sources", default=SOURCES)
+    ap.add_argument("--total", type=float, default=12e6, help="training lines in the whole schedule")
+    ap.add_argument("--bs", type=int, default=32)
+    ap.add_argument("--lr", type=float, default=2e-3)
+    ap.add_argument("--lr-latent", type=float, default=1e-1)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--warm-start", default="", help="copy every tensor whose name and shape match, on a fresh start")
+    ap.add_argument("--amp", choices=["no", "fp16", "bf16"], default="no")
+    ap.add_argument("--every", type=float, default=64e3, help="lines between validations")
+    ap.add_argument("--save-minutes", type=float, default=10)
+    ap.add_argument("--minutes", type=float, default=0, help="stop cleanly after this time")
+    ap.add_argument("--max-steps", type=int, default=0, help="stop after this many steps (timing and tests)")
+    ap.add_argument("--val-limit", type=int, default=1300)
+    ap.add_argument("--max-temp", type=int, default=0, help="pause above this GPU temperature")
+    ap.add_argument("--workers", type=int, default=2)
+    ap.add_argument("--device", default="cuda")
+    a = ap.parse_args()
+    dev, t_start = a.device, time.time()
+    os.makedirs(a.ckpt, exist_ok=True)
+    last = f"{a.ckpt}/last.pt"
+    k = torch.load(last, map_location="cpu", weights_only=False) if os.path.exists(last) else None
+
+    mix = Mix(a.sources)
+    chars = k["chars"] if k else mix.chars()
+    langs = mix.src[0][0].langs
+    idx = {c: i + 1 for i, c in enumerate(chars)}
+    missing = set(mix.chars()) - set(chars)
+    assert not missing, f"characters outside the checkpoint's alphabet: {sorted(missing)[:20]}"
+    if k:
+        cfg = {n: v for n, v in k["cfg"].items()}
+    else:
+        cfg = dict(w="ste", mixer="retnet", abits=8, C2=64, C3=128, D=384, L=6, heads=6)
+        cfg.update({n: (v if n in ("w", "mixer") else int(v)) for n, v in (x.split("=") for x in a.set)})
+    c = model.Cfg(**cfg)
+    torch.manual_seed(a.seed)
+    net = model.Rec(c, len(chars) + 1, len(langs)).to(dev)
+    opts, _ = make(net, "adam", a.lr, a.lr_latent)
+    base = [[g["lr"] for g in o.param_groups] for o in opts]
+    step, seen, run, best = 0, 0, None, 9.0
+    if k:
+        net.load_state_dict(k["net"])
+        for o, s in zip(opts, k["opts"]):
+            o.load_state_dict(s)
+        step, seen, run, best = k["step"], k["seen"], k["run"], k["best"]
+        print(f"resumed: step {step}, {seen / 1e6:.2f}M of {a.total / 1e6:.1f}M lines", flush=True)
+    elif a.warm_start:
+        old, new = torch.load(a.warm_start, map_location="cpu", weights_only=False)["net"], net.state_dict()
+        hit = [n for n, v in old.items() if n in new and new[n].shape == v.shape]
+        new.update({n: old[n] for n in hit})
+        net.load_state_dict(new)
+        print(f"warm start: {len(hit)} of {len(new)} tensors copied", flush=True)
+    print(json.dumps(dict(cfg=vars(c), chars=len(chars), params=sum(p.numel() for p in net.parameters()), backend=model.BACKEND,
+                          sources=a.sources, bs=a.bs, amp=a.amp)), flush=True)
+
+    ev = Evaluator(chars, langs, dev, a.val_limit)
+    scaler = torch.amp.GradScaler("cuda", enabled=a.amp == "fp16")
+    amp_type = dict(fp16=torch.float16, bf16=torch.bfloat16).get(a.amp)
+
+    def make_batch(st):
+        rng = np.random.default_rng([a.seed, st, a.bs])
+        lines, name = mix.lines(rng, a.bs)
+        x, w = collate(lines)
+        y = torch.tensor([idx[ch] for _, t, _ in lines for ch in t])
+        yl = torch.tensor([len(t) for _, t, _ in lines])
+        return x, w, y, yl, torch.tensor([int(l) for _, _, l in lines]), name, rng
+
+    def prefetch(first):
+        """Batches are made in threads (NumPy releases the interpreter lock while copying)."""
+        from collections import deque
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(a.workers) as ex:
+            q, n = deque(), first
+            while True:
+                while len(q) < 2 * a.workers + 1:
+                    q.append(ex.submit(make_batch, n))
+                    n += 1
+                yield q.popleft().result()
+
+    def augmented(x, w, name, rng):
+        r = rng.random()
+        if "cursive" in name:
+            return augment.mild(x)
+        if r < 0.18:
+            return augment.mild(tiny(x, float(rng.uniform(0.32, 0.7)))).clamp(0, 1)
+        return augment.strong(x, w) if r < 0.48 else augment.mild(x)
+
+    def set_bn():
+        """BatchNorm statistics from 40 fixed training batches, as the exporter needs them."""
+        bns = [m for m in net.modules() if isinstance(m, torch.nn.modules.batchnorm._BatchNorm)]
+        old = [m.momentum for m in bns]
+        net.train()
+        for m in bns:
+            m.reset_running_stats()
+            m.momentum = None
+        rs = torch.get_rng_state(), torch.cuda.get_rng_state() if dev == "cuda" else None
+        torch.manual_seed(1)
+        with torch.no_grad():
+            for i in range(40):
+                x, w, _, _, _, name, rng = make_batch(10 ** 9 + i)
+                w = torch.as_tensor(w, device=dev)
+                net(augment.mild(to_ink(x, dev)), w)
+        torch.set_rng_state(rs[0])
+        if rs[1] is not None:
+            torch.cuda.set_rng_state(rs[1])
+        for m, o in zip(bns, old):
+            m.momentum = o
+
+    def save(name):
+        f = f"{a.ckpt}/{name}"
+        torch.save(dict(step=step, seen=seen, run=run, best=best, net=net.state_dict(), opts=[o.state_dict() for o in opts],
+                        cfg=vars(c), chars=chars, langs=langs, sources=a.sources, total=a.total), f + ".tmp")
+        os.replace(f + ".tmp", f)
+
+    def validate():
+        nonlocal best
+        set_bn()
+        score, sets, by_lang = ev.run(net)
+        if score < best:
+            best = score
+            save("best.pt")
+        rec = dict(step=step, seen=seen, loss=round(run or 0, 4), score=round(score, 5), **{n: round(v, 5) for n, v in sets.items()},
+                   by_lang=by_lang, minutes=round((time.time() - t_start) / 60, 1))
+        with open(f"{a.ckpt}/val.jsonl", "a") as fv:
+            fv.write(json.dumps(rec) + "\n")
+        print("VAL", json.dumps({n: v for n, v in rec.items() if n != "by_lang"}), flush=True)
+        net.train()
+
+    net.train()
+    bad = 0
+    t0, s0, t_save, next_val = time.time(), step, time.time(), (seen // a.every + 1) * a.every
+    for x, w, y, yl, lg, name, rng in prefetch(step):
+        if seen >= a.total:
+            break
+        f = min(1.0, (seen + a.bs) / (300 * a.bs + 8000)) * 0.5 * (1 + math.cos(math.pi * min(1.0, seen / a.total))) + 1e-3
+        for o, b in zip(opts, base):
+            for g, l in zip(o.param_groups, b):
+                g["lr"] = l * f
+        torch.manual_seed(a.seed * 1000003 + step)
+        x, w = to_ink(x, dev), torch.as_tensor(w, device=dev)
+        x = augmented(x, w, name, rng)
+        with torch.autocast("cuda", amp_type, enabled=amp_type is not None):
+            out, sc = net(x, w)
+        lp = out.float().log_softmax(-1)
+        loss = F.ctc_loss(lp.transpose(0, 1), y.to(dev), w // 4, yl.to(dev), zero_infinity=True)
+        loss = loss + 0.2 * F.cross_entropy(sc.float(), lg.to(dev))
+        for o in opts:
+            o.zero_grad(set_to_none=True)
+        scaler.scale(loss).backward()
+        for o in opts:
+            scaler.unscale_(o)
+        norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
+        if scaler.is_enabled() or torch.isfinite(norm):
+            for o in opts:
+                scaler.step(o)
+        else:
+            print(f"step {step}: gradient is not finite, skipped", flush=True)
+        scaler.update()
+        step, seen = step + 1, seen + a.bs
+        if step % 20 == 0 or run is None:
+            v = loss.item()
+            bad = 0 if math.isfinite(v) else bad + 1  # half precision may overflow once; the scaler skips that step
+            assert bad < 5, "loss stays non-finite"
+            if not bad:
+                run = v if run is None else 0.9 * run + 0.1 * v
+        if step % 200 == 0:
+            r = (step - s0) / (time.time() - t0)
+            print(f"step {step} | {seen / 1e6:.3f}M lines | loss {run or 0:.4f} | {r * a.bs:.0f} lines/s | "
+                  f"{(a.total - seen) / (r * a.bs) / 3600:.1f} h left", flush=True)
+            while a.max_temp and gpu_temp() > a.max_temp:
+                time.sleep(5)
+        if seen >= next_val:
+            next_val += a.every
+            validate()
+        if time.time() - t_save > 60 * a.save_minutes:
+            save("last.pt")
+            t_save = time.time()
+        if (a.minutes and time.time() - t_start > 60 * a.minutes) or (a.max_steps and step - s0 >= a.max_steps):
+            break
+    if not a.max_steps or seen >= a.total:
+        validate()
+    save("last.pt")
+    if seen >= a.total:
+        save("final.pt")
+    print(f"stopped at step {step}, {seen} of {a.total:.0f} lines", flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -56,6 +56,8 @@ else()
 endif()
 add_executable(eval_order tools/eval_order.cpp)
 target_link_libraries(eval_order binnocr_structure)
+add_executable(rec_logits tools/rec_logits.cpp)
+target_link_libraries(rec_logits binnocr_vision)
 add_executable(rec_batch tools/rec_batch.cpp)
 target_link_libraries(rec_batch binnocr_vision)
 add_library(binnocr_capi SHARED src/core/kernels.cpp)  # for the CUDA test

@@ -42,3 +42,6 @@ __pycache__/
 *.jpeg
 *.log
 .DS_Store
+
+# Packed training data on its way to Colab
+colab/upload/

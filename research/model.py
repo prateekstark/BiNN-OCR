@@ -1,12 +1,19 @@
-import math
+import math, os
 import torch, torch.nn as nn, torch.nn.functional as F
-from bitorch_backend import (
-    BayesBinaryConv2d,
-    BayesBinaryLinear,
-    STEBinaryConv2d,
-    STEBinaryLinear,
-    sign_ste,
-)
+
+# BINN_BACKEND: "bitorch", "torch", or unset (BiTorch when it is installed).
+BACKEND = os.environ.get("BINN_BACKEND", "")
+if BACKEND != "torch":
+    try:
+        from bitorch_backend import BayesBinaryConv2d, BayesBinaryLinear, STEBinaryConv2d, STEBinaryLinear, sign_ste
+        BACKEND = "bitorch"
+    except ImportError:
+        if BACKEND == "bitorch":
+            raise
+        BACKEND = "torch"
+if BACKEND == "torch":
+    from ste_layers import STEBinaryConv2d, STEBinaryLinear, sign_ste
+    BayesBinaryConv2d = BayesBinaryLinear = None  # Bayesian layers need BiTorch
 
 
 class BinAct(nn.Module):
@@ -117,16 +124,18 @@ class Attn(nn.Module):
     def forward(s, x, m, lang):
         B, T, D = x.shape; mk = m.transpose(1, 2)[:, None]  # B,1,1,T
         q, k, v = s.qkv(s.ai(s.n1(x))).view(B, T, 3, s.h, D // s.h).permute(2, 0, 3, 1, 4)
-        if s.kind == "attn":
-            a = (rope(q) @ rope(k).transpose(-1, -2)) / math.sqrt(D // s.h)
-            y = a.masked_fill(mk == 0, -1e4).softmax(-1) @ v
-        elif s.kind == "linattn":
-            q, k = F.elu(q) + 1, (F.elu(k) + 1) * mk.transpose(-1, -2)
-            z = 1 / (q @ k.sum(-2, keepdim=True).transpose(-1, -2) + 1e-4); y = (q @ (k.transpose(-1, -2) @ v)) * z
-        else:
-            t = torch.arange(T, device=x.device); dd = (t[:, None] - t).float(); g = s.gam.to(x.device).view(-1, 1, 1)
-            dec = torch.cat([torch.where(dd >= 0, g ** dd.clamp_min(0), 0.), torch.where(dd <= 0, g ** (-dd).clamp_min(0), 0.)])
-            y = ((rope(q) @ rope(k).transpose(-1, -2)) / math.sqrt(D // s.h) * dec * mk) @ v
+        with torch.autocast(x.device.type, enabled=False):  # products of queries and keys overflow half precision
+            q, k, v, mk = q.float(), k.float(), v.float(), mk.float()
+            if s.kind == "attn":
+                a = (rope(q) @ rope(k).transpose(-1, -2)) / math.sqrt(D // s.h)
+                y = a.masked_fill(mk == 0, -1e4).softmax(-1) @ v
+            elif s.kind == "linattn":
+                q, k = F.elu(q) + 1, (F.elu(k) + 1) * mk.transpose(-1, -2)
+                z = 1 / (q @ k.sum(-2, keepdim=True).transpose(-1, -2) + 1e-4); y = (q @ (k.transpose(-1, -2) @ v)) * z
+            else:
+                t = torch.arange(T, device=x.device); dd = (t[:, None] - t).float(); g = s.gam.to(x.device).view(-1, 1, 1)
+                dec = torch.cat([torch.where(dd >= 0, g ** dd.clamp_min(0), 0.), torch.where(dd <= 0, g ** (-dd).clamp_min(0), 0.)])
+                y = ((rope(q) @ rope(k).transpose(-1, -2)) / math.sqrt(D // s.h) * dec * mk) @ v
         x = x + s.o(s.ao(s.n3(y.transpose(1, 2).reshape(B, T, D))))
         return (x + s.f2(s.ag(s.n4(s.f1(s.af(s.n2(x))))))) * m
 
@@ -169,7 +178,7 @@ class Rec(nn.Module):
 
 
 SLOW = 2.4  # measured on the i7-8550U (docs/M1.md): INT8 and W1A8 time per MAC, relative to W1A1
-BIN = (STEBinaryConv2d, STEBinaryLinear, BayesBinaryConv2d, BayesBinaryLinear)
+BIN = tuple(t for t in (STEBinaryConv2d, STEBinaryLinear, BayesBinaryConv2d, BayesBinaryLinear) if t)
 
 
 def cost(c, n_cls, n_lang, W=256):
