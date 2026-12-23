@@ -41,6 +41,7 @@
 #include "structure/reading_order.h"
 #include "structure/table_detect.h"
 #include "vision/line_detect.h"
+#include "vision/formula_find.h"
 #include "vision/math_rec.h"
 #include "vision/page_net.h"
 #include "vision/recognizer.h"
@@ -206,10 +207,6 @@ std::string extract_pdf_glyphs(const std::string& pdf_path, int max_pages) {
     return out;
 }
 
-// Render a single PDF page (1-based `page_num`) to PNG using pdftoppm.
-// Scans are often embedded at one point per pixel, which makes the "page" metres wide. Lower the resolution so
-// that the long side stays near that of a letter page.
-// (Tiny pages get the opposite treatment.)
 int page_dpi(const std::string& pdf_path, int page_num, int dpi, float max_px = 1900.f, float limit = 2600.f) {
     std::string out;
     const std::string n = std::to_string(page_num);
@@ -420,6 +417,37 @@ bool legible(const std::vector<std::vector<std::string>>& rows) {
             good += alnum >= 1 && alnum >= other && (alnum >= 2 || std::isdigit(static_cast<unsigned char>(c[0])));
         }
     return filled * 10 >= cells * 4 && good * 10 >= filled * 7;
+}
+
+// A line of running text: at least three words, which make up most of it.
+bool running_text(const std::string& t) {
+    int words = 0, run = 0, in_words = 0, n = 0;
+    for (char32_t c : decode_utf8(t + " ")) {
+        const bool alpha = c < 128 ? std::isalpha(static_cast<int>(c)) != 0 : (c >= 0xC0 && c < 0x250) || (c >= 0x900 && c < 0x1200);
+        n += c > 32;
+        if (alpha) { ++run; continue; }
+        if (run >= 3) ++words, in_words += run;
+        run = 0;
+    }
+    return words >= 3 && in_words * 10 >= n * 5;
+}
+
+// A line that is a formula by its reading alone: hardly any words, and an equals sign, brackets or operators.
+bool formula_like(const std::string& t) {
+    int words = 0, run = 0, ops = 0, eq = 0, digits = 0, letters = 0, n = 0;
+    for (char32_t c : decode_utf8(t + " ")) {
+        const bool alpha = c < 128 ? std::isalpha(static_cast<int>(c)) != 0 : (c >= 0xC0 && c < 0x250) || (c >= 0x900 && c < 0x1200);
+        if (alpha) { ++run; ++letters; ++n; continue; }
+        words += run >= 3;
+        run = 0;
+        if (c <= 32) continue;
+        ++n;
+        if (c >= '0' && c <= '9') ++digits;
+        else if (c == '=') ++eq;
+        else if (c < 128 ? std::strchr("+<>/^|{}[]()", static_cast<int>(c)) != nullptr : (c >= 0x370 && c < 0x400) || (c >= 0x2190 && c < 0x2300) || c == 0x2014 || c == 0x2212 || c == 0xB1 || c == 0xD7) ++ops;
+    }
+    if (n < 4 || letters + digits < 2 || letters == 0) return false;
+    return words <= 1 && (eq >= 1 || ops * 5 >= n) && eq + ops >= 1 && !(eq == 0 && ops < 3);
 }
 
 // Tables on a page image. `lines` are the recognized lines of `boxes`, in pixels. Lines with wide gaps are read again
@@ -910,7 +938,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 neural_math.assign(boxes.size(), false);
                 neural_table.assign(boxes.size(), false);
             }
-            const size_t nl = boxes.size();
+            size_t nl = boxes.size();
             std::vector<DocLine> dlines(nl);
             float med_h = 20.f;
             if (nl > 0) {
@@ -920,10 +948,15 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 med_h = hs[nl / 2];
             }
 
-            int neural_math_cnt = 0;
-            for (bool nm : neural_math) if (nm) ++neural_math_cnt;
-            const bool is_math_page = (neural_math_cnt >= 2);
-            const bool is_prose_page = (neural_math_cnt == 0 && nl >= 6);
+            // Read every line once before the formulas: how many lines look like formulas tells what kind of page this is.
+            std::vector<char> formula(nl, 0);
+            int formula_cnt = 0;
+            bool is_math_page = false, is_prose_page = false;
+            auto settle_page_kind = [&] {
+                const auto neural_math_cnt = std::count(neural_math.begin(), neural_math.end(), true);
+                is_math_page = neural_math_cnt >= 2 || formula_cnt >= 3;
+                is_prose_page = neural_math_cnt == 0 && formula_cnt < 3 && nl >= 6;
+            };
 
             auto collapse_spaces = [](std::string& s) {
                 std::string out;
@@ -942,9 +975,37 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 s = std::move(out);
             };
 
-            auto do_line = [&](size_t i) {
+            auto read_formula = [&](const LineBox& b, int threads) {
+                // Raw 2D grayscale crop directly from page image (no 1D vertical trimming!) so BiMathNet v2
+                // sees full stacked fractions, integrals, sums, and matrices intact.
+                const int x0 = std::clamp(static_cast<int>(std::floor(b.x0)) - 8, 0, img.w - 1);
+                const int y0 = std::clamp(static_cast<int>(std::floor(b.y0)) - 8, 0, img.h - 1);
+                const int x1 = std::clamp(static_cast<int>(std::ceil(b.x1)) + 8, x0 + 1, img.w);
+                const int y1 = std::clamp(static_cast<int>(std::ceil(b.y1)) + 8, y0 + 1, img.h);
+                const int cw = x1 - x0, ch = y1 - y0;
+                std::vector<uint8_t> mpx(static_cast<size_t>(cw) * ch);
+                for (int ry = 0; ry < ch; ++ry)
+                    std::memcpy(mpx.data() + static_cast<size_t>(ry) * cw,
+                                img.px.data() + static_cast<size_t>(y0 + ry) * img.w + x0, cw);
+                MathResult mr = math_rec->recognize(mpx.data(), cw, ch, 140, threads);
+                size_t n_brace = 0, n_acc = 0;
+                for (char ch_c : mr.latex) if (ch_c == '{' || ch_c == '}') ++n_brace;
+                for (const char* pat : {"\\tilde", "\\bar", "\\dot", "\\hat"}) {
+                    size_t p = 0;
+                    while ((p = mr.latex.find(pat, p)) != std::string::npos) { ++n_acc; p += 4; }
+                }
+                const bool spam_braces = (mr.latex.find("{{{") != std::string::npos) ||
+                                         (mr.latex.find("{}{}") != std::string::npos) ||
+                                         (mr.latex.find("{}&{}") != std::string::npos) ||
+                                         (mr.latex.find("IIII") != std::string::npos) ||
+                                         (n_acc >= 6) || (mr.tokens >= 115) ||
+                                         (!mr.latex.empty() && n_brace * 2 > mr.latex.size());
+                return std::make_pair(std::move(mr), spam_braces);
+            };
+            std::vector<RecResult> reading(nl);
+            auto read_line = [&](size_t i) {
                 const auto& b = boxes[i];
-                RecResult r;
+                RecResult& r = reading[i];
                 if (auto it = already_read.find(crop_key(b)); it != already_read.end()) {
                     r = it->second;
                 } else {
@@ -952,42 +1013,56 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     r = rec->recognize(crop.px.data(), crop.w, crop.h);
                 }
                 collapse_spaces(r.text);
+            };
+            auto do_line = [&](size_t i) {
+                const auto& b = boxes[i];
+                RecResult r = std::move(reading[i]);
+                const bool done = r.text.compare(0, 2, "$$") == 0;
                 // Adaptive math gate on scanned pages:
                 // - On math book pages (>=2 neural math boxes), catch medium-height equations (>=1.15*med_h)
                 // - On plain prose/letter pages (0 neural math boxes), suppress spurious letterhead/signature triggers
                 const bool text_is_math = is_likely_math_line(
                     r.text, static_cast<int>(b.x1 - b.x0), static_cast<int>(b.y1 - b.y0), med_h);
                 const float h_gate = is_math_page ? 1.15f : (is_prose_page ? 1.85f : 1.65f);
-                if (math_rec && math_rec->loaded() && text_is_math && !neural_table[i] &&
-                    (neural_math[i] || (b.y1 - b.y0) > h_gate * med_h)) {
-                    // Raw 2D grayscale crop directly from page image (no 1D vertical trimming!) so BiMathNet v2
-                    // sees full stacked fractions, integrals, sums, and matrices intact.
-                    const int x0 = std::clamp(static_cast<int>(std::floor(b.x0)) - 8, 0, img.w - 1);
-                    const int y0 = std::clamp(static_cast<int>(std::floor(b.y0)) - 8, 0, img.h - 1);
-                    const int x1 = std::clamp(static_cast<int>(std::ceil(b.x1)) + 8, x0 + 1, img.w);
-                    const int y1 = std::clamp(static_cast<int>(std::ceil(b.y1)) + 8, y0 + 1, img.h);
-                    const int cw = x1 - x0, ch = y1 - y0;
-                    std::vector<uint8_t> mpx(static_cast<size_t>(cw) * ch);
-                    for (int ry = 0; ry < ch; ++ry)
-                        std::memcpy(mpx.data() + static_cast<size_t>(ry) * cw,
-                                    img.px.data() + static_cast<size_t>(y0 + ry) * img.w + x0, cw);
-                    MathResult mr = math_rec->recognize(mpx.data(), cw, ch, 140, line_workers > 1 ? 1 : std::max(1, job->threads));
-                    size_t n_brace = 0, n_acc = 0;
-                    for (char ch_c : mr.latex) if (ch_c == '{' || ch_c == '}') ++n_brace;
-                    for (const char* pat : {"\\tilde", "\\bar", "\\dot", "\\hat"}) {
-                        size_t p = 0;
-                        while ((p = mr.latex.find(pat, p)) != std::string::npos) { ++n_acc; p += 4; }
-                    }
-                    const bool spam_braces = (mr.latex.find("{{{") != std::string::npos) ||
-                                             (mr.latex.find("{}{}") != std::string::npos) ||
-                                             (mr.latex.find("{}&{}") != std::string::npos) ||
-                                             (mr.latex.find("IIII") != std::string::npos) ||
-                                             (n_acc >= 6) || (mr.tokens >= 115) ||
-                                             (!mr.latex.empty() && n_brace * 2 > mr.latex.size());
-                    const float min_conf = neural_math[i] ? 0.62f : (is_prose_page ? 0.78f : 0.70f);
+                const bool on_math_page = is_math_page && formula[i];
+                if (!done && math_rec && math_rec->loaded() && ((text_is_math && !neural_table[i] &&
+                    (neural_math[i] || (b.y1 - b.y0) > h_gate * med_h)) || on_math_page)) {
+                    const auto [mr, spam_braces] = read_formula(b, line_workers > 1 ? 1 : std::max(1, job->threads));
+                    const float min_conf = neural_math[i] || on_math_page ? 0.62f : (is_prose_page ? 0.78f : 0.70f);
                     if (mr.tokens >= 3 && mr.avg_conf >= min_conf && !mr.latex.empty() && !spam_braces &&
-                        (text_is_math || (b.y1 - b.y0) > 1.35f * med_h)) {
+                        (text_is_math || on_math_page || (b.y1 - b.y0) > 1.35f * med_h)) {
                         r.text = "$$" + mr.latex + "$$";
+                    }
+                }
+                if (is_math_page && math_rec && math_rec->loaded() && r.text.compare(0, 2, "$$") != 0 && !neural_table[i] && running_text(r.text)) {
+                    // Running text with equations: every part is read by its own model.
+                    const auto spans = find_inline_formulas(img, b, med_h);
+                    std::string out;
+                    float at = b.x0;
+                    auto text_part = [&](float x0, float x1) {
+                        if (x1 - x0 < 0.3f * med_h) return;
+                        LineBox q = b;
+                        q.x0 = x0, q.x1 = x1;
+                        GrayImage crop = crop_line(img, q, 3);
+                        std::string t = rec->recognize(crop.px.data(), crop.w, crop.h, r.lang).text;
+                        collapse_spaces(t);
+                        if (!t.empty()) out += (out.empty() ? "" : " ") + t;
+                    };
+                    for (const auto& [x0, x1] : spans) {
+                        LineBox q = b;
+                        q.x0 = x0 + 5, q.x1 = x1 - 5;  // read_formula adds a margin of 8, which must not reach the next word
+                        auto [mr, spam] = read_formula(q, 1);
+                        std::string& t = mr.latex;
+                        std::string tail;
+                        while (!t.empty() && std::strchr(".,;: ", t.back())) tail.insert(tail.begin(), t.back()), t.pop_back();
+                        if (spam || t.size() < 3 || mr.avg_conf < 0.55f || t.find('=') == std::string::npos || t.find('$') != std::string::npos) continue;
+                        text_part(at, x0 - 1);
+                        out += (out.empty() ? "$" : " $") + t + "$" + (tail.empty() ? "" : tail.substr(0, 1));
+                        at = x1 + 1;
+                    }
+                    if (at > b.x0) {
+                        text_part(at, b.x1);
+                        r.text = std::move(out);
                     }
                 }
                 DocLine& dl = dlines[i];
@@ -1001,6 +1076,80 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::vector<int> line_order(nl);
             std::iota(line_order.begin(), line_order.end(), 0);
             std::stable_sort(line_order.begin(), line_order.end(), [&](int a, int b) { return boxes[a].x1 - boxes[a].x0 > boxes[b].x1 - boxes[b].x0; });
+            parallel_for(static_cast<int>(nl), line_workers, [&](int k) { read_line(static_cast<size_t>(line_order[k])); });
+            for (size_t i = 0; i < nl; ++i) {
+                formula[i] = formula_like(reading[i].text);
+                formula_cnt += formula[i];
+            }
+            settle_page_kind();
+            // On pages with formulas the line finder cuts rows at the wide spaces around operators: join them again.
+            if (is_math_page && math_rec && math_rec->loaded()) {
+                std::vector<char> prose(nl, 0), keep, grown;
+                for (size_t i = 0; i < nl; ++i) prose[i] = running_text(reading[i].text) || neural_table[i];
+                merge_row_pieces(boxes, prose, med_h, keep, grown);
+                size_t w = 0;
+                for (size_t i = 0; i < nl; ++i) {
+                    if (!keep[i]) continue;
+                    if (w != i) boxes[w] = std::move(boxes[i]), reading[w] = std::move(reading[i]), neural_math[w] = neural_math[i], neural_table[w] = neural_table[i], grown[w] = grown[i], formula[w] = formula[i];
+                    ++w;
+                }
+                nl = w;
+                boxes.resize(nl), reading.resize(nl), neural_math.resize(nl), neural_table.resize(nl), formula.resize(nl), dlines.resize(nl), line_order.resize(nl);
+                std::iota(line_order.begin(), line_order.end(), 0);
+                parallel_for(static_cast<int>(nl), line_workers, [&](int k) { if (grown[static_cast<size_t>(k)]) read_line(static_cast<size_t>(k)); });
+                formula_cnt = 0;
+                for (size_t i = 0; i < nl; ++i) formula_cnt += formula[i] = formula_like(reading[i].text);
+            }
+            // Display formulas are cut into pieces by the line finder: find them again by their ink and read each as one.
+            if (math_rec && math_rec->loaded() && nl >= 3) {
+                std::vector<char> prose(nl, 0);
+                for (size_t i = 0; i < nl; ++i) prose[i] = running_text(reading[i].text);
+                auto found = find_display_formulas(img, boxes, prose, med_h);
+                std::vector<std::string> latex(found.size());
+                parallel_for(static_cast<int>(found.size()), line_workers, [&](int k) {
+                    const auto [mr, spam] = read_formula(found[static_cast<size_t>(k)], 1);
+                    const std::string& t = mr.latex;
+                    const bool sign = t.find('=') != std::string::npos || t.find('^') != std::string::npos || t.find('_') != std::string::npos || t.find("\\frac") != std::string::npos || t.find("\\int") != std::string::npos || t.find("\\sqrt") != std::string::npos || t.find("\\sum") != std::string::npos;
+                    if (!spam && sign && mr.tokens >= 5 && mr.avg_conf >= 0.55f) latex[static_cast<size_t>(k)] = t;
+                });
+                std::vector<char> drop(nl, 0);
+                for (size_t f = 0; f < found.size(); ++f) {
+                    if (latex[f].empty()) continue;
+                    LineBox& q = found[f];
+                    for (size_t i = 0; i < nl; ++i) {
+                        const float cx = 0.5f * (boxes[i].x0 + boxes[i].x1), cy = 0.5f * (boxes[i].y0 + boxes[i].y1);
+                        if (!prose[i] && cx > q.x0 - 2 && cx < q.x1 + 2 && cy > q.y0 - 2 && cy < q.y1 + 2) drop[i] = 1;
+                    }
+                    q.id = "p" + std::to_string(pi) + "_f" + std::to_string(f);
+                    q.page_idx = pi;
+                }
+                size_t w = 0;
+                for (size_t i = 0; i < nl; ++i) {
+                    if (drop[i]) continue;
+                    if (w != i) boxes[w] = std::move(boxes[i]), reading[w] = std::move(reading[i]), neural_math[w] = neural_math[i], neural_table[w] = neural_table[i], formula[w] = formula[i];
+                    ++w;
+                }
+                boxes.resize(w), reading.resize(w), neural_math.resize(w), neural_table.resize(w), formula.resize(w);
+                for (size_t f = 0; f < found.size(); ++f) {
+                    if (latex[f].empty()) continue;
+                    size_t at = 0;
+                    while (at < boxes.size() && boxes[at].y0 < found[f].y0) ++at;
+                    RecResult q;
+                    q.text = "$$" + latex[f] + "$$", q.lang = "en", q.confidence = 0.8f;
+                    const auto o = static_cast<long>(at);
+                    boxes.insert(boxes.begin() + o, found[f]);
+                    reading.insert(reading.begin() + o, std::move(q));
+                    neural_math.insert(neural_math.begin() + o, true);
+                    neural_table.insert(neural_table.begin() + o, false);
+                    formula.insert(formula.begin() + o, 1);
+                    ++formula_cnt;
+                }
+                nl = boxes.size();
+                dlines.resize(nl);
+                line_order.resize(nl);
+                std::iota(line_order.begin(), line_order.end(), 0);
+            }
+            settle_page_kind();
             parallel_for(static_cast<int>(nl), line_workers, [&](int k) { do_line(static_cast<size_t>(line_order[k])); });
 
             // Page-level majority-Latin cleanup: if >=70% of non-trivial lines on this scanned page are
