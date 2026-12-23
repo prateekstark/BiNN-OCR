@@ -1,0 +1,55 @@
+// Exact LaTeX reconstruction for born-digital PDFs from glyph names, baselines and rule lines
+// (output of tools/pdf_glyphs.cpp). Purely geometric: no neural network is involved.
+#pragma once
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace binnocr {
+
+struct PdfGlyph {
+    float x = 0, base = 0, adv = 0, size = 0;  // origin, baseline (y down), advance, font size in points
+    int font = 0;
+    float dir_y = 0;      // vertical part of the writing direction, non-zero for rotated text
+    int flags = 0;        // 1 = invisible (OCR layer)
+    std::string name;     // PostScript glyph name, empty if unknown
+    uint32_t uni = 0;     // first Unicode codepoint, 0 if unknown
+    std::string text;     // full UTF-8 text of the glyph
+};
+
+struct PdfRule { float x0, y0, x1, y1; };
+
+struct GlyphPage {
+    int page_idx = 0;
+    float width = 0, height = 0;
+    std::vector<PdfGlyph> glyphs;  // horizontal, visible glyphs only
+    std::vector<PdfGlyph> rotated;  // text that does not run left to right (margin stamps, sideways tables)
+    size_t hidden = 0;              // invisible glyphs: the OCR layer of a scanned page
+    std::vector<PdfRule> rules;
+    std::vector<PdfRule> images;
+    std::vector<std::string> fonts;
+};
+
+// True when the page is a picture of text: a hidden OCR layer, or an image that covers most of the page.
+bool is_scanned_page(const GlyphPage& page);
+
+struct MathSpan {
+    float x0, y0, x1, y1;      // extent on the page
+    float line_y0, line_y1;    // extent of the surrounding text line (equals y0/y1 for display math)
+    std::string latex;         // without delimiters
+    bool display = false;
+    std::vector<int> glyphs;   // indices into GlyphPage::glyphs
+};
+
+std::vector<GlyphPage> parse_glyph_dump(const std::string& dump);
+
+// Turns pages whose text runs sideways (landscape tables) upright, in the XML and in the glyph data.
+void rotate_sideways_pages(std::string& bbox_xml, std::vector<GlyphPage>& pages);
+
+// Finds and converts all math on the page. Returns an empty vector for pages without math fonts.
+std::vector<MathSpan> extract_glyph_math(const GlyphPage& page);
+
+// Rewrites `pdftotext -bbox-layout` XML: words covered by math are replaced with $...$ / $$...$$ words.
+std::string splice_glyph_math(const std::string& bbox_xml, const std::vector<GlyphPage>& pages);
+
+}  // namespace binnocr

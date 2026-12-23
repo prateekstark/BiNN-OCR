@@ -1,11 +1,53 @@
 #include "emit/emitters.h"
 
+#include <cctype>
 #include <cstdio>
+#include <fstream>
 #include <set>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace binnocr {
+
+namespace {
+const std::unordered_set<std::string>& lexicon() {
+    static const std::unordered_set<std::string> lex = [] {
+        std::unordered_set<std::string> s;
+        for (const char* path : {"models/en_lexicon.txt", "../models/en_lexicon.txt"}) {
+            std::ifstream f(path);
+            for (std::string w; f && std::getline(f, w);) s.insert(w);
+            if (!s.empty()) break;
+        }
+        return s;
+    }();
+    return lex;
+}
+bool alpha(char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; }
+std::string lower(std::string s) {
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+}  // namespace
+
+bool join_hyphen(std::string& out, const std::string& next) {
+    if (out.size() < 2 || out.back() != '-' || next.empty() || out[out.size() - 2] == '-' || out[out.size() - 2] == ' ') return false;
+    const unsigned char p = static_cast<unsigned char>(out[out.size() - 2]), n = static_cast<unsigned char>(next[0]);
+    if (n == ' ' || n == '$' || n == '|') return false;
+    if (std::isdigit(p) || std::isdigit(n) || std::isupper(n)) return std::isalnum(p) && std::isalnum(n);  // keep the hyphen
+    if (!(std::islower(p) || p >= 0x80 || std::isupper(p)) || !(std::islower(n) || n >= 0x80)) return false;
+    size_t a = out.size() - 1, b = 0;
+    while (a > 0 && alpha(out[a - 1])) --a;
+    while (b < next.size() && alpha(next[b])) ++b;
+    const std::string l = lower(out.substr(a, out.size() - 1 - a)), r = lower(next.substr(0, b));
+    const auto& lex = lexicon();
+    const bool compound = a > 0 && out[a - 1] == '-';  // "state-of-the-" + "art"
+    static const std::unordered_set<std::string> suffix = {"ability", "able", "ably", "less", "ness", "ment", "ments", "ship", "ship", "wise", "ward", "wards",
+        "like", "ally", "ation", "ing", "ings", "ion", "ions", "ity", "ive", "ous", "ance", "ence", "ful", "fully", "tion", "tions", "ate", "ated", "ates", "ant", "ent", "ers", "est", "ism", "ist", "ize", "ized"};
+    const bool keep = compound || (!suffix.count(r) && (!lex.count(l + r) && l.size() >= 3 && r.size() >= 3 && lex.count(l) && lex.count(r)));
+    if (!keep) out.pop_back();
+    return true;
+}
 
 Document assemble_document(const std::vector<DocLine>& lines, const std::vector<FlowLink>& links,
                            int num_pages) {
@@ -168,6 +210,31 @@ std::string emit_markdown(const Document& doc) {
             size_t ncols = 0;
             for (const auto& r : blk.table_rows) ncols = std::max(ncols, r.size());
             if (ncols == 0) continue;
+            // Markdown cannot express merged cells or several header rows: use HTML for those tables.
+            size_t heads = 0;
+            bool spans = false;
+            for (const auto& r : blk.table_cells) {
+                heads += !r.empty() && r.front().header;
+                for (const auto& c : r) spans = spans || c.rowspan > 1 || c.colspan > 1;
+            }
+            if (spans || heads > 1) {
+                out += "<table>\n";
+                for (const auto& r : blk.table_cells) {
+                    out += "<tr>";
+                    for (const auto& c : r) {
+                        const char* tag = c.header ? "th" : "td";
+                        out += std::string("<") + tag;
+                        if (c.rowspan > 1) out += " rowspan=\"" + std::to_string(c.rowspan) + "\"";
+                        if (c.colspan > 1) out += " colspan=\"" + std::to_string(c.colspan) + "\"";
+                        out += ">";
+                        for (char ch : c.text) { if (ch == '&') out += "&amp;"; else if (ch == '<') out += "&lt;"; else if (ch == '>') out += "&gt;"; else out += ch; }
+                        out += std::string("</") + tag + ">";
+                    }
+                    out += "</tr>\n";
+                }
+                out += "</table>\n\n";
+                continue;
+            }
             auto esc_cell = [](std::string s) {
                 std::string o;
                 for (char c : s) o += (c == '|') ? "\\|" : std::string(1, c);
@@ -191,18 +258,16 @@ std::string emit_markdown(const Document& doc) {
         }
         const std::string txt = blk.joined_text();
         if (txt.empty()) continue;
-        // De-hyphenate wrapped prose words across block/line boundaries (e.g. "mean-\n\ning" -> "meaning")
-        if (blk.role != "heading" && blk.role != "caption" && blk.role != "footnote" &&
-            out.size() >= 4 && out[out.size() - 1] == '\n' && out[out.size() - 2] == '\n' &&
-            out[out.size() - 3] == '-' &&
-            out[out.size() - 4] >= 'a' && out[out.size() - 4] <= 'z' &&
-            txt.front() >= 'a' && txt.front() <= 'z') {
-            out.resize(out.size() - 3);  // strip "-\n\n"
-            out += txt;
-            out += "\n\n";
-            continue;
+        // De-hyphenate words across block boundaries (e.g. "mean-\n\ning" -> "meaning")
+        if (blk.role != "heading" && blk.role != "caption" && blk.role != "footnote" && out.size() >= 4 &&
+            out.compare(out.size() - 3, 3, "-\n\n") == 0 && (std::islower(static_cast<unsigned char>(txt.front())) || (std::isdigit(static_cast<unsigned char>(txt.front())) && std::isdigit(static_cast<unsigned char>(out[out.size() - 4]))))) {
+            std::string head = out.substr(0, out.size() - 2);
+            if (join_hyphen(head, txt)) {
+                out = head + txt + "\n\n";
+                continue;
+            }
         }
-        if (blk.role == "heading" && is_true_heading(txt)) { out += "## "; out += txt; out += "\n\n"; }
+        if (blk.role == "heading" && txt.compare(0, 2, "$$") != 0 && is_true_heading(txt)) { out += "## "; out += txt; out += "\n\n"; }
         else if (blk.role == "caption") { out += "*"; out += txt; out += "*\n\n"; }
         else if (blk.role == "footnote") { out += "> "; out += txt; out += "\n\n"; }
         else { out += txt; out += "\n\n"; }

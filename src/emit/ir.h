@@ -7,6 +7,10 @@
 
 namespace binnocr {
 
+// End-of-line hyphenation. Returns true when `next` continues the last word of `out` without a space; a soft
+// hyphen is removed ("coordi-" + "nation"), a real one is kept ("fun-" + "filled", "1726-" + "1728").
+bool join_hyphen(std::string& out, const std::string& next);
+
 struct DocLine {
     std::string id;
     int page_idx = 0;
@@ -17,11 +21,18 @@ struct DocLine {
     float confidence = 0.f;
 };
 
+struct TableCell {
+    std::string text;
+    int rowspan = 1, colspan = 1;
+    bool header = false;
+};
+
 struct DocBlock {
     std::string role = "text";  // text, heading, caption, footnote, table
     int page_idx = 0;
     std::vector<DocLine> lines;
     std::vector<std::vector<std::string>> table_rows;  // populated when role == "table"
+    std::vector<std::vector<TableCell>> table_cells;   // optional: same table with spans and header rows
 
     std::string joined_text() const {
         std::string out;
@@ -29,11 +40,8 @@ struct DocBlock {
             const std::string& t = lines[i].text;
             if (t.empty()) continue;
             if (!out.empty()) {
-                // Clean soft end-of-line de-hyphenation (e.g. "coordi-" + "nation" -> "coordination")
-                if (out.size() >= 2 && out.back() == '-' &&
-                    out[out.size() - 2] >= 'a' && out[out.size() - 2] <= 'z' &&
-                    t.front() >= 'a' && t.front() <= 'z') {
-                    out.pop_back();
+                if (join_hyphen(out, t)) {
+                    // the hyphen was resolved: no space
                 } else if (out.back() != ' ') {
                     out.push_back(' ');
                 }

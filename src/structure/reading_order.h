@@ -17,6 +17,8 @@ struct LineBox {
     float cy() const { return 0.5f * (y0 + y1); }
     float w() const { return x1 - x0; }
     float h() const { return y1 - y0; }
+    // Baseline shape inside the box: dy(x) = slope * (x - xref) + curve * (x - xref)^2 (scanned pages only).
+    float xref = 0.f, slope = 0.f, curve = 0.f;
 };
 
 struct FlowLink {

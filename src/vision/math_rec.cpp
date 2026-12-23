@@ -950,6 +950,23 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
     res.tokens = static_cast<int>(out_toks.size());
     res.avg_conf = res.tokens > 0 ? best.prob_sum / static_cast<float>(res.tokens) : 0.f;
     res.latex = detokenize_latex(out_toks);
+    // The decoder sometimes spells a command as a line break plus letters ("\\\\sqrt{a}"). Outside arrays a line
+    // break is meaningless, so restore the command, or drop the backslashes when no such command exists.
+    if (res.latex.find("\\begin") == std::string::npos) {
+        std::string fixed;
+        for (size_t i = 0; i < res.latex.size();) {
+            if (res.latex.compare(i, 2, "\\\\") != 0) { fixed.push_back(res.latex[i++]); continue; }
+            size_t j = i + 2;
+            while (j < res.latex.size() && std::isalpha(static_cast<unsigned char>(res.latex[j]))) ++j;
+            std::string name = "\\" + res.latex.substr(i + 2, j - i - 2);
+            const auto& voc = impl_->vocab;
+            if (std::find(voc.begin(), voc.end(), name) == voc.end())
+                for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (name.size() > 2 && std::find(voc.begin(), voc.end(), name) != voc.end()) { fixed += name; i = j; }
+            else i += 2;
+        }
+        res.latex = std::move(fixed);
+    }
     // Sanitize invalid LaTeX backslash noise on degraded scans (e.g. "\x" -> " x", "\+" -> "+", "\2" -> "2", "\\tan" -> "\tan")
     {
         std::string clean;
@@ -980,6 +997,59 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
         res.latex = std::move(clean);
     }
     return res;
+}
+
+std::string wrap_inline_equations(const std::string& text) {
+    if (text.find('=') == std::string::npos || text.find('$') != std::string::npos) return text;
+    static const char* kWords[] = {"a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "do", "for", "had", "has", "he", "her", "him", "his",
+                                   "if", "in", "is", "it", "its", "let", "may", "no", "nor", "not", "now", "of", "on", "or", "our", "out", "per", "put",
+                                   "say", "she", "so", "the", "to", "two", "up", "us", "was", "we", "who", "yet", "you", "all", "any", "how", "one", "see"};
+    std::vector<std::string> tok;
+    for (size_t i = 0; i < text.size();) {
+        size_t j = text.find(' ', i);
+        if (j == std::string::npos) j = text.size();
+        if (j > i) tok.push_back(text.substr(i, j - i));
+        i = j + 1;
+    }
+    auto operand = [&](std::string t) {
+        while (!t.empty() && std::strchr(".,;:", t.back())) t.pop_back();
+        if (t.empty() || t.size() > 24) return false;
+        std::string low;
+        int run = 0, best = 0, other = 0;
+        for (unsigned char c : t) {
+            if (c >= 0x80 || std::strchr("%&#$_{}\\\"", c)) return false;
+            if (std::isalpha(c)) { best = std::max(best, ++run); low += static_cast<char>(std::tolower(c)); }
+            else { run = 0; ++other; }
+        }
+        if (best > 3) return false;
+        if (other == 0) for (const char* w : kWords) if (low == w && !(low.size() == 1)) return false;
+        return true;
+    };
+    std::vector<bool> used(tok.size(), false);
+    std::string out;
+    for (size_t i = 0; i < tok.size(); ++i) {
+        if (used[i]) continue;
+        size_t eq = i;
+        // Longest run of operands starting here that contains an equals sign.
+        size_t j = i;
+        bool has_eq = false;
+        while (j < tok.size() && operand(tok[j])) {
+            has_eq = has_eq || tok[j].find('=') != std::string::npos;
+            ++j;
+            if (std::strchr(",;:.", tok[j - 1].back()) && tok[j - 1].size() > 1) break;
+        }
+        (void)eq;
+        std::string run;
+        for (size_t k = i; k < j; ++k) run += (k > i ? " " : "") + tok[k];
+        std::string tail;
+        while (!run.empty() && std::strchr(".,;:", run.back())) { tail.insert(tail.begin(), run.back()); run.pop_back(); }
+        const size_t p = run.find('=');
+        const bool ok = has_eq && p != std::string::npos && run.find_first_not_of(" =", 0) < p && run.find_last_not_of(" =") > p;
+        if (!out.empty()) out += ' ';
+        if (ok) { out += "$" + run + "$" + tail; i = j - 1; }
+        else out += tok[i];
+    }
+    return out;
 }
 
 bool is_likely_math_line(const std::string& ocr_text, int box_w, int box_h, float median_line_h) {

@@ -18,12 +18,16 @@ struct InlineMathSpan {
 struct PdfBboxPage {
     int page_idx = 0;
     float width = 612.f, height = 792.f;
+    struct Word { float x0, y0, x1, y1; std::string text; };
+    std::vector<Word> words;           // cleaned words, before they are grouped into lines
     std::vector<LineBox> boxes;
     std::vector<DocLine> lines;
     std::vector<InlineMathSpan> inline_math;
 };
 
 // Parse `pdftotext -bbox-layout` HTML/XML output into pages with exact line bounding boxes and roles.
-std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml);
+// `legacy_math`: no glyph-level math is available, so approximate formulas from word boxes (bare LaTeX commands,
+// ^{..} and _{..}). Otherwise text stays plain Unicode and only $...$ words carry LaTeX.
+std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legacy_math = true);
 
 }  // namespace binnocr

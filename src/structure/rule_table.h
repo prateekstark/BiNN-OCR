@@ -1,0 +1,34 @@
+// Tables on born-digital pages, rebuilt from words and ruling lines: ruled grids, booktabs-style tables and,
+// given a region, tables that are aligned by white space only.
+#pragma once
+#include <string>
+#include <vector>
+
+#include "emit/ir.h"
+
+namespace binnocr {
+
+struct TWord { float x0, y0, x1, y1; std::string text; };
+struct TRule { float x0, y0, x1, y1; };
+
+struct BuiltTable {
+    float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    DocBlock block;  // role "table"; table_rows (plain grid) and table_cells (with spans)
+};
+
+// Columns of running text rather than table cells?
+bool prose_like(const std::vector<std::vector<std::string>>& rows);
+
+// Finds table regions from ruling lines and builds them.
+std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, const std::vector<TRule>& rules,
+                                           float page_w, float page_h);
+
+// Finds tables that are aligned by white space only, outside the already `taken` ones.
+std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, const std::vector<TRule>& rules, float page_w,
+                                             const std::vector<BuiltTable>& taken);
+
+// Builds one table from the words inside a known region. Returns false when no grid of >= 2x2 emerges.
+bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule>& rules,
+                        float x0, float y0, float x1, float y1, BuiltTable& out);
+
+}  // namespace binnocr

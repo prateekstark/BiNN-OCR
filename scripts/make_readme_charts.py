@@ -22,28 +22,27 @@ def make_pareto():
 
     # Published full-suite numbers (official scorer) for the other parsers.
     models = [
-        ("OCRia-nano-1 (published)", 30.0, 52.7, "#a78bfa", 150, (12, 8), False),
         ("GOT-OCR 2.0 (580M, published)", 1400.0, 48.3, "#f87171", 150, (-150, -22), False),
         ("Marker v1.6.2 (published)", 1500.0, 59.4, "#fbbf24", 150, (-120, 14), False),
         ("MinerU v1.3.10 (published)", 2000.0, 61.5, "#34d399", 150, (12, -14), False),
         ("olmOCR 2 (7B RLVR, published)", 15000.0, 82.4, "#e2e8f0", 180, (-170, -18), False),
     ]
 
-    px = [30.0, 1500.0, 2000.0, 15000.0]
-    py = [52.7, 59.4, 61.5, 82.4]
+    px = [1500.0, 2000.0, 15000.0]
+    py = [59.4, 61.5, 82.4]
     ax.plot(px, py, linestyle="--", color="#94a3b8", alpha=0.45, linewidth=1.4, zorder=2,
             label="Published full-suite results (official scorer)")
 
-    # Same-harness head-to-head on all 1,403 PDFs / 7,019 tests (local 7-category scorer).
-    ax.plot([2.83, 30.0], [40.6, 17.5], linestyle=":", color="#38bdf8", alpha=0.8, linewidth=1.6, zorder=2,
-            label="Local head-to-head, all 1,403 PDFs (same local scorer)")
-    ax.scatter(30.0, 17.5, s=150, facecolors="none", edgecolors="#a78bfa", linewidths=2.0, zorder=4)
-    ax.annotate("OCRia-nano-1, local run\n(30 MB | 17.5, same scorer)", (30.0, 17.5), xytext=(14, -6),
+    # Same-harness head-to-head on all 1,403 PDFs / 8,413 tests (eval/official/score.py).
+    ax.plot([2.83, 30.0], [61.3, 59.0], linestyle=":", color="#38bdf8", alpha=0.8, linewidth=1.6, zorder=2,
+            label="Local head-to-head, all 1,403 PDFs (reimplemented official rules)")
+    ax.scatter(30.0, 59.0, s=150, facecolors="none", edgecolors="#a78bfa", linewidths=2.0, zorder=4)
+    ax.annotate("OCRia-nano-1, local run\n(30 MB | 59.0, same scorer)", (30.0, 59.0), xytext=(14, -6),
                 textcoords="offset points", color="#cbd5e1", fontsize=8.2,
                 bbox=dict(boxstyle="round,pad=0.3", facecolor="#0f172a", edgecolor="#a78bfa", alpha=0.88, lw=1.1))
-    ax.scatter(2.83, 40.6, s=280, color="#38bdf8", edgecolors="#ffffff", linewidths=2.2, zorder=5)
-    ax.annotate("BiNN-OCR (1-bit C++20 CPU)\nall 1,403 PDFs, local scorer\n(2.83 MB | 40.6)", (2.83, 40.6),
-                xytext=(16, -14), textcoords="offset points", color="#f8fafc", fontsize=8.8, fontweight="bold",
+    ax.scatter(2.83, 61.3, s=280, color="#38bdf8", edgecolors="#ffffff", linewidths=2.2, zorder=5)
+    ax.annotate("BiNN-OCR (1-bit C++20 CPU)\nall 1,403 PDFs, same scorer\n(2.83 MB | 61.3)", (2.83, 61.3),
+                xytext=(-30, -58), textcoords="offset points", color="#f8fafc", fontsize=8.8, fontweight="bold",
                 bbox=dict(boxstyle="round,pad=0.3", facecolor="#0f172a", edgecolor="#38bdf8", alpha=0.88, lw=1.1))
 
     for name, sz, sc, col, msz, (dx, dy), is_ours in models:
@@ -65,7 +64,7 @@ def make_pareto():
                  color="#f8fafc", fontsize=12.5, fontweight="bold", pad=14)
     ax.tick_params(colors="#cbd5e1", labelsize=9.5)
     ax.legend(loc="upper left", facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=8.3)
-    ax.text(0.99, 0.02, "Local and published scores use different scorers; compare within each series only.",
+    ax.text(0.99, 0.02, "Local scorer reimplements the official rules; published scores are vendor-reported.",
             transform=ax.transAxes, ha="right", va="bottom", color="#94a3b8", fontsize=7.8)
     plt.tight_layout()
     plt.savefig("docs/size_vs_accuracy.png", dpi=180, facecolor=fig.get_facecolor())
@@ -83,24 +82,24 @@ def make_benchmarks():
         ax.tick_params(colors="#cbd5e1", labelsize=8.5)
         ax.grid(axis="y", linestyle=":", color="#475569", alpha=0.5)
 
-    # Panel 1: olmOCR-bench full suite (1,403 PDFs / 7,019 tests), BiNN vs OCRia-nano-1, same local scorer
-    cats = ["Headers\nFooters", "Long Tiny\nText", "Multi\nColumn", "Tables", "ArXiv\nMath", "Old\nScans", "Old Scans\nMath"]
-    v_binn = [82.1, 52.7, 57.2, 49.7, 19.3, 14.6, 8.7]
-    v_ocria = [18.3, 34.4, 10.7, 0.5, 33.6, 18.1, 7.0]
+    # Panel 1: olmOCR-bench full suite (1,403 PDFs / 8,413 tests), BiNN vs OCRia-nano-1, eval/official/score.py
+    cats = ["Headers\nFooters", "Long Tiny\nText", "Multi\nColumn", "Tables", "ArXiv\nMath", "Old\nScans", "Old Scans\nMath", "Base-\nline"]
+    v_binn = [92.0, 65.6, 68.2, 62.7, 76.7, 14.3, 11.8, 99.3]
+    v_ocria = [88.8, 65.4, 69.8, 70.8, 53.6, 24.3, 0.0, 98.9]
     xo = np.arange(len(cats))
     wo = 0.36
-    b_binn = axes[0].bar(xo - wo/2, v_binn, width=wo, color="#38bdf8", edgecolor="#0f172a", label="BiNN-OCR 2.83 MB (overall 40.6)")
-    b_oc = axes[0].bar(xo + wo/2, v_ocria, width=wo, color="#a78bfa", edgecolor="#0f172a", label="OCRia-nano-1 30 MB (overall 17.5)")
+    b_binn = axes[0].bar(xo - wo/2, v_binn, width=wo, color="#38bdf8", edgecolor="#0f172a", label="BiNN-OCR 2.83 MB (overall 61.3)")
+    b_oc = axes[0].bar(xo + wo/2, v_ocria, width=wo, color="#a78bfa", edgecolor="#0f172a", label="OCRia-nano-1 30 MB (overall 59.0)")
     for bars, vals, col in ((b_binn, v_binn, "#bae6fd"), (b_oc, v_ocria, "#ddd6fe")):
         for b, v in zip(bars, vals):
             axes[0].text(b.get_x() + b.get_width()/2, v + 1.2, f"{v:.1f}", ha="center", va="bottom",
                          color=col, fontsize=6.8, fontweight="bold")
-    axes[0].axhline(40.6, color="#38bdf8", linestyle="--", lw=1.2, alpha=0.7)
-    axes[0].axhline(17.5, color="#a78bfa", linestyle="--", lw=1.2, alpha=0.7)
+    axes[0].axhline(61.3, color="#38bdf8", linestyle="--", lw=1.2, alpha=0.7)
+    axes[0].axhline(59.0, color="#a78bfa", linestyle="--", lw=1.2, alpha=0.7)
     axes[0].set_xticks(xo)
     axes[0].set_xticklabels(cats, fontsize=7.8)
-    axes[0].set_ylim(0, 100)
-    axes[0].set_title("olmOCR-bench full suite (1,403 PDFs, same local scorer)", color="#f8fafc", fontsize=10.5, fontweight="bold", pad=10)
+    axes[0].set_ylim(0, 122)
+    axes[0].set_title("olmOCR-bench full suite (1,403 PDFs, official rules)", color="#f8fafc", fontsize=10.5, fontweight="bold", pad=10)
     axes[0].set_ylabel("Pass Rate (%)", color="#e2e8f0", fontsize=9.5)
     axes[0].legend(loc="upper right", facecolor="#0f172a", edgecolor="#334155", labelcolor="#e2e8f0", fontsize=7.4)
 

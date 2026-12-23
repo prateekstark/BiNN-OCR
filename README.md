@@ -16,6 +16,7 @@ Zero Python runtime. Zero GPU required. Beats **Tesseract 5** (`~150 MB` Indic) 
   - **`Rec-RetNet` (`597.8 KB`)**: 1-bit W1A8 CNN + RetNet CTC recognizer covering **13 languages** (English + 12 Indian scripts: Hindi, Marathi, Sanskrit, Bengali, Assamese, Gujarati, Punjabi, Odia, Tamil, Telugu, Kannada, Malayalam) plus real cursive handwriting (`IAM` + `Bentham` + `jhofff` + synthetic `Z003`), decoded via **`K=8` CTC Prefix Beam Search + English Prefix Trie & char 3-gram LM** (`src/vision/recognizer.cpp`).
   - **`PageNet-Multi v4` (`181.9 KB`)**: 1-bit shared-backbone U-Net (`base=32`) predicting **8 dense layout heads** simultaneously, fine-tuned on **`4,700` real annotated `DocLayNet-v1.2` pages** mixed with synthetic `pages_multi_v3` using channel-valid masked BCE+Dice loss (lifted held-out `DocLayNet` 3-class mIoU `0.3116 → 0.4432`, `tbl 0.348 → 0.574`, `head 0.308 → 0.461`).
   - **`BiMathNet v3` (`2.07 MB`)**: 1-bit 2D CNN + 6-layer autoregressive Transformer (`D=384, L=6, V=512, W_max=576`) for Vision-to-LaTeX equation recognition, trained on `24,000` real `UniMER-Train` (`W <= 576`) + `5,600` local `pdflatex` vintage integrals + `44,914` `math_train` and post-trained with **Multi-Domain GRPO + `0.15×` SFT Anchor** (`UniMER` CER `183.28% → 24.50%`, `vintage` `65.93% → 0.13%`, `m_scan` `26.47% → 10.15%`).
+- **Exact born-digital math without a network** ([`src/input/glyph_math.cpp`](src/input/glyph_math.cpp)): LaTeX rebuilt from glyph names, baselines and fraction bars, about `0.2 s` per page.
 - **Pure C++20 + AVX2 Inference Engine**: Custom 1-bit packed weight kernels, multi-threaded page/line parallelism, zero Python/PyTorch/ONNX runtime dependencies in production.
 - **Live Web UI**: Built-in HTTP server (`binnocr-server`) with drag-and-drop PDF/photo upload, live **KaTeX** math rendering, and Markdown / LaTeX (`.tex`) / JSON export.
 
@@ -67,42 +68,27 @@ Strict official `train` vs. `test` parquet separation (`ta` and `ml` have **0** 
 | Malayalam (`ml`, 0-shot) | `82.3%` | `97.3%` | `99.5%` |
 | **6-Lang Mean** | **`90.98%`** | `93.22%` | `97.95%` |
 
-### 2. Official `allenai/olmOCR-bench` (Dev Slice vs. Blind Unseen Held-Out Slice)
+### 2. `allenai/olmOCR-bench`: full suite, all `1,403` PDFs / `8,413` tests
 
-> **Methodology Disclosure:** Our local streaming evaluator ([`eval/bench_olmocr.py`](eval/bench_olmocr.py)) evaluates 7 categories using canonicalized LaTeX substring checks (vs. the full `1,403`-PDF 8-category official KaTeX-AST suite). All training corpora for `v10_cursive.binn` (`v9` + frozen-BN KL-anchored cursive SFT on `IAM`/`Bentham`/`jhofff` + synthetic `Z003`) and `PageNet-Multi v4` are 100% leak-free (disjoint from all evaluation PDFs). Because C++20 layout heuristics were iterated against `PDFs #1–#10/cat` (Dev Slice), we also report a **100% blind unseen held-out slice (`PDFs #11–#20/cat`, never inspected or tuned on)** to measure true out-of-sample generalization.
-
-| Category | Dev Slice (`PDFs 1–10`) | **Blind Unseen (`PDFs 11–20`)** | Combined (`140 PDFs`) | OCRia-nano-1 Blind (same slice) |
+| Category | Tests | BiNN-OCR (`2.83 MB`) | OCRia-nano-1 (`30 MB`) | BiNN before this change |
 | :--- | :---: | :---: | :---: | :---: |
-| `headers_footers` | `95.8` | **`65.1`** | `80.5` | `11.6` |
-| `long_tiny_text` | `71.2` | **`86.0`** | `78.6` | `16.0` |
-| `multi_column` | `75.0` | **`39.5`** | `57.3` | `0.0` |
-| `tables` | `73.4` | **`50.9`** | `62.2` | `0.0` |
-| `arxiv_math` | **`50.0`** | **`10.7`** | `30.4` | `37.5` |
-| `old_scans` | `24.1` | **`16.3`** | `20.2` | `24.5` |
-| `old_scans_math` | **`5.2`** | **`7.7`** | `6.5` | `6.8` |
-| **Overall (7-cat mean)** | **`56.4`** | **`39.5`** | **`47.9`** | `13.8` |
+| `arxiv_math` | `2,927` | **`76.7`** | `53.6` | `5.7` |
+| `headers_footers` | `760` | **`92.0`** | `88.8` | `87.0` |
+| `long_tiny_text` | `442` | **`65.6`** | `65.4` | `54.5` |
+| `multi_column` | `884` | `68.2` | **`69.8`** | `63.3` |
+| `old_scans` | `526` | `14.3` | **`24.3`** | `15.0` |
+| `old_scans_math` | `458` | **`11.8`** | `0.0` | `11.1` |
+| `tables` | `1,022` | `62.7` | **`70.8`** | `37.8` |
+| `baseline` | `1,394` | **`99.3`** | `98.9` | `99.1` |
+| **Overall (8-category mean)** | `8,413` | **`61.3`** | `59.0` | `46.7` |
 
-*OCRia-nano-1 column: LiteParse + OCRia-nano-1 (`lit parse`) run locally on the identical blind PDFs and scored by the same evaluator (dev slice: OCRia `23.9` vs BiNN `56.4`).*
+Scored with [`eval/official/score.py`](eval/official/score.py), a reimplementation of the official rules (KaTeX rendering, fuzzy matching, HTML tables with spans, `baseline` category). It is not the official code: it gives OCRia-nano-1 `59.0`, against `60.9` in its technical report. Per-test results: [`eval/olmocr_official_full.json`](eval/olmocr_official_full.json).
 
-*Reference published full-suite (`1,403` PDFs) baselines for context only (not directly comparable to a 140-PDF 7-category slice): GOT-OCR 2.0 (`1.4 GB` GPU): `48.3`, OCRia-nano-1 (`30 MB`): `52.7`, Marker v1.6.2 (`1.5 GB`): `59.4`, MinerU v1.3.10 (`2.0 GB`): `61.5`, olmOCR 2 (`15 GB` 7B RLVR): `82.4`.*
+**How sure is the lead?** The paired bootstrap 95% interval for the `2.3`-point difference is `[-0.1, 4.8]`, so it is likely but not certain.
 
-#### Full suite: all `1,403` PDFs / `7,019` tests, BiNN vs. OCRia-nano-1 head-to-head
+**Held-out check.** Rules were tuned on a development split only. On the held-out PDFs BiNN scores `62.8` (before: `45.3`) and OCRia-nano-1 `65.9`. That split has no `old_scans_math` PDFs, the category OCRia cannot do. The rendering resolution for pocket-size pages was fixed after seeing the page sizes (not the content) of 7 held-out PDFs.
 
-Run with [`eval/bench_olmocr_full.py`](eval/bench_olmocr_full.py) (per-test results: [`eval/olmocr_bench_full.json`](eval/olmocr_bench_full.json)). Both systems parse the identical PDFs (first page) and are scored by the same local evaluator. BiNN runs on CPU (8 threads); a request that exceeds the `120 s` client timeout scores as empty output (6 scanned PDFs).
-
-| Category | Tests | BiNN | OCRia-nano-1 (local `lit parse`) |
-| :--- | :---: | :---: | :---: |
-| `headers_footers` | `760` | **`82.1`** | `18.3` |
-| `long_tiny_text` | `442` | **`52.7`** | `34.4` |
-| `multi_column` | `884` | **`57.2`** | `10.7` |
-| `tables` | `1,022` | **`49.7`** | `0.5` |
-| `arxiv_math` | `2,927` | `19.3` | **`33.6`** |
-| `old_scans` | `526` | `14.6` | **`18.1`** |
-| `old_scans_math` | `458` | **`8.7`** | `7.0` |
-| **Overall (7-cat mean)** | `7,019` | **`40.6`** | `17.5` |
-| Excluding all tuned PDFs (`#1–10`, `#21–40` per cat; `5,812` tests) | | **`37.3`** | `16.0` |
-
-*Caveats: (1) The local evaluator compares curly quotes / dashes literally and omits the official `baseline` category, so absolute numbers are not comparable to the official leaderboard (OCRia's published `52.7` vs. `17.5` here; its plain-text `lit parse` output also carries no table structure, hence `0.5` on `tables`). (2) BiNN loses on `arxiv_math` (−14.3) and `old_scans` (−3.5). (3) Scanned pages are slow on CPU: `45–207 s/page` for BiNN vs. `~1–3 s/page` for OCRia.*
+**Correction.** Earlier versions of this README reported `40.6` vs `17.5` in favour of BiNN. That comparison was wrong: OCRia was run in plain-text instead of Markdown mode, and the scorer used string matching for math. Under the rules above the old pipeline scored `46.7` and OCRia `59.0`.
 
 ### 3. `llamaindex/ParseBench-2` (32 PDFs, 4 Markdown Subsets — Token F1 & NormSim)
 
@@ -123,6 +109,7 @@ Evaluated with [`eval/bench_parsebench.py`](eval/bench_parsebench.py) against `e
 ### Prerequisites
 - C++20 compiler (`g++ >= 11` or `clang++ >= 14`) & CMake (`>= 3.20`)
 - `poppler-utils` (`pdftotext`, `pdftoppm`) for PDF ingestion
+- `libpoppler-private-dev` for `binnocr-pdfglyphs`, the glyph reader behind exact math and ruled tables. It is a separate program because Poppler is GPL. Without it the server falls back to the older, much weaker math path.
 
 ### Build & Run the Live Web UI
 
@@ -135,10 +122,24 @@ cmake --build build -j$(nproc)
 
 Open **`http://127.0.0.1:8080`** in your browser to drag-and-drop PDFs or phone photos and view live KaTeX-rendered Markdown, LaTeX, or JSON output.
 
-### CLI Usage
+### Command line
+
+PDFs go through the server API; the `binnocr` program itself takes page images only.
 
 ```bash
-./build/binnocr --models-dir models input.pdf > output.md
+curl -s --data-binary @input.pdf "http://127.0.0.1:8080/api/parse?filename=input.pdf&format=md&pdf_mode=auto" | python3 -c "import json,sys; print(json.load(sys.stdin)['output'])"
+```
+
+```bash
+./build/binnocr --model models/best.binn --pagenet models/pagenet_multi_1bit.binn page.png
+```
+
+### Reproduce the benchmark
+
+`score.py` needs Node 22+, Google Chrome, and `katex.min.js` / `katex.min.css` in `~/.cache/binn-olmocr-bench/katex`.
+
+```bash
+python eval/bench_olmocr_full.py --tag run --ocria --resume && python eval/official/score.py binn=$HOME/.cache/binn-olmocr-bench/out/run ocria=$HOME/.cache/binn-olmocr-bench/cache/ocria_markdown
 ```
 
 ---
@@ -158,9 +159,10 @@ All 1-bit models are trained in PyTorch with Straight-Through Estimator (STE) bi
 
 ## Roadmap & Known Limitations
 
-- **Generalizing layout heuristics:** Banded 2D reading order, multi-page running header/footer deduplication, margin-exit isolation checks, `y0`-anchored table interleaving, and high-res `ds=1` scanned table ROI cropping lifted Blind Unseen `headers_footers` (`46.5 → 65.1`), Blind `multi_column` (`36.8 → 39.5`), Blind `overall` (`37.1 → 39.6`), and `ParseBench-2` NormSim (`14.7 → 18.7`, `financial_tables` `35.4 → 54.9`). Next: unify remaining fixed layout thresholds using learned `PageNet-Multi` masks on both digital and scanned PDFs.
-- **Historical scans (`old_scans` `18.4` blind, `old_scans_math` `6.8` blind):** Add `±5°` projection deskew + outer black-border flood-fill in `line_detect.cpp`, and expand clean historical serif/typewriter & vintage-math corpora.
-- **CPU Math Latency:** Add encoder cross-attention K/V caching in `src/vision/math_rec.cpp` for a `3–4×` speedup on math-heavy PDFs.
+- **Cursive handwriting (`old_scans` `14.3`)** is mostly unread: 19th and early 20th century letters. This needs a larger handwriting recognizer, not layout work.
+- **Tables (`62.7` vs OCRia `70.8`)**: remaining misses are tables without rules, vertically centred labels, and scanned tables.
+- **Scanned math (`11.8`)**: equation regions and inline formulas are often missed on scans.
+- **Speed**: about `0.2 s` per born-digital page and `5–15 s` per scanned page on a 4-core i7-8550U.
 
 ---
 

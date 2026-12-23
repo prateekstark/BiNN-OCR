@@ -39,6 +39,9 @@ private:
 
 // Heuristic detector: returns true if a cropped line/block looks like a display/inline math
 // formula (tall aspect or high fraction of math symbols/operators/isolated variables).
+// Marks simple equations inside recognized prose ("Put CD = h, AB = 2c") with $...$.
+std::string wrap_inline_equations(const std::string& text);
+
 bool is_likely_math_line(const std::string& ocr_text, int box_w, int box_h, float median_line_h);
 
 }  // namespace binnocr

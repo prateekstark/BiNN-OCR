@@ -27,6 +27,8 @@
 
 #include "emit/emitters.h"
 #include "emit/ir.h"
+#include "input/glyph_math.h"
+#include "structure/rule_table.h"
 #include "input/pdf_bbox.h"
 #include "structure/reading_order.h"
 #include "structure/table_detect.h"
@@ -187,11 +189,38 @@ std::string extract_pdf_bbox_xml(const std::string& pdf_path, int max_pages) {
     return read_file_str(out_xml);
 }
 
+// Glyph dump of the text layer (binnocr-pdfglyphs next to this executable); empty when it is not installed.
+std::string extract_pdf_glyphs(const std::string& pdf_path, int max_pages) {
+    std::error_code ec;
+    const fs::path tool = fs::read_symlink("/proc/self/exe", ec).parent_path() / "binnocr-pdfglyphs";
+    if (ec || !fs::exists(tool, ec)) return "";
+    std::string out;
+    if (!run_exec_capture({tool.string(), pdf_path, std::to_string(std::max(0, max_pages))}, out)) return "";
+    return out;
+}
+
 // Render a single PDF page (1-based `page_num`) to PNG using pdftoppm.
+// Scans are often embedded at one point per pixel, which makes the "page" metres wide. Lower the resolution so
+// that the long side stays near that of a letter page.
+// (Tiny pages get the opposite treatment.)
+int page_dpi(const std::string& pdf_path, int page_num, int dpi, float max_px = 1900.f, float limit = 2600.f) {
+    std::string out;
+    const std::string n = std::to_string(page_num);
+    if (!run_exec_capture({"pdfinfo", "-f", n, "-l", n, pdf_path}, out)) return dpi;
+    const size_t p = out.find("size:");
+    if (p == std::string::npos) return dpi;
+    float w = 0.f, h = 0.f;
+    if (std::sscanf(out.c_str() + p + 5, " %f x %f", &w, &h) != 2) return dpi;
+    const float side = std::max(w, h) / 72.f;
+    // Pocket-sized pages need more than the default resolution for the same reason.
+    if (side * static_cast<float>(dpi) < 1000.f) return std::min(700, static_cast<int>(2400.f / side));
+    return side * static_cast<float>(dpi) > limit ? std::max(20, static_cast<int>(max_px / side)) : dpi;
+}
+
 bool render_pdf_page_png(const std::string& pdf_path, int page_num, int dpi,
                          const std::string& prefix, std::string& out_png) {
     std::vector<std::string> args = {
-        "pdftoppm", "-png", "-gray", "-r", std::to_string(std::clamp(dpi, 100, 300)),
+        "pdftoppm", "-png", "-gray", "-r", std::to_string(std::clamp(dpi, 20, 700)),
         "-f", std::to_string(page_num), "-l", std::to_string(page_num),
         pdf_path, prefix
     };
@@ -326,6 +355,27 @@ void interleave_page_tables(std::vector<DocBlock>& blocks, std::vector<DocBlock>
     }
 }
 
+// Greek capitals and letters that the multilingual recognizer confuses with Latin ones inside English words, and
+// the pronoun "I" read as "l".
+std::string fix_latin_confusions(const std::string& s) {
+    static const std::pair<const char*, char> kMap[] = {{"γ", 'y'}, {"Γ", 'T'}, {"Λ", 'A'}, {"ο", 'o'}, {"α", 'a'}, {"ν", 'v'}, {"ρ", 'p'}, {"Τ", 'T'}, {"Ι", 'I'}, {"Ο", 'O'}, {"Ν", 'N'}, {"Α", 'A'}, {"Ε", 'E'}};
+    std::string o;
+    for (size_t i = 0; i < s.size();) {
+        bool done = false;
+        if (static_cast<unsigned char>(s[i]) >= 0xCE && static_cast<unsigned char>(s[i]) <= 0xCF && i + 1 < s.size()) {
+            const bool l = !o.empty() && std::isalpha(static_cast<unsigned char>(o.back()));
+            const bool r = i + 2 < s.size() && std::isalpha(static_cast<unsigned char>(s[i + 2]));
+            const bool r2 = i + 3 < s.size() && std::isalpha(static_cast<unsigned char>(s[i + 3]));
+            if (l ? (r || i + 2 >= s.size() || !std::isalnum(static_cast<unsigned char>(s[i + 2]))) : (r && r2))
+                for (const auto& [g, c] : kMap) if (s.compare(i, 2, g) == 0) { o.push_back(c); i += 2; done = true; break; }
+        }
+        if (!done) o.push_back(s[i++]);
+    }
+    for (size_t i = 0; i < o.size(); ++i)
+        if (o[i] == 'l' && (i == 0 || o[i - 1] == ' ') && i + 2 < o.size() && o[i + 1] == ' ' && std::islower(static_cast<unsigned char>(o[i + 2]))) o[i] = 'I';
+    return o;
+}
+
 std::string norm_hf_sig(std::string_view s) {
     std::string out;
     out.reserve(s.size());
@@ -402,7 +452,12 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
         //    pdftotext -bbox-layout -> exact word/line boxes -> table_detect -> flow_link_order (99.99% F1!)
         if (is_pdf && pdf_mode == "auto") {
             std::string xml = extract_pdf_bbox_xml(upload_path.string(), max_pages);
-            auto bpages = parse_pdftotext_bbox(xml);
+            // Exact math from glyph names and positions, spliced in as $...$ / $$...$$ words.
+            auto glyph_pages = parse_glyph_dump(extract_pdf_glyphs(upload_path.string(), max_pages));
+            const bool has_glyphs = !glyph_pages.empty();
+            if (has_glyphs) rotate_sideways_pages(xml, glyph_pages);
+            if (has_glyphs) xml = splice_glyph_math(xml, glyph_pages);
+            auto bpages = parse_pdftotext_bbox(xml, !has_glyphs);
             size_t total_chars = 0, valid_cps = 0, pua_cps = 0;
             for (const auto& bp : bpages) {
                 for (const auto& l : bp.lines) {
@@ -442,13 +497,60 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 size_t total_tables = 0;
                 for (auto& bp : bpages) {
                     total_lines += static_cast<int>(bp.lines.size());
-                    auto split = extract_page_tables(bp.lines, bp.page_idx);
+                    std::vector<DocLine> disp_math, rest;
+                    for (auto& l : bp.lines) {
+                        (l.text.compare(0, 2, "$$") == 0 ? disp_math : rest).push_back(std::move(l));
+                    }
+                    // Tables: ruled ones first, then white-space aligned bands, both rebuilt from single words.
+                    std::vector<BuiltTable> built;
+                    std::vector<TWord> twords;
+                    std::vector<TRule> trules;
+                    const GlyphPage* gp = nullptr;
+                    for (const auto& g : glyph_pages) if (g.page_idx == bp.page_idx) gp = &g;
+                    if (gp) {
+                        for (const auto& w : bp.words) twords.push_back({w.x0, w.y0, w.x1, w.y1, w.text});
+                        for (const auto& q : gp->rules) trules.push_back({q.x0, q.y0, q.x1, q.y1});
+                        built = build_ruled_tables(twords, trules, bp.width, bp.height);
+                        for (auto& t : build_aligned_tables(twords, trules, bp.width, built)) built.push_back(std::move(t));
+                        auto inside = [&](const DocLine& l) {
+                            const float cx = 0.5f * (l.x0 + l.x1), cy = 0.5f * (l.y0 + l.y1);
+                            for (const auto& t : built) if (cx > t.x0 - 2 && cx < t.x1 + 2 && cy > t.y0 - 1 && cy < t.y1 + 1) return true;
+                            return false;
+                        };
+                        std::erase_if(rest, inside);
+                        std::erase_if(disp_math, inside);
+                    }
+                    auto split = extract_page_tables(rest, bp.page_idx);
+                    if (gp)
+                        for (size_t ti = 0; ti < split.tables.size();) {
+                            if (!prose_like(split.tables[ti].table_rows)) { ++ti; continue; }
+                            for (auto& l : split.tables[ti].lines) split.non_table.push_back(std::move(l));
+                            split.tables.erase(split.tables.begin() + static_cast<long>(ti));
+                            split.table_y0.erase(split.table_y0.begin() + static_cast<long>(ti));
+                        }
+                    if (gp)
+                        for (auto& t : split.tables) {
+                            if (t.lines.empty()) continue;
+                            float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+                            for (const auto& l : t.lines) { x0 = std::min(x0, l.x0); y0 = std::min(y0, l.y0); x1 = std::max(x1, l.x1); y1 = std::max(y1, l.y1); }
+                            BuiltTable b;
+                            if (!build_table_region(twords, trules, x0, y0, x1, y1, b)) continue;
+                            t.table_rows = std::move(b.block.table_rows);
+                            t.table_cells = std::move(b.block.table_cells);
+                        }
+                    for (auto& b : built) {
+                        b.block.page_idx = bp.page_idx;
+                        split.tables.push_back(std::move(b.block));
+                        split.table_y0.push_back(b.y0);
+                    }
+                    for (auto& l : disp_math) split.non_table.push_back(std::move(l));
                     total_tables += split.tables.size();
                     std::map<std::string, LineBox> bmap;
                     for (auto& b : bp.boxes) bmap[b.id] = std::move(b);
 
                     // Optional BiMathNet routing for born-digital display math lines (e.g. arXiv PDFs)
-                    if (math_rec && math_rec->loaded() && !split.non_table.empty()) {
+                    const bool scanned = gp && is_scanned_page(*gp);
+                    if ((!has_glyphs || scanned) && math_rec && math_rec->loaded() && !split.non_table.empty()) {
                         std::vector<float> hs;
                         hs.reserve(split.non_table.size());
                         for (const auto& l : split.non_table) hs.push_back(std::max(1.f, l.y1 - l.y0));
@@ -538,7 +640,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             std::string png_path;
                             std::string pref = (tdir / ("m_" + std::to_string(bp.page_idx))).string();
                             GrayImage pimg;
-                            if (render_pdf_page_png(upload_path.string(), bp.page_idx + 1, 200, pref, png_path) &&
+                            if (render_pdf_page_png(upload_path.string(), bp.page_idx + 1, page_dpi(upload_path.string(), bp.page_idx + 1, 200), pref, png_path) &&
                                 load_gray_image(png_path, pimg, nullptr)) {
                                 const float sx = static_cast<float>(pimg.w) / std::max(1.f, bp.width);
                                 const float sy = static_cast<float>(pimg.h) / std::max(1.f, bp.height);
@@ -651,6 +753,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         }
                     }
 
+                    if (scanned) for (auto& l : split.non_table) l.text = wrap_inline_equations(l.text);
                     std::vector<LineBox> p_boxes;
                     std::vector<DocLine> p_lines;
                     for (auto& l : split.non_table) {
@@ -724,6 +827,35 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             }
             deskew_image(img);
             auto boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
+            // Two line finders; the recognizer decides which one crops this page better.
+            if (auto printed = detect_printed_lines(img, pi, "p" + std::to_string(pi)); printed.size() >= 4) {
+                auto quality = [&](std::vector<LineBox> c) {
+                    std::sort(c.begin(), c.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
+                    if (c.size() > 40) c.resize(std::max<size_t>(40, c.size() / 2));
+                    const size_t step = std::max<size_t>(1, c.size() / 14);
+                    std::vector<size_t> pick;
+                    for (size_t i = 0; i < c.size(); i += step) pick.push_back(i);
+                    std::vector<float> conf(pick.size(), 0.f), len(pick.size(), 0.f);
+                    std::atomic<size_t> nx{0};
+                    std::vector<std::thread> pool;
+                    for (int t = 0; t < std::max(1, line_workers); ++t)
+                        pool.emplace_back([&]() {
+                            for (size_t k; (k = nx.fetch_add(1)) < pick.size();) {
+                                GrayImage cr = crop_line(img, c[pick[k]], 3);
+                                RecResult rr = rec->recognize(cr.px.data(), cr.w, cr.h);
+                                len[k] = static_cast<float>(std::min<size_t>(rr.text.size(), 60));
+                                conf[k] = rr.confidence * len[k];
+                            }
+                        });
+                    for (auto& th : pool) th.join();
+                    float a = 0.f, b = 1e-3f;
+                    for (size_t k = 0; k < pick.size(); ++k) { a += conf[k]; b += len[k]; }
+                    return a / b;
+                };
+                const float q_old = boxes.empty() ? 0.f : quality(boxes), q_new = quality(printed);
+                if (q_new > q_old) boxes = std::move(printed);
+                std::fprintf(stderr, "[lines] printed %.3f vs strips %.3f\n", q_new, q_old);
+            }
             // 8-head BiPageUNet-Multi neural layout:
             //   ch 7 (gutter): split lines that accidentally bridged a column gutter
             //   ch 4+5 (tbl + tgrid): split table rows into clean cells & tag role="table"
@@ -1104,6 +1236,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     }
                 }
             }
+            for (auto& dl : dlines) if (dl.lang == "en" && dl.text.compare(0, 2, "$$") != 0) dl.text = fix_latin_confusions(dl.text);
+            for (auto& dl : dlines) if (dl.lang == "en") dl.text = wrap_inline_equations(dl.text);
             page_outs[pi].width = static_cast<float>(img.w);
             page_outs[pi].height = static_cast<float>(img.h);
             page_outs[pi].boxes = std::move(boxes);
@@ -1127,7 +1261,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 bool temp_png = false;
                 if (is_pdf) {
                     std::string prefix = (tdir / ("pg_" + std::to_string(pi))).string();
-                    if (!render_pdf_page_png(upload_path.string(), pi + 1, dpi, prefix, img_path)) {
+                    if (!render_pdf_page_png(upload_path.string(), pi + 1, page_dpi(upload_path.string(), pi + 1, dpi), prefix, img_path)) {
                         page_outs[pi].err = "failed to render page " + std::to_string(pi + 1);
                         continue;
                     }

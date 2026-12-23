@@ -1,0 +1,180 @@
+# BiNN-OCR: plan for the next version
+
+Status: proposal, 2026-12-23. Nothing below has been implemented.
+Extends [PLAN.md](PLAN.md); its goals S1 to S9 and its size limit still hold.
+
+## 1. Where we are
+
+olmOCR-bench, all 1,403 PDFs, `eval/official/score.py`. Targets are goals, not forecasts.
+
+| Category | BiNN now | OCRia-nano-1 | Target | Stage |
+|---|---|---|---|---|
+| arxiv_math | 76.7 | 53.6 | 80 | 4 |
+| headers_footers | 92.0 | 88.8 | 93 | 4 |
+| long_tiny_text | 65.6 | 65.4 | 75 | 3 |
+| multi_column | 68.2 | 69.8 | 75 | 4 |
+| old_scans | 14.3 | 24.3 | 28 | 6 |
+| old_scans_math | 11.8 | 0.0 | 30 | 5 |
+| tables | 62.7 | 70.8 | 74 | 4 |
+| baseline | 99.3 | 98.9 | 99.3 | - |
+| **Overall** | **61.3** | **59.0** | **69** | |
+
+On the held-out split OCRia still leads, 65.9 to 62.8. "Best in class" means winning there too.
+
+## 2. What must not change
+
+- Pure C++ and CPU only at run time. No Python, no GPU, no large libraries.
+- 1-bit weights. All models together stay under 5 MB (now 2.83 MB; PLAN.md allows 10 MB).
+- Printed papers and books in English and 12 Indian languages come first. No change may lower Mozhi accuracy
+  by more than 0.3 points.
+- LaTeX, reading order and tables are the product. Benchmark-only tricks are not accepted.
+
+## 3. Can BiTorch make it faster without losing accuracy?
+
+Not by swapping kernels. Measured on the i7-8550U on 2026-12-23:
+
+| Question | Result |
+|---|---|
+| BiTorch's table-lookup idea at our layer sizes | Exact same integers, but 0.31x to 1.00x the speed of our `w1a8` (prototype, one thread) |
+| BiTorch's own `W1A8` call at similar sizes | 30 to 116 GMAC/s including quantization; our kernel alone runs 104 to 114 |
+| Best possible gain from any `W1A8` kernel | 1.35x: the kernel is only 26% of one-thread time on a scanned page |
+| Switching to `W1A1` | Kernel 2.4x faster, whole page about 1.18x. Needs retraining, and the earlier untuned `W1A1` runs had CER 0.41 against 0.068 |
+
+BiTorch's tables pay off on wide layers. Ours have 32 to 1,152 outputs, so building the tables costs more than
+it saves. Repeat this test only if a layer with 2,048 or more outputs is added.
+
+**Where BiTorch does help: training on Colab.** It gives one tested set of 1-bit layers instead of the copies
+pasted into each notebook, and packed inference for GRPO rollouts and validation. The adapter's notes claim
+8-10x for small rollout batches on the 940MX. That is unverified on Colab GPUs, so stage 2 measures it first.
+
+**The real speed problem is PNG compression.** `pdftoppm -png` takes 3.65 s on `old_scans/12.pdf`, and the page
+takes 4.67 s in total. Writing PGM instead takes 0.055 s. The pixels were identical on all 4 pages checked, and
+`load_gray_image` already reads PGM.
+
+## 4. Stages
+
+Each stage ends with a gate. A failed gate means the change is not shipped.
+
+### Stage 0: safe starting point
+1. Commit the user's earlier kernel and BiTorch edits, then the benchmark work, as separate commits on a branch.
+2. Add `eval/gate.py`: runs olmOCR dev, Mozhi, tests, model size and speed, then prints pass or fail against
+   the last release.
+3. Build a new hold-out of 30 scanned math pages from books that are not in olmOCR-bench. The current held-out
+   split has none.
+4. Run the official `parse-bench` scorer on ParseBench-2, and OCRia on Mozhi. Neither has been done. The
+   README's ParseBench-2 numbers come from 32 PDFs and our own metric.
+5. Correct the old comparison in the PowerPoint deck.
+
+**Gate:** two runs of the same build give the same scores.
+
+### Stage 1: speed with identical output (local, no training)
+1. `tools/binnocr_server.cpp`: render to PGM in `render_pdf_page_png`.
+2. Reuse text already read while choosing between the two line finders. Today up to about 28 lines are read twice.
+3. Run `deskew_image` on a reduced image and on several threads (12.5% of one-thread time).
+4. Vectorize the recognizer's attention and patch gathering (about 18% of one-thread time together).
+5. Use one shared thread pool instead of new threads for each step.
+
+**Gate:** steps 1, 2 and 5 give byte-identical Markdown on all 1,403 PDFs. Steps 3 and 4 may differ in rounding
+but must not lower any category. Target: old scans from about 4.7 s to under 1 s per page.
+
+### Stage 2: Colab training base
+1. Move the shared model code out of the notebooks into `research/`, on top of `research/bitorch_backend.py`.
+   Notebooks only install, mount Drive and call scripts.
+2. Build BiTorch on Colab. Compare 500 training steps and a GRPO rollout against plain PyTorch with mixed
+   precision. BiTorch converts to 32-bit inside `sign_ste`, so plain PyTorch may win. Use the faster one.
+3. Test that both backends give the same output from the same weights, and that the exported `.binn` matches
+   PyTorch on 200 lines.
+4. Save to Drive every few minutes and resume automatically. Datasets stay on Colab: the laptop has 6 GB free.
+
+**Gate:** the parity tests pass, and a killed run resumes correctly.
+
+### Stage 3: larger recognizer (core of the project)
+The recognizer has 4 layers of width 256 (598 KB). OCRia's report found that recognition is limited by model
+size, and 1-bit weights make size cheap.
+
+1. Train width 384 with 6 layers, about 1.4 MB, starting from `colab/phase1_birec_mozhi.ipynb`.
+2. Data: full Mozhi training split, now with Tamil and Malayalam (0 samples today, 82.7% and 82.3%); the existing
+   13-language lines; and new small, blurred and typewritten English lines for tiny text.
+3. Train with float activations, then fine-tune with the same 8-bit rounding that the C++ engine uses.
+4. Distil from a full-precision copy of the same network. Finish with the existing GRPO script.
+
+**Gate:** Mozhi 6-language mean from 91.0 to at least 94.5 (Tesseract: 93.2), tiny text at least 72 on dev, and at
+most 15 ms per line on one thread (now about 6.5). If it is too slow, use width 320.
+
+### Stage 4: tables and reading order
+OCRia alone passes 196 table tests, we alone pass 113, and both fail 185.
+
+1. Sort our table failures on dev by cause and fix the rule-based ones first in `src/structure/rule_table.cpp`.
+2. Train the small structure network from PLAN.md section 3.4. For each pair of words it predicts same row, same
+   column, same cell or next block. It works for digital and scanned pages. Limit: 1 MB.
+3. Data: PubTables-1M plus synthetic tables without rules. Stream it on Colab, since it is 117 GB.
+4. Use the same network for column order, keeping the current rules when its confidence is low.
+
+**Gate:** tables at least 72 and multi_column at least 72 on dev, with no loss in arxiv_math or headers_footers.
+
+### Stage 5: scanned math
+1. Measure first: how many formulas are missed, cropped badly, or misread. Current notes suggest many are missed.
+2. Retrain the 182 KB page network for display and inline formulas, using typeset pages with simulated scan damage.
+3. Retrain the math model on whole lines of mixed text and formulas. Keep the 2.07 MB size.
+4. Reward rendered equality in GRPO, not string similarity, because the benchmark compares rendered formulas.
+
+**Gate:** old_scans_math at least 25 on dev, with a similar gain on the new hold-out from stage 0.
+
+### Stage 6: handwriting pack (optional)
+PLAN.md put handwriting out of scope, but most of `old_scans` is cursive letters.
+
+1. Train a separate English handwriting model of at most 1 MB, loaded only for cursive pages. The main recognizer
+   stays untouched.
+2. Data: the Library of Congress and National Archives parts of `olmOCR-mix-1025`, about 20,000 pages with human
+   transcripts. Align lines to transcripts with the current recognizer and drop poor matches.
+3. The `old_scans` test pages also come from the Library of Congress. Remove every training page that matches a
+   test page by image or text before training.
+
+**Gate:** old_scans at least 24 on dev, which is OCRia's level. Otherwise the pack is not shipped.
+
+### Stage 7: beyond olmOCR-bench
+1. ParseBench-2 (OCRia reports 59.2). Start with what needs no model: interactive form fields, bold, underline and
+   strikeout from PDF fonts and lines, and element positions. Then vector charts, where OCRia scores 3.1.
+2. LaTeX: compile every output and reach the 99% target (S4). No earlier measurement was found.
+3. Indic PDFs with old non-Unicode fonts: detect a wrong text layer and use OCR instead.
+
+### Stage 8: release
+Score the held-out split once, rerun all benchmarks, and publish wins and losses in the README.
+
+## 5. Colab budget
+
+Community reports put the rates at about 1.1-1.2 units per hour for a T4, 1.5-1.7 for an L4 and 5.3-7.5 for an
+A100, at $9.99 per 100 units. These are spending caps, not estimates. The stage 2 timing test shows what fits.
+
+| Work | GPU | Cap (units) |
+|---|---|---|
+| Stage 2 tests | T4 and L4 | 10 |
+| Stage 3 recognizer | L4 | 70 |
+| Stage 4 structure network | L4 | 35 |
+| Stage 5 page and math networks | L4 | 45 |
+| Stage 6 handwriting | L4 | 40 |
+| **Total** | | **200 (about $20)** |
+
+With only 100 units: do stages 2 and 3, then stage 4 if units remain.
+
+## 6. Rules for every experiment
+
+1. Tune on dev only. Look at held-out scores only at release.
+2. Run short tests with two seeds before a long run. Change one thing at a time.
+3. Never train on benchmark PDFs. Check new data for overlap by image and by text.
+4. Record every run, including failures, in `research/full/results.tsv`.
+
+## 7. Risks
+
+| Risk | Response |
+|---|---|
+| Larger recognizer is too slow | Width 320, or `W1A1` in the widest layers only, if accuracy holds |
+| New languages hurt old ones | Keep the existing KL anchor and check each language |
+| Scan gains do not transfer from synthetic data | Mix in real pages early and stop at the gate |
+| Data licences | Mozhi and Bentham copies list no licence; IAM's terms need checking. Resolve before commercial use |
+| Dev scores overfit | Fresh math hold-out, ParseBench-2 as a second benchmark |
+
+## 8. Order
+
+Stage 0, then 1, then 2 and 3. Stage 4's rule fixes can run on the laptop while Colab trains stage 3.
+Then stages 5, 6, 7 and 8.
