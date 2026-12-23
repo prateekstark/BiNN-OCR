@@ -129,12 +129,21 @@ std::string clean_unicode(const std::string& s) {
     static const std::pair<const char*, const char*> kMap[] = {
         {"\xEF\xAC\x80", "ff"}, {"\xEF\xAC\x81", "fi"}, {"\xEF\xAC\x82", "fl"}, {"\xEF\xAC\x83", "ffi"}, {"\xEF\xAC\x84", "ffl"},
         {"\xEF\xAC\x85", "st"}, {"\xEF\xAC\x86", "st"}, {"\xE2\x80\xA6", "..."}, {"\xC2\xAD", "-"}, {"\xC2\xA0", " "},
+        // Private-use codes: old-style digits, and the unambiguous signs of the Symbol and Wingdings fonts.
+        {"\xEF\x99\x83", "0"}, {"\xEF\x99\x84", "1"}, {"\xEF\x99\x85", "2"}, {"\xEF\x99\x86", "3"}, {"\xEF\x99\x87", "4"}, {"\xEF\x99\x88", "5"}, {"\xEF\x99\x89", "6"}, {"\xEF\x99\x8A", "7"}, {"\xEF\x99\x8B", "8"}, {"\xEF\x99\x8C", "9"},
+        {"\xEF\x9C\xB0", "0"}, {"\xEF\x9C\xB1", "1"}, {"\xEF\x9C\xB2", "2"}, {"\xEF\x9C\xB3", "3"}, {"\xEF\x9C\xB4", "4"}, {"\xEF\x9C\xB5", "5"}, {"\xEF\x9C\xB6", "6"}, {"\xEF\x9C\xB7", "7"}, {"\xEF\x9C\xB8", "8"}, {"\xEF\x9C\xB9", "9"},
+        {"\xEF\x80\xAB", "+"}, {"\xEF\x80\xAD", "-"}, {"\xEF\x80\xBD", "="}, {"\xEF\x80\xA8", "("}, {"\xEF\x80\xA9", ")"}, {"\xEE\x83\xBF", " "},
+        {"\xEF\x82\xB7", "\xE2\x80\xA2"}, {"\xEF\x82\xA7", "\xE2\x80\xA2"}, {"\xEF\x83\x98", "\xE2\x80\xA2"}, {"\xEF\x81\xB6", "\xE2\x80\xA2"}, {"\xEF\x83\xBC", "\xE2\x9C\x93"}, {"\xEF\x82\xB1", "\xC2\xB1"}, {"\xEF\x82\xA3", "\xE2\x89\xA4"}, {"\xEF\x82\xB3", "\xE2\x89\xA5"}, {"\xEF\x82\xB4", "\xC3\x97"},
         {"\xC8\xB1", " "}, {"\xC8\xAD", "-"},  // space and hyphen of a common broken Type 1 encoding
         {"\xE2\x80\x90", "-"}, {"\xE2\x80\x8B", ""}, {"\xEF\xBB\xBF", ""}};
     bool any = false;
     for (unsigned char c : s) any = any || c >= 0x80;
     if (!any) return s;
     std::string o = s;
+    // Fonts with a shifted encoding show "fi" and "fl" as a registered sign and a macron.
+    for (const auto& [a, b] : {std::pair<const char*, const char*>{"\xC2\xAE", "fi"}, {"\xC2\xAF", "fl"}})
+        for (size_t q = 1; (q = o.find(a, q)) != std::string::npos; ++q)
+            if (q + 2 < o.size() && std::islower(static_cast<unsigned char>(o[q - 1])) && std::islower(static_cast<unsigned char>(o[q + 2]))) o.replace(q, 2, b);
     for (const auto& [a, b] : kMap)
         for (size_t p = 0, n = std::strlen(a), m = std::strlen(b); (p = o.find(a, p)) != std::string::npos; p += m) o.replace(p, n, b);
     return o;
@@ -200,6 +209,43 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
             for (const auto& w : words) hs.push_back(w.y1 - w.y0);
             std::nth_element(hs.begin(), hs.begin() + hs.size() / 2, hs.end());
             const float med_h = std::max(4.f, hs[hs.size() / 2]);
+
+            // Small capitals: "D IRECT" is one word whose first letter is larger. The letters touch.
+            for (size_t k = 0; k + 1 < words.size(); ++k) {
+                WordBox &c = words[k], &q = words[k + 1];
+                const size_t last = c.text.find_last_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ");
+                const std::string cap = last == std::string::npos ? c.text : c.text.substr(last + 1);
+                if (cap.size() != 1 || c.line != q.line || q.text.size() < 2) continue;
+                const float hc = c.y1 - c.y0, hq = q.y1 - q.y0, gap = q.x0 - c.x1;
+                if (hq > 0.92f * hc || hq < 0.6f * hc || gap < -0.2f * hc || gap > 0.12f * hc) continue;
+                if (!std::isupper(static_cast<unsigned char>(q.text[0])) || !std::isupper(static_cast<unsigned char>(q.text[1]))) continue;
+                c.text += q.text;
+                c.x1 = q.x1;
+                words.erase(words.begin() + static_cast<long>(k) + 1);
+            }
+
+            // A drop cap belongs to the first word of the paragraph beside it.
+            for (size_t k = 0; k < words.size(); ++k) {
+                const WordBox c = words[k];
+                if (c.text.size() != 1 || c.text[0] < 'A' || c.text[0] > 'Z' || c.y1 - c.y0 < 1.8f * med_h) continue;
+                size_t best = words.size();
+                int below = 0;
+                for (size_t j = 0; j < words.size(); ++j) {
+                    const WordBox& q = words[j];
+                    const float h = q.y1 - q.y0, cy = 0.5f * (q.y0 + q.y1);
+                    if (j == k || h > 1.4f * med_h || q.x0 < c.x1 - 0.4f * med_h || q.x0 > c.x1 + 1.2f * med_h || cy < c.y0 || cy > c.y1 + 0.3f * med_h) continue;
+                    ++below;
+                    if (best == words.size() || q.y0 < words[best].y0) best = j;
+                }
+                if (below < 2 || best == words.size()) continue;
+                WordBox& q = words[best];
+                const unsigned char f = static_cast<unsigned char>(q.text[0]);
+                const bool own_word = (c.text == "A" || c.text == "I") && q.x0 - c.x1 > 0.35f * med_h;
+                if (!std::isalpha(f)) continue;
+                q.text = c.text + (own_word ? " " : "") + q.text;
+                words.erase(words.begin() + static_cast<long>(k));
+                --k;
+            }
 
             // Group words on the same horizontal baseline into line segments (splitting on gaps > 1.8 * med_h
             // so multi-column lines and table cells stay cleanly separated!)
