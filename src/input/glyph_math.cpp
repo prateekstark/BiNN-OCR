@@ -1680,7 +1680,8 @@ void rotate_sideways_pages(std::string& xml, std::vector<GlyphPage>& pages) {
         size_t pe = xml.find("</page>", ps);
         if (pe == std::string::npos) pe = xml.size();
         pos = pe;
-        if (pg.rotated.size() < 40 || pg.rotated.size() < 4 * pg.glyphs.size()) continue;
+        // The upright text of a scan is its hidden OCR layer; a visible sideways line on it is a margin stamp.
+        if (pg.rotated.size() < 40 || pg.rotated.size() < 2 * (pg.glyphs.size() + pg.hidden)) continue;
         size_t up = 0, down = 0;
         for (const auto& g : pg.rotated) { up += g.dir_y < -0.9f; down += g.dir_y > 0.9f; }
         const bool ccw = up > down;  // text runs upwards
@@ -1731,7 +1732,7 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
         if (pe == std::string::npos) pe = xml.size();
         const auto spans = extract_glyph_math(pg);
         // A few sideways words on an upright page are margin stamps ("arXiv:...", "Downloaded from ...").
-        const bool drop_rotated = !pg.rotated.empty() && pg.rotated.size() * 5 < pg.glyphs.size();
+        const bool drop_rotated = !pg.rotated.empty() && pg.rotated.size() * 5 < pg.glyphs.size() + pg.hidden;
         if (spans.empty() && !drop_rotated) { out.append(xml, pos, pe - pos); pos = pe; continue; }
         std::vector<int> owner(pg.glyphs.size(), -1);
         for (size_t s = 0; s < spans.size(); ++s) for (int g : spans[s].glyphs) owner[static_cast<size_t>(g)] = static_cast<int>(s);

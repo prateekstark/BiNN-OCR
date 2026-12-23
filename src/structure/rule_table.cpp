@@ -285,7 +285,7 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
         std::vector<float> extra;
         for (size_t k = 0; k + 1 < edges.size(); ++k) {
             size_t have = 0, hit = 0, alpha = 0;
-            float nx0 = 1e9f, r0 = 1e9f, r1 = -1e9f, c0 = 1e9f, c1 = -1e9f;
+            float nx0 = 1e9f, r0 = 1e9f, r1 = -1e9f, c0 = 1e9f, c1 = -1e9f, p0 = 1e9f, p1 = -1e9f;
             for (const auto& l : lines) {
                 if (l.cy() <= head_y) continue;
                 std::vector<int> in;
@@ -297,10 +297,11 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
                 ++hit;
                 alpha += !numeric(words[static_cast<size_t>(in[in.size() - 2])].text);
                 nx0 = std::min(nx0, last.x0);
+                p0 = std::min(p0, words[static_cast<size_t>(in[in.size() - 2])].x1); p1 = std::max(p1, words[static_cast<size_t>(in[in.size() - 2])].x1);
                 r0 = std::min(r0, last.x1); r1 = std::max(r1, last.x1);
                 c0 = std::min(c0, 0.5f * (last.x0 + last.x1)); c1 = std::max(c1, 0.5f * (last.x0 + last.x1));
             }
-            if (hit >= 4 && alpha * 3 >= hit && hit * 10 >= have * 7 && std::min(r1 - r0, c1 - c0) < 0.9f * h) extra.push_back(nx0 - 0.1f * h);
+            if (hit >= 4 && alpha * 3 >= hit && hit * 10 >= have * 7 && std::min(r1 - r0, c1 - c0) < 0.9f * h && p1 - p0 > h) extra.push_back(nx0 - 0.1f * h);
         }
         cuts.insert(cuts.end(), extra.begin(), extra.end());
         std::sort(cuts.begin(), cuts.end());
@@ -335,6 +336,11 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
                 }
                 if (typ <= 0.f) typ = 0.25f * h;
                 lone = l.cy() > head_y && !num_right && gap < 1.25f * typ;
+            }
+            if (lone && s.w.size() == b - a + 1 && b - a >= 2) {  // one word per column: headings set close together
+                bool each = true;
+                for (size_t k = 0; k < s.w.size(); ++k) { const auto& q = words[static_cast<size_t>(s.w[k])]; each = each && col_of(0.5f * (q.x0 + q.x1)) == a + k; }
+                lone = !each;
             }
             if (a == b || (!ruled && lone)) {
                 LCell c{"", a, b, s.x0, s.x1};
@@ -409,7 +415,7 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
             const bool tight = pitch[li - 1] <= 1.3f * pmin;
             // A label wrapped to two lines around its values: label / values / label.
             const bool around = li + 1 - row_start == 3 && nf == 1 && f[0] && !filled(li - 1)[0] && lines[li].cy() - lines[row_start].cy() <= 1.35f * h;
-            const bool half = pitch[li - 1] <= 0.78f * h && (disjoint || around);  // vertically centred against a wrapped label
+            const bool half = pitch[li - 1] <= (disjoint ? 0.92f : 0.78f) * h && (disjoint || around);  // vertically centred against a wrapped label
             const bool prev_label_only = na == 1 && acc[0];
             if (ruled_rows && !records[li]) join = !(overlap_num && nf >= 2 && nf * 2 >= na && !low0) || half;
             else if (half) join = true;
@@ -529,7 +535,12 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
                 Cell& o = g[r][c];
                 if (o.covered || o.cs > 1) continue;
                 size_t e = r;
-                while (e + 1 < nr && !g[e + 1][c].covered && g[e + 1][c].cs == 1 && nrul[last_line[e]] > 0 && !ruled_between(last_line[e], c)) {
+                auto open_below = [&](size_t q) { return q + 1 < nr && !g[q + 1][c].covered && g[q + 1][c].cs == 1 && nrul[last_line[q]] > 0 && !ruled_between(last_line[q], c); };
+                // A label column without its own rules: three or more rows that all carry text are separate rows.
+                size_t end = r, own = !o.text.empty();
+                while (open_below(end)) own += !g[++end][c].text.empty();
+                if (own >= 3 && own * 10 >= (end - r + 1) * 6) { r = end; continue; }
+                while (open_below(e)) {
                     append_text(o.text, g[e + 1][c].text);
                     g[e + 1][c].text.clear();
                     g[e + 1][c].covered = true;
@@ -539,10 +550,44 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
                 r = e;
             }
 
+    // Labels in the first column that are centred on a group of rows; groups are set apart by extra space or rules.
+    if (nr >= nh + 4) {
+        std::vector<float> dist;
+        for (size_t r = nh; r + 1 < nr; ++r) dist.push_back(0.5f * (ry0[r + 1] + ry1[r + 1]) - 0.5f * (ry0[r] + ry1[r]));
+        std::vector<float> sd = dist;
+        std::sort(sd.begin(), sd.end());
+        const float typ = sd[sd.size() / 3];
+        std::vector<std::pair<size_t, size_t>> groups;  // [first, last]
+        size_t a = nh, labels = 0, inner = 0;
+        for (size_t r = nh; r < nr; ++r) {
+            labels += !g[r][0].text.empty();
+            if (r + 1 == nr || dist[r - nh] > 1.22f * typ || ruled_between(last_line[r], 0)) { groups.push_back({a, r}); a = r + 1; }
+        }
+        bool ok = groups.size() >= 2 && labels * 10 < (nr - nh) * 6;
+        for (const auto& [x, y] : groups) {
+            size_t n = 0, at = x;
+            for (size_t r = x; r <= y; ++r) {
+                if (g[r][0].covered || g[r][0].cs > 1) ok = false;
+                if (!g[r][0].text.empty()) { ++n; at = r; }
+                ok = ok && (nc < 2 || !g[r][1].text.empty() || g[r][1].covered);
+            }
+            ok = ok && n == 1;
+            inner += at != x;
+        }
+        if (ok && inner > 0)
+            for (const auto& [x, y] : groups) {
+                std::string t;
+                for (size_t r = x; r <= y; ++r) if (!g[r][0].text.empty()) std::swap(t, g[r][0].text);
+                g[x][0].text = t;
+                g[x][0].rs = static_cast<int>(y - x + 1);
+                for (size_t r = x + 1; r <= y; ++r) g[r][0].covered = true;
+            }
+    }
+
     size_t full = 0, multi = 0;
     for (size_t r = 0; r < nr; ++r) {
         size_t k = 0;
-        for (size_t c = 0; c < nc; ++c) k += !g[r][c].text.empty();
+        for (size_t c = 0; c < nc; ++c) k += !g[r][c].text.empty() || (c == 0 && g[r][c].covered);
         full += k;
         multi += k >= 2;
     }
@@ -620,11 +665,18 @@ std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, co
         if (ids.size() < 8) continue;
         auto lines = text_lines(words, ids, h);
         auto cells = [&](const Line& l) { return wide_cells(l, h); };
+        // Lines that cannot be a table row: a caption, or a sentence that runs across the columns of the row before it.
+        auto stops = [&](const Line& l, const Line* row) {
+            const std::string& w0 = words[static_cast<size_t>(l.w[0])].text;
+            if (l.w.size() >= 3 && cells(l) == 1 && (w0 == "Table" || w0 == "TABLE" || w0 == "Figure" || w0 == "Fig.") &&
+                std::isdigit(static_cast<unsigned char>(words[static_cast<size_t>(l.w[1])].text[0]))) return true;
+            return row && cells(l) == 1 && l.w.size() >= 6 && row->segs.size() >= 2 && l.segs.front().x0 < row->segs.front().x1 && l.segs.back().x1 > row->segs[1].x0 + h;
+        };
         for (size_t i = 0; i < lines.size();) {
             if (cells(lines[i]) < 2) { ++i; continue; }
             size_t e = i, single = 0;
             for (size_t j = i + 1; j < lines.size(); ++j) {
-                if (lines[j].y0 - lines[j - 1].y1 > 2.2f * h) break;
+                if (lines[j].y0 - lines[j - 1].y1 > 2.2f * h || stops(lines[j], &lines[e])) break;
                 if (cells(lines[j]) >= 2) { e = j; single = 0; }
                 else if (++single > 2) break;
             }
@@ -695,7 +747,14 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
         if (nh < 2 || nv < 1 || (nv == 2 && nh == 2 && (x1 - x0) * (y1 - y0) > 0.5f * page_w * page_h)) continue;
         if (taken(0.5f * (x0 + x1), 0.5f * (y0 + y1))) continue;
         BuiltTable t;
-        if (build_table_region(words, rules, x0, y0, x1, y1, t)) out.push_back(std::move(t));
+        if (build_table_region(words, rules, x0, y0, x1, y1, t)) { out.push_back(std::move(t)); continue; }
+        // A box with a single row: its headings may stand above it.
+        if (nv < 3 || y1 - y0 > 6 * h) continue;
+        std::vector<int> ids;
+        for (size_t i = 0; i < words.size(); ++i)
+            if (words[i].x0 > x0 - 2 && words[i].x1 < x1 + 2 && words[i].y1 > y0 - 2.2f * h && words[i].y1 < y0 + 1) ids.push_back(static_cast<int>(i));
+        const auto above = text_lines(words, ids, h);
+        if (above.size() == 1 && above[0].segs.size() + 1 >= nv && above[0].segs.size() >= 2 && build_table_region(words, rules, x0, above[0].y0 - 1, x1, y1, t)) out.push_back(std::move(t));
     }
 
     // B. Booktabs: stacks of horizontal rules with the same extent and tabular text between them.
@@ -719,6 +778,17 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             multi += m;
         }
         if (running_text(lines, h)) return false;
+        if (lines.size() >= 3) {
+            // Columns whose entries sit on different lines (a label centred on its group) still leave an empty gutter.
+            std::vector<std::pair<float, float>> col;
+            for (const auto& l : lines) for (const auto& g : l.segs) col.push_back({g.x0, g.x1});
+            std::sort(col.begin(), col.end());
+            float right = col[0].second;
+            for (size_t k = 1; k < col.size(); ++k) {
+                if (col[k].first - right > 1.0f * h && k >= 2 && col.size() - k >= 3) return true;
+                right = std::max(right, col[k].second);
+            }
+        }
         return lines.size() <= 1 || multi * 2 >= lines.size() || (lines.size() <= 3 && multi >= 1) || (multi >= 2 && wn <= segs * 5);
     };
     for (size_t i = 0; i < L.size(); ++i) {

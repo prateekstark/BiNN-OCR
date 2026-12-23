@@ -194,6 +194,8 @@ def main():
 
     def save(name):
         f = f"{a.ckpt}/{name}"
+        if not all(torch.isfinite(p).all() for p in net.parameters()):  # never replace a good checkpoint by a broken one
+            raise SystemExit(f"weights are not finite at step {step}; {name} was not written")
         torch.save(dict(step=step, seen=seen, run=run, best=best, net=net.state_dict(), opts=[o.state_dict() for o in opts],
                         cfg=vars(c), chars=chars, langs=langs, sources=a.sources, total=a.total), f + ".tmp")
         os.replace(f + ".tmp", f)
@@ -213,7 +215,7 @@ def main():
         net.train()
 
     net.train()
-    bad = 0
+    bad = skipped = 0
     t0, s0, t_save, next_val = time.time(), step, time.time(), (seen // a.every + 1) * a.every
     for x, w, y, yl, lg, name, rng in prefetch(step):
         if seen >= a.total:
@@ -236,11 +238,13 @@ def main():
         for o in opts:
             scaler.unscale_(o)
         norm = torch.nn.utils.clip_grad_norm_(net.parameters(), 5.0)
-        if scaler.is_enabled() or torch.isfinite(norm):
+        if torch.isfinite(norm):
             for o in opts:
                 scaler.step(o)
-        else:
-            print(f"step {step}: gradient is not finite, skipped", flush=True)
+        else:  # skip for every optimizer: clipping by a non-finite norm has spoiled all gradients, not only the overflown
+            skipped += 1
+            if not scaler.is_enabled():
+                print(f"step {step}: gradient is not finite, skipped", flush=True)
         scaler.update()
         step, seen = step + 1, seen + a.bs
         if step % 20 == 0 or run is None:
@@ -252,7 +256,7 @@ def main():
         if step % 200 == 0:
             r = (step - s0) / (time.time() - t0)
             print(f"step {step} | {seen / 1e6:.3f}M lines | loss {run or 0:.4f} | {r * a.bs:.0f} lines/s | "
-                  f"{(a.total - seen) / (r * a.bs) / 3600:.1f} h left", flush=True)
+                  f"{(a.total - seen) / (r * a.bs) / 3600:.1f} h left | {skipped} skipped", flush=True)
             while a.max_temp and gpu_temp() > a.max_temp:
                 time.sleep(5)
         if seen >= next_val:

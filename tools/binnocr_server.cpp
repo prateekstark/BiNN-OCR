@@ -34,6 +34,7 @@
 #include "core/parallel.h"
 #include "input/glyph_math.h"
 #include "structure/rule_table.h"
+#include "vision/image_rules.h"
 #include "input/pdf_bbox.h"
 #include "structure/reading_order.h"
 #include "structure/table_detect.h"
@@ -361,6 +362,95 @@ void interleave_page_tables(std::vector<DocBlock>& blocks, std::vector<DocBlock>
     }
 }
 
+std::string fix_latin_confusions(const std::string& s);
+
+// Drawings, maps and photographs also contain straight lines. A real table is mostly filled, with readable cells.
+bool legible(const std::vector<std::vector<std::string>>& rows) {
+    size_t cells = 0, filled = 0, good = 0;
+    for (const auto& r : rows)
+        for (const auto& c : r) {
+            ++cells;
+            if (c.empty()) continue;
+            ++filled;
+            size_t alnum = 0, other = 0;
+            for (unsigned char ch : c) { alnum += std::isalnum(ch) != 0; other += ch > ' ' && !std::isalnum(ch); }
+            good += alnum >= 1 && alnum >= other && (alnum >= 2 || std::isdigit(static_cast<unsigned char>(c[0])));
+        }
+    return filled * 10 >= cells * 4 && good * 10 >= filled * 7;
+}
+
+// Tables on a page image. `lines` are the recognized lines of `boxes`, in pixels. Lines with wide gaps are read again
+// cell by cell, turned into words, and given to the same table builder as the words of a PDF text layer.
+// `taken` marks the lines that went into a table.
+std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<LineBox>& boxes, const std::vector<DocLine>& lines,
+                                     const Recognizer& rec, int workers, bool ruled_only, std::vector<char>& taken) {
+    taken.assign(lines.size(), 0);
+    if (lines.size() < 3) return {};
+    std::vector<float> hs;
+    for (const auto& b : boxes) hs.push_back(b.y1 - b.y0);
+    std::nth_element(hs.begin(), hs.begin() + static_cast<long>(hs.size() / 2), hs.end());
+    const float h = std::max(6.f, hs[hs.size() / 2]);
+    const auto rules = detect_image_rules(img);
+    // Cells are too short to tell the script: use the one that most of the page is written in.
+    std::map<std::string, size_t> script;
+    size_t chars = 0;
+    for (const auto& l : lines) { script[l.lang] += l.text.size(); chars += l.text.size(); }
+    std::string main_lang;
+    for (const auto& [l, n] : script) if (n * 10 >= chars * 6) main_lang = l;
+    struct Cell { LineBox box; std::string text; bool read; std::string lang; };
+    std::vector<Cell> cells;
+    size_t multi = 0;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].text.empty() || lines[i].text.compare(0, 2, "$$") == 0) continue;
+        auto parts = split_line_cells(img, boxes[i], rules, 0.8f * h);
+        multi += parts.size() >= 2;
+        const std::string& lang = main_lang.empty() ? lines[i].lang : main_lang;
+        if (parts.size() < 2) cells.push_back({boxes[i], lines[i].text, lang == lines[i].lang, lang});
+        else for (auto& b : parts) cells.push_back({std::move(b), "", false, lang});
+    }
+    if (rules.size() < 2 && multi < 3) return {};
+    parallel_for(static_cast<int>(cells.size()), workers, [&](int k) {
+        Cell& c = cells[static_cast<size_t>(k)];
+        if (c.read) return;
+        GrayImage cr = crop_line(img, c.box, 3);
+        c.text = rec.recognize(cr.px.data(), cr.w, cr.h, c.lang).text;
+        if (c.lang == "en") c.text = fix_latin_confusions(c.text);
+    });
+    // The builder works in points: scale the long side to a letter page.
+    const float k = 792.f / static_cast<float>(std::max(img.w, img.h));
+    std::vector<TWord> words;
+    for (const auto& c : cells) {
+        const std::string& t = c.text;
+        const float per = (c.box.x1 - c.box.x0) / static_cast<float>(std::max<size_t>(1, t.size()));
+        for (size_t a = 0; a < t.size();) {
+            if (t[a] == ' ') { ++a; continue; }
+            size_t b = t.find(' ', a);
+            if (b == std::string::npos) b = t.size();
+            words.push_back({(c.box.x0 + per * static_cast<float>(a)) * k, c.box.y0 * k, (c.box.x0 + per * static_cast<float>(b)) * k, c.box.y1 * k, t.substr(a, b - a)});
+            a = b;
+        }
+    }
+    std::vector<TRule> tr;
+    for (const auto& q : rules) tr.push_back({q.x0 * k, q.y0 * k, q.x1 * k, q.y1 * k});
+    const float W = static_cast<float>(img.w) * k, H = static_cast<float>(img.h) * k;
+    auto built = build_ruled_tables(words, tr, W, H);
+    if (!ruled_only) for (auto& t : build_aligned_tables(words, tr, W, built)) built.push_back(std::move(t));
+    std::erase_if(built, [](const BuiltTable& t) {
+        size_t cols = 0;
+        for (const auto& row : t.block.table_rows) cols = std::max(cols, row.size());
+        return t.block.table_rows.size() < 2 || cols < 2 || prose_like(t.block.table_rows) || !legible(t.block.table_rows);
+    });
+    for (auto& t : built) {
+        t.x0 /= k, t.y0 /= k, t.x1 /= k, t.y1 /= k;
+        t.block.x0 = t.x0, t.block.y0 = t.y0, t.block.x1 = t.x1, t.block.y1 = t.y1;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const float cx = 0.5f * (boxes[i].x0 + boxes[i].x1), cy = 0.5f * (boxes[i].y0 + boxes[i].y1);
+            if (cx > t.x0 - 2 && cx < t.x1 + 2 && cy > t.y0 - 2 && cy < t.y1 + 2) taken[i] = 1;
+        }
+    }
+    return built;
+}
+
 // Greek capitals and letters that the multilingual recognizer confuses with Latin ones inside English words, and
 // the pronoun "I" read as "l".
 std::string fix_latin_confusions(const std::string& s) {
@@ -511,13 +601,56 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     std::vector<BuiltTable> built;
                     std::vector<TWord> twords;
                     std::vector<TRule> trules;
+                    std::vector<BuiltTable> pic_tables;
                     const GlyphPage* gp = nullptr;
                     for (const auto& g : glyph_pages) if (g.page_idx == bp.page_idx) gp = &g;
                     if (gp) {
                         for (const auto& w : bp.words) twords.push_back({w.x0, w.y0, w.x1, w.y1, w.text});
                         for (const auto& q : gp->rules) trules.push_back({q.x0, q.y0, q.x1, q.y1});
+                        // Lines and tables that exist only as pixels: scans with a text layer, and embedded pictures.
+                        const bool whole = is_scanned_page(*gp);
+                        std::vector<PdfRule> pics;
+                        for (const auto& im : gp->images) {
+                            PdfRule q{std::max(0.f, im.x0), std::max(0.f, im.y0), std::min(bp.width, im.x1), std::min(bp.height, im.y1)};
+                            if (whole || q.x1 - q.x0 < 0.2f * bp.width || (q.x1 - q.x0) * (q.y1 - q.y0) < 0.05f * bp.width * bp.height) continue;
+                            size_t inside = 0;
+                            for (const auto& w : twords) inside += w.x0 > q.x0 && w.x1 < q.x1 && w.y0 > q.y0 && w.y1 < q.y1;
+                            if (inside < 8) pics.push_back(q);
+                        }
+                        std::string scan_path;
+                        GrayImage scan;
+                        if ((whole || !pics.empty()) &&
+                            render_pdf_page(upload_path.string(), bp.page_idx + 1, page_dpi(upload_path.string(), bp.page_idx + 1, 200), (tdir / ("tb_" + std::to_string(bp.page_idx))).string(), scan_path) &&
+                            load_gray_image(scan_path, scan, nullptr)) {
+                            const float sx = bp.width / static_cast<float>(scan.w), sy = bp.height / static_cast<float>(scan.h);
+                            if (whole) for (const auto& q : detect_image_rules(scan)) trules.push_back({q.x0 * sx, q.y0 * sy, q.x1 * sx, q.y1 * sy});
+                            for (const auto& q : pics) {
+                                GrayImage sub;
+                                const int px0 = static_cast<int>(q.x0 / sx), py0 = static_cast<int>(q.y0 / sy);
+                                sub.w = std::min(scan.w - px0, static_cast<int>((q.x1 - q.x0) / sx));
+                                sub.h = std::min(scan.h - py0, static_cast<int>((q.y1 - q.y0) / sy));
+                                if (sub.w < 100 || sub.h < 60) continue;
+                                for (int y = 0; y < sub.h; ++y) sub.px.insert(sub.px.end(), scan.px.begin() + static_cast<long>(py0 + y) * scan.w + px0, scan.px.begin() + static_cast<long>(py0 + y) * scan.w + px0 + sub.w);
+                                auto boxes = detect_printed_lines(sub, bp.page_idx, "pic");
+                                std::vector<DocLine> lines(boxes.size());
+                                parallel_for(static_cast<int>(boxes.size()), job->threads, [&](int i) {
+                                    GrayImage cr = crop_line(sub, boxes[i], 3);
+                                    RecResult t = rec->recognize(cr.px.data(), cr.w, cr.h);
+                                    lines[i].text = std::move(t.text), lines[i].lang = std::move(t.lang);
+                                });
+                                std::vector<char> taken;
+                                for (auto& t : image_tables(sub, boxes, lines, *rec, job->threads, true, taken)) {
+                                    if (t.block.table_rows.size() < 3 || !legible(t.block.table_rows)) continue;
+                                    t.x0 = q.x0 + t.x0 * sx, t.x1 = q.x0 + t.x1 * sx, t.y0 = q.y0 + t.y0 * sy, t.y1 = q.y0 + t.y1 * sy;
+                                    pic_tables.push_back(std::move(t));
+                                }
+                            }
+                        }
+                        if (!scan_path.empty()) { std::error_code ec; fs::remove(scan_path, ec); }
                         built = build_ruled_tables(twords, trules, bp.width, bp.height);
                         for (auto& t : build_aligned_tables(twords, trules, bp.width, built)) built.push_back(std::move(t));
+                        // On a scan, a line between two text columns looks like a table grid.
+                        if (whole) std::erase_if(built, [](const BuiltTable& t) { return prose_like(t.block.table_rows); });
                         auto inside = [&](const DocLine& l) {
                             const float cx = 0.5f * (l.x0 + l.x1), cy = 0.5f * (l.y0 + l.y1);
                             for (const auto& t : built) if (cx > t.x0 - 2 && cx < t.x1 + 2 && cy > t.y0 - 1 && cy < t.y1 + 1) return true;
@@ -525,6 +658,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         };
                         std::erase_if(rest, inside);
                         std::erase_if(disp_math, inside);
+                        for (auto& t : pic_tables) built.push_back(std::move(t));
                     }
                     auto split = extract_page_tables(rest, bp.page_idx);
                     if (gp)
@@ -790,6 +924,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             float width = 0.f, height = 0.f;
             std::vector<LineBox> boxes;
             std::vector<DocLine> lines;
+            std::vector<BuiltTable> tables;
             std::string err;
         };
         std::vector<PageOut> page_outs(num_pages);
@@ -1227,6 +1362,15 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             for (auto& dl : dlines) if (dl.lang == "en") dl.text = wrap_inline_equations(dl.text);
             page_outs[pi].width = static_cast<float>(img.w);
             page_outs[pi].height = static_cast<float>(img.h);
+            {
+                std::vector<char> taken;
+                page_outs[pi].tables = image_tables(img, boxes, dlines, *rec, line_workers, false, taken);
+                std::vector<LineBox> kb;
+                std::vector<DocLine> kl;
+                for (size_t i = 0; i < nl; ++i)
+                    if (!taken[i]) { kb.push_back(std::move(boxes[i])); kl.push_back(std::move(dlines[i])); }
+                boxes = std::move(kb), dlines = std::move(kl);
+            }
             page_outs[pi].boxes = std::move(boxes);
             page_outs[pi].lines = std::move(dlines);
             job->pages_done.fetch_add(1, std::memory_order_relaxed);
@@ -1290,6 +1434,11 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             if (!page_outs[pi].err.empty()) { fail(page_outs[pi].err); return; }
             total_lines_cnt += page_outs[pi].lines.size();
             auto split = extract_page_tables(page_outs[pi].lines, pi);
+            for (auto& t : page_outs[pi].tables) {
+                t.block.page_idx = pi;
+                split.tables.push_back(std::move(t.block));
+                split.table_y0.push_back(t.y0);
+            }
             total_tables_cnt += split.tables.size();
             std::map<std::string, LineBox> box_map;
             for (auto& b : page_outs[pi].boxes) box_map[b.id] = std::move(b);
