@@ -5,10 +5,10 @@ Architecture:
   - 4-layer 1-bit autoregressive Transformer decoder (causal self-attn + 2D cross-attn + FFN)
   - All heavy encoder & decoder projections use STEBinaryConv2d / STEBinaryLinear (1-bit weights, ~710 KB packed)
 """
-import math, sys
+import math, os, sys
 import torch, torch.nn as nn, torch.nn.functional as F
-sys.path.insert(0, "/home/stark/Projects/bayesbinn2.0")
-from bayesbinn2.ste import STEBinaryConv2d, STEBinaryLinear
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bitorch_backend import STEBinaryConv2d, STEBinaryLinear
 from model import Int8Conv2d, Int8Linear
 
 
@@ -80,6 +80,40 @@ class BitDecBlock(nn.Module):
         out = (w @ v).transpose(1, 2).contiguous().view(B, Tq, self.D)
         return out
 
+    def precompute_cross_kv(self, mem):
+        B, S, _ = mem.shape
+        k, v = self.ckv(mem).chunk(2, dim=-1)
+        k = k.view(B, S, self.H, self.hd).transpose(1, 2).contiguous()
+        v = v.view(B, S, self.H, self.hd).transpose(1, 2).contiguous()
+        return k, v
+
+    def forward_step(self, x, cross_kv, self_kv=None, mem_pad_mask=None):
+        """Single-token incremental decode step (B, 1, D) with self-KV & precomputed cross-KV cache.
+        Keeps M = B inside BiTorch's w1a32_linear_packed fast CUDA sweet spot (8-10x speedup).
+        """
+        B = x.shape[0]
+        q, k, v = self.sqkv(self.n1(x)).chunk(3, dim=-1)
+        q = q.view(B, 1, self.H, self.hd).transpose(1, 2)
+        k = k.view(B, 1, self.H, self.hd).transpose(1, 2)
+        v = v.view(B, 1, self.H, self.hd).transpose(1, 2)
+        if self_kv is not None:
+            k = torch.cat([self_kv[0], k], dim=2)
+            v = torch.cat([self_kv[1], v], dim=2)
+        sc = (q @ k.transpose(-2, -1)) * (self.hd ** -0.5)
+        out = (F.softmax(sc, dim=-1) @ v).transpose(1, 2).contiguous().view(B, 1, self.D)
+        x = x + self.so(out)
+
+        cq = self.cq(self.n2(x)).view(B, 1, self.H, self.hd).transpose(1, 2)
+        ck, cv = cross_kv
+        csc = (cq @ ck.transpose(-2, -1)) * (self.hd ** -0.5)
+        if mem_pad_mask is not None:
+            csc = csc.masked_fill(mem_pad_mask[:, None, None, :], -1e4)
+        cout = (F.softmax(csc, dim=-1) @ cv).transpose(1, 2).contiguous().view(B, 1, self.D)
+        x = x + self.co(cout)
+
+        x = x + self.f2(F.relu(self.f1(self.n3(x))))
+        return x, (k, v)
+
     def forward(self, x, mem, causal_mask, mem_pad_mask=None):
         q, k, v = self.sqkv(self.n1(x)).chunk(3, dim=-1)
         x = x + self.so(self._mha(q, k, v, attn_mask=causal_mask))
@@ -145,21 +179,96 @@ class BiMathNet(nn.Module):
         mem, mem_pad = self.encode(img, widths)
         return self.decode(tok_in, mem, mem_pad)
 
+    def precompute_cross_kv(self, mem):
+        return [blk.precompute_cross_kv(mem) for blk in self.dec]
+
+    def decode_step(self, tok_step, pos_emb_step, cross_kvs, self_kvs, mem_pad=None):
+        """Decode one token step (B, 1) -> logits (B, V) + updated self_kvs."""
+        x = self.tok_emb(tok_step) + pos_emb_step
+        next_kvs = []
+        for i, blk in enumerate(self.dec):
+            x, kv = blk.forward_step(x, cross_kvs[i], self_kvs[i] if self_kvs is not None else None, mem_pad)
+            next_kvs.append(kv)
+        return self.head(self.dec_norm(x)).squeeze(1), next_kvs
+
     @torch.no_grad()
     def greedy_decode(self, img, widths=None, bos_id=1, eos_id=2, max_len=140):
-        mem, mem_pad = self.encode(img, widths)
-        B = img.shape[0]
-        seq = torch.full((B, 1), bos_id, dtype=torch.long, device=img.device)
-        done = torch.zeros(B, dtype=torch.bool, device=img.device)
-        for _ in range(max_len):
-            logits = self.decode(seq, mem, mem_pad)[:, -1, :]
-            nxt = logits.argmax(dim=-1)
-            nxt = torch.where(done, torch.full_like(nxt, eos_id), nxt)
-            seq = torch.cat([seq, nxt[:, None]], dim=1)
-            done = done | (nxt == eos_id)
-            if done.all():
-                break
-        return seq[:, 1:]
+        was_training = self.training
+        if was_training:
+            self.eval()
+        try:
+            mem, mem_pad = self.encode(img, widths)
+            cross_kvs = self.precompute_cross_kv(mem)
+            B = img.shape[0]
+            pe = sin_pos_1d(max_len + 1, self.D, img.device)
+            tok = torch.full((B, 1), bos_id, dtype=torch.long, device=img.device)
+            done = torch.zeros(B, dtype=torch.bool, device=img.device)
+            self_kvs = None
+            outs = []
+            for step in range(max_len):
+                logits, self_kvs = self.decode_step(tok, pe[step:step + 1].unsqueeze(0), cross_kvs, self_kvs, mem_pad)
+                nxt = logits.argmax(dim=-1)
+                nxt = torch.where(done, torch.full_like(nxt, eos_id), nxt)
+                outs.append(nxt)
+                tok = nxt[:, None]
+                done = done | (nxt == eos_id)
+                if done.all():
+                    break
+            return torch.stack(outs, dim=1) if outs else torch.empty((B, 0), dtype=torch.long, device=img.device)
+        finally:
+            if was_training:
+                self.train()
+
+    @torch.no_grad()
+    def rollout_sample(self, img, widths=None, G=4, bos_id=1, eos_id=2, max_len=92, temp=0.78):
+        """KV-cached + BiTorch 1-bit packed parallel GRPO rollout (group 0 greedy, 1..G-1 sampled).
+
+        Returns `seq` of shape (B * G, 1 + T_gen) starting with BOS.
+        """
+        bn_modes = [(m, m.training) for m in self.modules() if isinstance(m, nn.modules.batchnorm._BatchNorm)]
+        was_training = self.training
+        if was_training:
+            self.eval()
+        try:
+            mem, mem_pad = self.encode(img, widths)
+            B = img.shape[0]
+            # Precompute cross-KV once on B images, then expand across G rollouts!
+            cross_kvs_b = self.precompute_cross_kv(mem)
+            cross_kvs = [
+                (
+                    ck.unsqueeze(1).expand(B, G, -1, -1, -1).reshape(B * G, ck.shape[1], ck.shape[2], ck.shape[3]),
+                    cv.unsqueeze(1).expand(B, G, -1, -1, -1).reshape(B * G, cv.shape[1], cv.shape[2], cv.shape[3]),
+                )
+                for ck, cv in cross_kvs_b
+            ]
+            mpad_bg = (
+                mem_pad.unsqueeze(1).expand(B, G, -1).reshape(B * G, -1)
+                if mem_pad is not None
+                else None
+            )
+            pe = sin_pos_1d(max_len + 1, self.D, img.device)
+            tok = torch.full((B * G, 1), bos_id, dtype=torch.long, device=img.device)
+            done = torch.zeros(B * G, dtype=torch.bool, device=img.device)
+            is_greedy = (torch.arange(B * G, device=img.device) % G == 0)
+            self_kvs = None
+            seq_parts = [tok]
+            for step in range(max_len):
+                lg, self_kvs = self.decode_step(tok, pe[step:step + 1].unsqueeze(0), cross_kvs, self_kvs, mpad_bg)
+                g_nxt = lg.argmax(dim=-1)
+                s_nxt = torch.multinomial(F.softmax(lg / temp, dim=-1), 1).squeeze(-1)
+                nxt = torch.where(is_greedy, g_nxt, s_nxt)
+                nxt = torch.where(done, torch.full_like(nxt, eos_id), nxt)
+                tok = nxt[:, None]
+                seq_parts.append(tok)
+                done = done | (nxt == eos_id)
+                if done.all():
+                    break
+            return torch.cat(seq_parts, dim=1)
+        finally:
+            if was_training:
+                self.train()
+                for m, tr in bn_modes:
+                    m.train(tr)
 
 
 def estimate_packed_bytes(model: BiMathNet) -> int:

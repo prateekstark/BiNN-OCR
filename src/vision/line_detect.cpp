@@ -149,7 +149,7 @@ GrayImage crop_line(const GrayImage& img, const LineBox& box, int pad) {
                 uint8_t* row = crop.px.data() + static_cast<size_t>(y) * crop.w;
                 for (int x = 0; x < crop.w; ++x) {
                     float v = (static_cast<float>(row[x]) / smooth_bg[x]) * 255.f;
-                    row[x] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 255));
+                    row[x] = static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 255));
                 }
             }
         }
@@ -173,7 +173,7 @@ GrayImage crop_line(const GrayImage& img, const LineBox& box, int pad) {
             const float inv = 255.0f / std::max(1.0f, hi - lo);
             for (uint8_t& v : crop.px) {
                 float u = (static_cast<float>(v) - lo) * inv;
-                v = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(u)), 0, 255));
+                v = static_cast<uint8_t>(u <= 0.f ? 0 : (u >= 255.f ? 255 : static_cast<int>(u + 0.5f)));
             }
         }
         // Trim vertical whitespace caused by tall left-margin checkmarks/annotations:
@@ -316,7 +316,7 @@ float deskew_image(GrayImage& img) {
             const float wx = sx - x0, wy = sy - y0;
             const float v = (1 - wy) * ((1 - wx) * img.px[y0 * img.w + x0] + wx * img.px[y0 * img.w + x0 + 1]) +
                             wy * ((1 - wx) * img.px[(y0 + 1) * img.w + x0] + wx * img.px[(y0 + 1) * img.w + x0 + 1]);
-            dst[static_cast<size_t>(y) * img.w + x] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 255));
+            dst[static_cast<size_t>(y) * img.w + x] = static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 255));
         }
     }
     img.px.swap(dst);

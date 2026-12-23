@@ -72,7 +72,7 @@ int main(int argc, char** argv) {
         auto td0 = std::chrono::steady_clock::now();
         deskew_image(img);
         auto boxes = pnet.loaded()
-            ? pnet.detect(img, static_cast<int>(pi), "p" + std::to_string(pi))
+            ? pnet.detect(img, static_cast<int>(pi), "p" + std::to_string(pi), threads)
             : detect_text_lines(img, static_cast<int>(pi), "p" + std::to_string(pi));
         auto td1 = std::chrono::steady_clock::now();
         det_ms += std::chrono::duration<double, std::milli>(td1 - td0).count();

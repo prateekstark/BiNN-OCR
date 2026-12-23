@@ -246,25 +246,8 @@ def main():
         B = len(ids)
         G = args.G
 
-        # 1. Encode once, expand to B*G for parallel rollout (no grad during sampling)
-        with torch.no_grad():
-            mem_r, mpad_r = net.encode(x, w)
-            mem_bg = mem_r.unsqueeze(1).expand(B, G, -1, -1).reshape(B * G, mem_r.shape[1], D)
-            mpad_bg = mpad_r.unsqueeze(1).expand(B, G, -1).reshape(B * G, -1) if mpad_r is not None else None
-
-            seq = torch.full((B * G, 1), 1, dtype=torch.long, device=dev)  # BOS=1
-            done = torch.zeros(B * G, dtype=torch.bool, device=dev)
-            is_greedy = (torch.arange(B * G, device=dev) % G == 0)
-            for _ in range(max_len):
-                lg = net.decode(seq, mem_bg, mpad_bg)[:, -1, :]
-                g_nxt = lg.argmax(dim=-1)
-                s_nxt = torch.multinomial(F.softmax(lg / temp, dim=-1), 1).squeeze(-1)
-                nxt = torch.where(is_greedy, g_nxt, s_nxt)
-                nxt = torch.where(done, torch.full_like(nxt, 2), nxt)  # EOS=2
-                seq = torch.cat([seq, nxt[:, None]], dim=1)
-                done = done | (nxt == 2)
-                if done.all():
-                    break
+        # 1. KV-cached + BiTorch 1-bit packed parallel rollout (no grad during sampling)
+        seq = net.rollout_sample(x, w, G=G, bos_id=1, eos_id=2, max_len=max_len, temp=temp)
 
         # 2. Score arXiv-canonicalized verifiable LaTeX reward
         seq_np = seq[:, 1:].cpu().numpy()

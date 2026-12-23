@@ -164,6 +164,20 @@ std::vector<float> copy_f32(const ModelFile& mf, const std::string& name) {
     return v;
 }
 
+// Thread-local reusable scratch buffers so per-line inference performs zero hot heap allocations.
+struct RecScratch {
+    std::vector<uint8_t> qx;
+    std::vector<float> xmins, scales;
+    std::vector<int32_t> yi;
+    std::vector<float> patch;
+    std::vector<float> tmp, qkv_out, attn_out, proj, ff;
+    std::vector<float> rope_cos, rope_sin;
+};
+RecScratch& rec_scratch() {
+    thread_local RecScratch s;
+    return s;
+}
+
 // Binary linear / conv weight matrix backed by either BitPanels (W1A1) or BytePanels (W1A8).
 struct BinMat {
     int m = 0, n = 0;
@@ -204,54 +218,47 @@ struct BinMat {
 
     // W1A8 forward: x is [P, n] float, y is [P, m] float.
     void run_w1a8(const float* x, int P, float* y) const {
+        auto& sc = rec_scratch();
         const size_t stride = byte_stride(n);
-        std::vector<uint8_t> qx(static_cast<size_t>(P) * stride, 0);
-        std::vector<float> xmins(P), scales(P);
-        for (int p = 0; p < P; ++p) {
-            const float* xp = x + static_cast<size_t>(p) * n;
-            float lo = xp[0], hi = xp[0];
-            for (int i = 1; i < n; ++i) {
-                if (xp[i] < lo) lo = xp[i];
-                if (xp[i] > hi) hi = xp[i];
-            }
-            const float rng = std::max(hi - lo, 1e-8f);
-            const float s = rng / 255.0f;
-            const float inv_s = 255.0f / rng;
-            xmins[p] = lo;
-            scales[p] = s;
-            uint8_t* qp = qx.data() + static_cast<size_t>(p) * stride;
-            for (int i = 0; i < n; ++i) {
-                int q = static_cast<int>(std::lround((xp[i] - lo) * inv_s));
-                qp[i] = static_cast<uint8_t>(std::clamp(q, 0, 255));
-            }
-        }
-        std::vector<int32_t> yi(static_cast<size_t>(P) * m);
-        w1a8(bytes, qx.data(), stride, P, yi.data());
+        sc.qx.resize(static_cast<size_t>(P) * stride);
+        sc.xmins.resize(P);
+        sc.scales.resize(P);
+        quantize_minmax_u8(x, P, n, stride, sc.qx.data(), sc.xmins.data(), sc.scales.data());
+        sc.yi.resize(static_cast<size_t>(P) * m);
+        w1a8(bytes, sc.qx.data(), stride, P, sc.yi.data());
         const bool has_bias = !bias.empty();
+        const float* ws_p = w_sum.data();
+        const float* sc_p = scale.data();
+        const float* bi_p = has_bias ? bias.data() : nullptr;
         for (int p = 0; p < P; ++p) {
-            const float lo = xmins[p], s = scales[p];
-            const int32_t* yip = yi.data() + static_cast<size_t>(p) * m;
+            const float lo = sc.xmins[p], s = sc.scales[p];
+            const int32_t* yip = sc.yi.data() + static_cast<size_t>(p) * m;
             float* yp = y + static_cast<size_t>(p) * m;
-            for (int o = 0; o < m; ++o) {
-                float v = (lo * w_sum[o] + s * static_cast<float>(yip[o])) * scale[o];
-                if (has_bias) v += bias[o];
-                yp[o] = v;
+            if (bi_p) {
+                for (int o = 0; o < m; ++o)
+                    yp[o] = (lo * ws_p[o] + s * static_cast<float>(yip[o])) * sc_p[o] + bi_p[o];
+            } else {
+                for (int o = 0; o < m; ++o)
+                    yp[o] = (lo * ws_p[o] + s * static_cast<float>(yip[o])) * sc_p[o];
             }
         }
     }
 
     // W1A1 forward: x_bits is [P, bit_stride(n)] packed bits, y is [P, m] float.
     void run_w1a1(const uint8_t* x_bits, size_t stride, int P, float* y) const {
-        std::vector<int32_t> yi(static_cast<size_t>(P) * m);
-        w1a1(bits, x_bits, stride, P, yi.data());
+        auto& sc = rec_scratch();
+        sc.yi.resize(static_cast<size_t>(P) * m);
+        w1a1(bits, x_bits, stride, P, sc.yi.data());
         const bool has_bias = !bias.empty();
+        const float* sc_p = scale.data();
+        const float* bi_p = has_bias ? bias.data() : nullptr;
         for (int p = 0; p < P; ++p) {
-            const int32_t* yip = yi.data() + static_cast<size_t>(p) * m;
+            const int32_t* yip = sc.yi.data() + static_cast<size_t>(p) * m;
             float* yp = y + static_cast<size_t>(p) * m;
-            for (int o = 0; o < m; ++o) {
-                float v = static_cast<float>(yip[o]) * scale[o];
-                if (has_bias) v += bias[o];
-                yp[o] = v;
+            if (bi_p) {
+                for (int o = 0; o < m; ++o) yp[o] = static_cast<float>(yip[o]) * sc_p[o] + bi_p[o];
+            } else {
+                for (int o = 0; o < m; ++o) yp[o] = static_cast<float>(yip[o]) * sc_p[o];
             }
         }
     }
@@ -262,16 +269,17 @@ struct BinMat {
             run_w1a8(x, P, y);
         } else {
             const size_t stride = bit_stride(n);
-            std::vector<uint8_t> xb(static_cast<size_t>(P) * stride, 0);
+            auto& sc = rec_scratch();
+            sc.qx.assign(static_cast<size_t>(P) * stride, 0);
             for (int p = 0; p < P; ++p) {
                 const float* xp = x + static_cast<size_t>(p) * n;
-                uint8_t* bp = xb.data() + static_cast<size_t>(p) * stride;
+                uint8_t* bp = sc.qx.data() + static_cast<size_t>(p) * stride;
                 for (int i = 0; i < n; ++i) {
                     float v = shift ? (xp[i] - (*shift)[i]) : xp[i];
                     if (v >= 0.0f) bp[i >> 3] |= static_cast<uint8_t>(1u << (i & 7));
                 }
             }
-            run_w1a1(xb.data(), stride, P, y);
+            run_w1a1(sc.qx.data(), stride, P, y);
         }
     }
 };
@@ -318,31 +326,94 @@ struct Block2dW {
         const int OH = H / sh, OW = W / sw;
         const int P = OH * OW;
         const int K = in_c * 9;
-        std::vector<float> conv_out(static_cast<size_t>(P) * out_c);
+        const size_t in_plane = static_cast<size_t>(H) * W;
+        const size_t out_plane = static_cast<size_t>(OH) * OW;
+        const float inv_area = 1.0f / static_cast<float>(sh * sw);
+        y.resize(static_cast<size_t>(out_c) * out_plane);
 
         if (mat.abits == 8) {
-            std::vector<float> cols(static_cast<size_t>(P) * K, 0.f);
+            auto& sc = rec_scratch();
+            const size_t stride = byte_stride(K);
+            const size_t pad_bytes = stride - static_cast<size_t>(K);
+            sc.qx.resize(static_cast<size_t>(P) * stride);
+            sc.xmins.resize(P);
+            sc.scales.resize(P);
+            sc.patch.resize(K);
             for (int oh = 0; oh < OH; ++oh) {
+                const int ih0 = oh * sh - 1;
+                const bool y_in = (ih0 >= 0 && ih0 + 2 < H);
                 for (int ow = 0; ow < OW; ++ow) {
-                    float* dst = cols.data() + static_cast<size_t>(oh * OW + ow) * K;
-                    const int ih0 = oh * sh - 1, iw0 = ow * sw - 1;
-                    for (int c = 0; c < in_c; ++c) {
-                        const float* xc = x + static_cast<size_t>(c) * H * W;
-                        float* dc = dst + c * 9;
-                        for (int kh = 0; kh < 3; ++kh) {
-                            const int ih = ih0 + kh;
-                            if (ih < 0 || ih >= H) continue;
-                            for (int kw = 0; kw < 3; ++kw) {
-                                const int iw = iw0 + kw;
-                                if (iw >= 0 && iw < W) dc[kh * 3 + kw] = xc[ih * W + iw];
+                    const int p = oh * OW + ow;
+                    const int iw0 = ow * sw - 1;
+                    if (y_in && iw0 >= 0 && iw0 + 2 < W) {
+                        const size_t off0 = static_cast<size_t>(ih0) * W + iw0;
+                        const size_t off1 = off0 + W;
+                        const size_t off2 = off1 + W;
+                        float* dc = sc.patch.data();
+                        const float* xc = x;
+                        for (int c = 0; c < in_c; ++c, xc += in_plane, dc += 9) {
+                            dc[0] = xc[off0]; dc[1] = xc[off0 + 1]; dc[2] = xc[off0 + 2];
+                            dc[3] = xc[off1]; dc[4] = xc[off1 + 1]; dc[5] = xc[off1 + 2];
+                            dc[6] = xc[off2]; dc[7] = xc[off2 + 1]; dc[8] = xc[off2 + 2];
+                        }
+                    } else {
+                        std::memset(sc.patch.data(), 0, static_cast<size_t>(K) * sizeof(float));
+                        for (int c = 0; c < in_c; ++c) {
+                            const float* xc = x + static_cast<size_t>(c) * in_plane;
+                            float* dc = sc.patch.data() + c * 9;
+                            for (int kh = 0; kh < 3; ++kh) {
+                                const int ih = ih0 + kh;
+                                if (ih < 0 || ih >= H) continue;
+                                const float* xr = xc + static_cast<size_t>(ih) * W;
+                                for (int kw = 0; kw < 3; ++kw) {
+                                    const int iw = iw0 + kw;
+                                    if (iw >= 0 && iw < W) dc[kh * 3 + kw] = xr[iw];
+                                }
                             }
+                        }
+                    }
+                    uint8_t* qp = sc.qx.data() + static_cast<size_t>(p) * stride;
+                    quantize_row_minmax_u8(sc.patch.data(), K, qp, sc.xmins[p], sc.scales[p]);
+                    if (pad_bytes) std::memset(qp + K, 0, pad_bytes);
+                }
+            }
+            sc.yi.resize(static_cast<size_t>(P) * out_c);
+            w1a8(mat.bytes, sc.qx.data(), stride, P, sc.yi.data());
+
+            const float* ws_p = mat.w_sum.data();
+            const float* sc_p = mat.scale.data();
+            const float* bi_p = mat.bias.data();
+            for (int oc = 0; oc < out_c; ++oc) {
+                const int ic = oc % in_c;
+                const float* xc = x + static_cast<size_t>(ic) * in_plane;
+                const float ws_f = ws_p[oc], sc_f = sc_p[oc], bi_f = bi_p[oc], pr = prelu[oc];
+                float* yc = y.data() + static_cast<size_t>(oc) * out_plane;
+                if (sh == 1 && sw == 1) {
+                    for (int p = 0; p < P; ++p) {
+                        float v = (sc.xmins[p] * ws_f + sc.scales[p] * static_cast<float>(sc.yi[static_cast<size_t>(p) * out_c + oc])) * sc_f + bi_f + xc[p];
+                        yc[p] = v >= 0.f ? v : v * pr;
+                    }
+                } else {
+                    for (int oh = 0; oh < OH; ++oh) {
+                        for (int ow = 0; ow < OW; ++ow) {
+                            const int p = oh * OW + ow;
+                            float h = 0.f;
+                            for (int dh = 0; dh < sh; ++dh)
+                                for (int dw = 0; dw < sw; ++dw)
+                                    h += xc[(oh * sh + dh) * W + (ow * sw + dw)];
+                            h *= inv_area;
+                            float v = (sc.xmins[p] * ws_f + sc.scales[p] * static_cast<float>(sc.yi[static_cast<size_t>(p) * out_c + oc])) * sc_f + bi_f + h;
+                            yc[p] = v >= 0.f ? v : v * pr;
                         }
                     }
                 }
             }
-            mat.run_w1a8(cols.data(), P, conv_out.data());
-        } else {
-            // W1A1: binarize(x - shift), pad with -1 (bit 0).
+            return;
+        }
+
+        // W1A1 path: binarize(x - shift), pad with -1 (bit 0).
+        std::vector<float> conv_out(static_cast<size_t>(P) * out_c);
+        {
             const size_t stride = bit_stride(K);
             std::vector<uint8_t> cols(static_cast<size_t>(P) * stride, 0);
             for (int oh = 0; oh < OH; ++oh) {
@@ -369,14 +440,11 @@ struct Block2dW {
             mat.run_w1a1(cols.data(), stride, P, conv_out.data());
         }
 
-        // Shortcut (avg_pool2d + channel repeat) + PReLU, stored NCHW [out_c, OH, OW].
-        y.resize(static_cast<size_t>(out_c) * OH * OW);
-        const float inv_area = 1.0f / static_cast<float>(sh * sw);
         for (int oc = 0; oc < out_c; ++oc) {
             const int ic = oc % in_c;
-            const float* xc = x + static_cast<size_t>(ic) * H * W;
+            const float* xc = x + static_cast<size_t>(ic) * in_plane;
             const float pr = prelu[oc];
-            float* yc = y.data() + static_cast<size_t>(oc) * OH * OW;
+            float* yc = y.data() + static_cast<size_t>(oc) * out_plane;
             for (int oh = 0; oh < OH; ++oh) {
                 for (int ow = 0; ow < OW; ++ow) {
                     float h = 0.f;
@@ -423,36 +491,24 @@ struct RetNetBlockW {
         for (int i = 0; i < heads / 2; ++i) gam[i] = 1.0f - std::pow(2.0f, -2.0f - i);
     }
 
-    // In-place update of x: [T, D].
-    void run(std::vector<float>& x, int T) const {
+    // In-place update of x: [T, D]. Uses precomputed RoPE cos/sin [T, hd/2] in RecScratch.
+    void run(std::vector<float>& x, int T, const float* rope_cos, const float* rope_sin) const {
         const int hd = D / heads;
+        const int half_hd = hd / 2;
         const float inv_sqrt_d = 1.0f / std::sqrt(static_cast<float>(hd));
-        std::vector<float> tmp(static_cast<size_t>(T) * D);
-        std::vector<float> qkv_out(static_cast<size_t>(T) * 3 * D);
+        auto& sc = rec_scratch();
+        sc.tmp.resize(static_cast<size_t>(T) * D);
+        sc.qkv_out.resize(static_cast<size_t>(T) * 3 * D);
+        sc.attn_out.assign(static_cast<size_t>(T) * D, 0.f);
+        sc.proj.resize(static_cast<size_t>(T) * D);
+        sc.ff.resize(static_cast<size_t>(T) * 2 * D);
 
-        n1.run(x.data(), T, D, tmp.data());
-        qkv.run_linear(tmp.data(), T, qkv_out.data(), abits == 1 ? &ai : nullptr);
+        n1.run(x.data(), T, D, sc.tmp.data());
+        qkv.run_linear(sc.tmp.data(), T, sc.qkv_out.data(), abits == 1 ? &ai : nullptr);
 
-        // Precompute RoPE cos/sin for (t, j)
-        std::vector<float> freqs(hd / 2);
-        for (int j = 0; j < hd / 2; ++j)
-            freqs[j] = 1.0f / std::pow(100.0f, static_cast<float>(2 * j) / static_cast<float>(hd));
-
-        // Exact O(T) bidirectional RetNet retention:
-        // First heads/2 heads are causal (forward scan), second heads/2 are anti-causal (backward scan).
-        std::vector<float> attn_out(static_cast<size_t>(T) * D, 0.f);
+        // Exact O(T) bidirectional RetNet retention with fused row-major S update & qr @ S read.
         std::vector<float> S(static_cast<size_t>(hd) * hd);
         std::vector<float> qr(hd), kr(hd);
-
-        auto apply_rope = [&](const float* in, int t, float* out) {
-            for (int j = 0; j < hd / 2; ++j) {
-                const float ang = static_cast<float>(t) * freqs[j];
-                const float cs = std::cos(ang), sn = std::sin(ang);
-                const float u = in[2 * j], v = in[2 * j + 1];
-                out[2 * j] = u * cs - v * sn;
-                out[2 * j + 1] = u * sn + v * cs;
-            }
-        };
 
         for (int h = 0; h < heads; ++h) {
             const bool causal = h < heads / 2;
@@ -460,48 +516,54 @@ struct RetNetBlockW {
             std::fill(S.begin(), S.end(), 0.f);
             for (int step = 0; step < T; ++step) {
                 const int t = causal ? step : (T - 1 - step);
-                const float* row = qkv_out.data() + static_cast<size_t>(t) * 3 * D;
+                const float* row = sc.qkv_out.data() + static_cast<size_t>(t) * 3 * D;
                 const float* q_raw = row + h * hd;
                 const float* k_raw = row + D + h * hd;
                 const float* v_raw = row + 2 * D + h * hd;
-                apply_rope(q_raw, t, qr.data());
-                apply_rope(k_raw, t, kr.data());
-
-                // S = g * S + outer(kr, v_raw)
-                for (int r = 0; r < hd; ++r) {
-                    float* Sr = S.data() + r * hd;
-                    const float krr = kr[r];
-                    for (int c = 0; c < hd; ++c) Sr[c] = g * Sr[c] + krr * v_raw[c];
+                const float* cs_t = rope_cos + static_cast<size_t>(t) * half_hd;
+                const float* sn_t = rope_sin + static_cast<size_t>(t) * half_hd;
+                for (int j = 0; j < half_hd; ++j) {
+                    const float cs = cs_t[j], sn = sn_t[j];
+                    const float qu = q_raw[2 * j], qv = q_raw[2 * j + 1];
+                    const float ku = k_raw[2 * j], kv = k_raw[2 * j + 1];
+                    qr[2 * j] = (qu * cs - qv * sn) * inv_sqrt_d;
+                    qr[2 * j + 1] = (qu * sn + qv * cs) * inv_sqrt_d;
+                    kr[2 * j] = ku * cs - kv * sn;
+                    kr[2 * j + 1] = ku * sn + kv * cs;
                 }
-                // y[t, h, :] = (qr @ S) * inv_sqrt_d
-                float* yt = attn_out.data() + static_cast<size_t>(t) * D + h * hd;
-                for (int c = 0; c < hd; ++c) {
-                    float acc = 0.f;
-                    for (int r = 0; r < hd; ++r) acc += qr[r] * S[r * hd + c];
-                    yt[c] = acc * inv_sqrt_d;
+
+                // Fused S = g * S + outer(kr, v_raw) AND yt += qr @ S (row-major contiguous AVX2 FMA!)
+                float* __restrict yt = sc.attn_out.data() + static_cast<size_t>(t) * D + h * hd;
+                for (int r = 0; r < hd; ++r) {
+                    float* __restrict Sr = S.data() + r * hd;
+                    const float krr = kr[r];
+                    const float qrr = qr[r];
+                    for (int c = 0; c < hd; ++c) {
+                        const float sv = g * Sr[c] + krr * v_raw[c];
+                        Sr[c] = sv;
+                        yt[c] += qrr * sv;
+                    }
                 }
             }
         }
 
         // Output projection + residual
-        n3.run(attn_out.data(), T, D, tmp.data());
-        std::vector<float> proj(static_cast<size_t>(T) * D);
-        o.run_linear(tmp.data(), T, proj.data(), abits == 1 ? &ao : nullptr);
-        for (size_t i = 0; i < x.size(); ++i) x[i] += proj[i];
+        n3.run(sc.attn_out.data(), T, D, sc.tmp.data());
+        o.run_linear(sc.tmp.data(), T, sc.proj.data(), abits == 1 ? &ao : nullptr);
+        for (size_t i = 0; i < x.size(); ++i) x[i] += sc.proj[i];
 
         // FFN + residual
-        n2.run(x.data(), T, D, tmp.data());
-        std::vector<float> ff(static_cast<size_t>(T) * 2 * D);
-        f1.run_linear(tmp.data(), T, ff.data(), abits == 1 ? &af : nullptr);
+        n2.run(x.data(), T, D, sc.tmp.data());
+        f1.run_linear(sc.tmp.data(), T, sc.ff.data(), abits == 1 ? &af : nullptr);
         if (abits == 8) {
-            for (float& v : ff) if (v < 0.f) v = 0.f;
+            for (float& v : sc.ff) if (v < 0.f) v = 0.f;
         } else {
-            std::vector<float> ff_n(ff.size());
-            n4.run(ff.data(), T, 2 * D, ff_n.data());
-            ff.swap(ff_n);
+            std::vector<float> ff_n(sc.ff.size());
+            n4.run(sc.ff.data(), T, 2 * D, ff_n.data());
+            sc.ff.swap(ff_n);
         }
-        f2.run_linear(ff.data(), T, proj.data(), abits == 1 ? &ag : nullptr);
-        for (size_t i = 0; i < x.size(); ++i) x[i] += proj[i];
+        f2.run_linear(sc.ff.data(), T, sc.proj.data(), abits == 1 ? &ag : nullptr);
+        for (size_t i = 0; i < x.size(); ++i) x[i] += sc.proj[i];
     }
 };
 
@@ -578,7 +640,7 @@ std::vector<uint8_t> resize_to_32(const uint8_t* src, int w, int h, int& nw) {
             const float wx = fx - x0;
             const float v = (1 - wy) * ((1 - wx) * src[y0 * w + x0] + wx * src[y0 * w + x1]) +
                             wy * ((1 - wx) * src[y1 * w + x0] + wx * src[y1 * w + x1]);
-            dst[y * nw + x] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 255));
+            dst[y * nw + x] = static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 255));
         }
     }
     return dst;
@@ -716,7 +778,25 @@ struct Recognizer::Impl {
         // 7. Sequence mixer over valid_T frames
         if (valid_T < T) h.resize(static_cast<size_t>(valid_T) * D);
         if (mixer == "retnet") {
-            for (const auto& blk : mix_retnet) blk.run(h, valid_T);
+            const int hd = D / heads;
+            const int half_hd = hd / 2;
+            auto& sc = rec_scratch();
+            sc.rope_cos.resize(static_cast<size_t>(valid_T) * half_hd);
+            sc.rope_sin.resize(static_cast<size_t>(valid_T) * half_hd);
+            std::vector<float> freqs(half_hd);
+            for (int j = 0; j < half_hd; ++j)
+                freqs[j] = 1.0f / std::pow(100.0f, static_cast<float>(2 * j) / static_cast<float>(hd));
+            for (int t = 0; t < valid_T; ++t) {
+                float* cs_t = sc.rope_cos.data() + static_cast<size_t>(t) * half_hd;
+                float* sn_t = sc.rope_sin.data() + static_cast<size_t>(t) * half_hd;
+                const float tf = static_cast<float>(t);
+                for (int j = 0; j < half_hd; ++j) {
+                    const float ang = tf * freqs[j];
+                    cs_t[j] = std::cos(ang);
+                    sn_t[j] = std::sin(ang);
+                }
+            }
+            for (const auto& blk : mix_retnet) blk.run(h, valid_T, sc.rope_cos.data(), sc.rope_sin.data());
         } else {
             for (const auto& blk : mix_conv) blk.run(h, valid_T);
         }
@@ -725,17 +805,13 @@ struct Recognizer::Impl {
         std::vector<float> hn(static_cast<size_t>(valid_T) * D);
         norm.run(h.data(), valid_T, D, hn.data());
         logits.resize(static_cast<size_t>(valid_T) * n_cls);
-        for (int t = 0; t < valid_T; ++t) {
-            const float* hp = hn.data() + static_cast<size_t>(t) * D;
-            float* lp = logits.data() + static_cast<size_t>(t) * n_cls;
-            if (head_i8) {
-                for (int c = 0; c < n_cls; ++c) {
-                    const int8_t* hw = head_w_i8.data() + static_cast<size_t>(c) * D;
-                    float acc = 0.f;
-                    for (int d = 0; d < D; ++d) acc += static_cast<float>(hw[d]) * hp[d];
-                    lp[c] = acc * head_scale[c] + head_b[c];
-                }
-            } else {
+        if (head_i8) {
+            matmul_i8_f32(head_w_i8.data(), head_scale.data(), head_b.data(),
+                          hn.data(), valid_T, n_cls, D, logits.data());
+        } else {
+            for (int t = 0; t < valid_T; ++t) {
+                const float* hp = hn.data() + static_cast<size_t>(t) * D;
+                float* lp = logits.data() + static_cast<size_t>(t) * n_cls;
                 for (int c = 0; c < n_cls; ++c) {
                     const float* hw = head_w_f32.data() + static_cast<size_t>(c) * D;
                     float acc = head_b[c];
@@ -898,7 +974,16 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
 
         const int T = static_cast<int>(logits.size()) / impl_->n_cls;
         struct Emit { char32_t cp; int t; float max_v; };
+        auto build_allowed = [&](bool mask, const std::string& lang) -> std::vector<uint8_t> {
+            std::vector<uint8_t> ok(impl_->n_cls, 1);
+            if (mask) {
+                for (int c = 1; c < impl_->n_cls; ++c)
+                    ok[c] = char_allowed_for_lang(impl_->vocab[c - 1], lang) ? 1 : 0;
+            }
+            return ok;
+        };
         auto decode_greedy = [&](bool mask, const std::string& lang, float& c_sum, int& c_cnt) -> std::vector<Emit> {
+            const auto allowed = build_allowed(mask, lang);
             std::vector<Emit> out;
             c_sum = 0.f; c_cnt = 0;
             int prev = 0;
@@ -907,14 +992,16 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
                 int best_c = 0;
                 float max_v = lp[0];
                 for (int c = 1; c < impl_->n_cls; ++c) {
-                    if (mask && !char_allowed_for_lang(impl_->vocab[c - 1], lang)) continue;
+                    if (!allowed[c]) continue;
                     if (lp[c] > max_v) { max_v = lp[c]; best_c = c; }
                 }
                 if (best_c != 0 && best_c != prev) {
                     out.push_back({impl_->vocab[best_c - 1], t, max_v});
                     float z = 0.f;
-                    for (int c = 0; c < impl_->n_cls; ++c) z += std::exp(lp[c] - max_v);
-                    c_sum += 1.0f / z;
+                    const float cutoff = max_v - 16.f;
+                    for (int c = 0; c < impl_->n_cls; ++c)
+                        if (lp[c] >= cutoff) z += std::exp(lp[c] - max_v);
+                    c_sum += 1.0f / std::max(z, 1.0f);
                     ++c_cnt;
                 }
                 prev = best_c;
@@ -923,6 +1010,7 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
         };
 
         auto decode_ctc_beam = [&](bool mask, const std::string& lang, float& c_sum, int& c_cnt) -> std::vector<Emit> {
+            const auto allowed = build_allowed(mask, lang);
             const EnLexModel& lm = en_lex_model();
             constexpr int kBeam = 8;
             constexpr int kTopK = 6;
@@ -998,24 +1086,23 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
                 const float* lp = logits.data() + static_cast<size_t>(t) * impl_->n_cls;
                 float max_v = lp[0];
                 for (int c = 1; c < impl_->n_cls; ++c) {
-                    if (mask && !char_allowed_for_lang(impl_->vocab[c - 1], lang)) continue;
+                    if (!allowed[c]) continue;
                     if (lp[c] > max_v) max_v = lp[c];
                 }
-                float z = std::exp(lp[0] - max_v);
+                const float exp_cut = max_v - 16.f;
+                const float top_cut = max_v - 5.5f;
+                float z = (lp[0] >= exp_cut) ? std::exp(lp[0] - max_v) : 0.f;
+                topc.clear();
                 for (int c = 1; c < impl_->n_cls; ++c) {
-                    if (mask && !char_allowed_for_lang(impl_->vocab[c - 1], lang)) continue;
-                    z += std::exp(lp[c] - max_v);
+                    if (!allowed[c]) continue;
+                    const float lc = lp[c];
+                    if (lc >= exp_cut) z += std::exp(lc - max_v);
+                    if (lc >= top_cut) topc.emplace_back(lc, c);
                 }
                 const float log_z = max_v + std::log(std::max(z, 1e-12f));
                 frame_pmax[t] = 1.0f / std::max(z, 1.0f);
                 logp[0] = lp[0] - log_z;
-                topc.clear();
-                for (int c = 1; c < impl_->n_cls; ++c) {
-                    if (mask && !char_allowed_for_lang(impl_->vocab[c - 1], lang)) continue;
-                    float v = lp[c] - log_z;
-                    logp[c] = v;
-                    if (v >= (max_v - log_z) - 5.5f) topc.emplace_back(v, c);
-                }
+                for (auto& kv : topc) kv.first -= log_z;
                 if (static_cast<int>(topc.size()) > kTopK) {
                     std::partial_sort(topc.begin(), topc.begin() + kTopK, topc.end(),
                                       [](const auto& a, const auto& b) { return a.first > b.first; });

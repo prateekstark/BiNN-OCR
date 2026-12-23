@@ -38,7 +38,7 @@ def pdf_path(rel):
 
 
 def ocria_md(rel):
-    p = os.path.join(CACHE, "ocria", rel + ".md")
+    p = os.path.join(CACHE, "ocria_markdown", rel + ".md")
     if os.path.exists(p):
         return open(p, errors="replace").read()
     os.makedirs(os.path.dirname(p), exist_ok=True)

@@ -557,7 +557,10 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                         mr.latex.find("IIII") != std::string::npos) return false;
                                     return true;
                                 };
-                                for (const auto& g : groups) {
+                                const int mw = std::min<int>(std::max(1, job->threads), static_cast<int>(groups.size()));
+                                const int m_inner_th = std::max(1, job->threads / std::max(1, mw));
+                                auto run_group = [&](size_t gi) {
+                                    const auto& g = groups[gi];
                                     // Split stacked multi-line equations cleanly row-by-row only when >=2 full relation
                                     // lines (=, \leq, \geq, \approx, etc.) are stacked vertically, so single tall
                                     // fractions like "s = (m - x_2) / t(x_1 - x_2)" stay intact.
@@ -597,10 +600,10 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                     LineBox pxb;
                                     pxb.x0 = g.x0 * sx; pxb.y0 = g.y0 * sy;
                                     pxb.x1 = g.x1 * sx; pxb.y1 = g.y1 * sy;
-                                    if ((pxb.x1 - pxb.x0) < 40.f) continue;
+                                    if ((pxb.x1 - pxb.x0) < 40.f) return;
                                     if (rows_to_rec.size() <= 1) {
                                         GrayImage crop = crop_line(pimg, pxb, 8);
-                                        MathResult mr = math_rec->recognize(crop.px.data(), crop.w, crop.h);
+                                        MathResult mr = math_rec->recognize(crop.px.data(), crop.w, crop.h, 140, m_inner_th);
                                         if (is_clean_math(mr, 0.55f)) {
                                             split.non_table[g.anchor].text = "$$" + mr.latex + "$$";
                                             for (size_t lj : g.members) {
@@ -612,7 +615,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                         for (const auto& rbox : rows_to_rec) {
                                             if ((rbox.x1 - rbox.x0) < 40.f) continue;
                                             GrayImage crop = crop_line(pimg, rbox, 8);
-                                            MathResult mr = math_rec->recognize(crop.px.data(), crop.w, crop.h);
+                                            MathResult mr = math_rec->recognize(crop.px.data(), crop.w, crop.h, 140, m_inner_th);
                                             if (is_clean_math(mr, 0.55f)) {
                                                 if (!combined.empty()) combined += "\n\n";
                                                 combined += "$$" + mr.latex + "$$";
@@ -625,6 +628,23 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                             }
                                         }
                                     }
+                                };
+                                if (mw <= 1) {
+                                    for (size_t gi = 0; gi < groups.size(); ++gi) run_group(gi);
+                                } else {
+                                    std::atomic<size_t> g_idx{0};
+                                    std::vector<std::thread> mpool;
+                                    mpool.reserve(mw);
+                                    for (int t = 0; t < mw; ++t) {
+                                        mpool.emplace_back([&]() {
+                                            while (true) {
+                                                const size_t gi = g_idx.fetch_add(1, std::memory_order_relaxed);
+                                                if (gi >= groups.size()) break;
+                                                run_group(gi);
+                                            }
+                                        });
+                                    }
+                                    for (auto& th : mpool) th.join();
                                 }
                             }
                             if (!png_path.empty()) { std::error_code ec; fs::remove(png_path, ec); }
@@ -711,7 +731,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::vector<bool> neural_math;
             std::vector<bool> neural_table;
             if (page_net && page_net->loaded() && page_net->num_channels() >= 8 && !boxes.empty()) {
-                PageMasks pm = page_net->predict_masks(img);
+                PageMasks pm = page_net->predict_masks(img, line_workers);
                 auto split_by_mask_cols = [&](const LineBox& b, int ch, float min_vfrac, int min_gap_px) -> std::vector<LineBox> {
                     const int W1 = pm.w, H1 = pm.h;
                     const int mx0 = std::clamp(static_cast<int>(std::floor(b.x0 * W1 / img.w)), 0, W1 - 1);
@@ -1017,7 +1037,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     for (int ry = 0; ry < ch; ++ry)
                         std::memcpy(mpx.data() + static_cast<size_t>(ry) * cw,
                                     img.px.data() + static_cast<size_t>(y0 + ry) * img.w + x0, cw);
-                    MathResult mr = math_rec->recognize(mpx.data(), cw, ch);
+                    MathResult mr = math_rec->recognize(mpx.data(), cw, ch, 140, line_workers > 1 ? 1 : std::max(1, job->threads));
                     size_t n_brace = 0, n_acc = 0;
                     for (char ch_c : mr.latex) if (ch_c == '{' || ch_c == '}') ++n_brace;
                     for (const char* pat : {"\\tilde", "\\bar", "\\dot", "\\hat"}) {
