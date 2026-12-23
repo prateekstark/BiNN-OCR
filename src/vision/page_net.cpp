@@ -8,6 +8,7 @@
 #include <thread>
 
 #include "core/kernels.h"
+#include "core/parallel.h"
 #include "core/model_file.h"
 
 namespace binnocr {
@@ -20,23 +21,8 @@ int resolve_threads(int threads) {
     return static_cast<int>(std::clamp(hc ? hc : 4u, 1u, 8u));
 }
 
-template <typename Fn>
-void parallel_rows(int total, int threads, Fn&& fn) {
-    const int nw = std::min(std::max(1, threads), total);
-    if (nw <= 1) {
-        fn(0, total);
-        return;
-    }
-    std::vector<std::thread> pool;
-    pool.reserve(nw - 1);
-    for (int t = 1; t < nw; ++t) {
-        const int r0 = (t * total) / nw;
-        const int r1 = ((t + 1) * total) / nw;
-        pool.emplace_back([&, r0, r1]() { fn(r0, r1); });
-    }
-    fn(0, total / nw);
-    for (auto& th : pool) th.join();
-}
+template <class Fn>
+void parallel_rows(int total, int threads, Fn&& fn) { parallel_ranges(total, threads, fn); }
 
 int json_int_p(std::string_view s, std::string_view key, int def = 0) {
     const std::string pat = "\"" + std::string(key) + "\":";

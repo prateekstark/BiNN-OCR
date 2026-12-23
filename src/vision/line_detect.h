@@ -23,7 +23,7 @@ bool is_page_rotated_90(const GrayImage& img);
 GrayImage rotate_90(const GrayImage& img, bool cw);
 
 // Estimate skew angle (-3.5..+3.5 deg) and deskew the page image in-place if |angle| > 0.25 deg.
-float deskew_image(GrayImage& img);
+float deskew_image(GrayImage& img, int threads = 1);
 
 // Detect text line boxes on a grayscale page image.
 std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx = 0,

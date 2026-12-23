@@ -1,5 +1,8 @@
 #include "emit/emitters.h"
 
+#include <algorithm>
+#include <iterator>
+#include <cmath>
 #include <cctype>
 #include <cstdio>
 #include <fstream>
@@ -99,6 +102,26 @@ Document assemble_document(const std::vector<DocLine>& lines, const std::vector<
         if (!blk.lines.empty()) doc.blocks.push_back(std::move(blk));
     }
     return doc;
+}
+
+void add_page_furniture(Document& page, const std::vector<DocLine>& lines) {
+    std::vector<DocBlock> top, bottom;
+    for (const auto& l : lines) {
+        if ((l.role != "header" && l.role != "pagenum") || l.text.empty()) continue;
+        DocBlock b;
+        b.role = l.role;
+        b.page_idx = l.page_idx;
+        b.lines.push_back(l);
+        (l.role == "header" ? top : bottom).push_back(std::move(b));
+    }
+    auto by_position = [](const DocBlock& a, const DocBlock& b) {
+        const DocLine &p = a.lines[0], &q = b.lines[0];
+        return std::abs(p.y0 - q.y0) > 0.5f * (p.y1 - p.y0) ? p.y0 < q.y0 : p.x0 < q.x0;
+    };
+    std::stable_sort(top.begin(), top.end(), by_position);
+    std::stable_sort(bottom.begin(), bottom.end(), by_position);
+    page.blocks.insert(page.blocks.begin(), std::make_move_iterator(top.begin()), std::make_move_iterator(top.end()));
+    page.blocks.insert(page.blocks.end(), std::make_move_iterator(bottom.begin()), std::make_move_iterator(bottom.end()));
 }
 
 std::string escape_latex(std::string_view utf8) {
@@ -299,13 +322,22 @@ std::string escape_json(std::string_view s) {
 
 std::string emit_json(const Document& doc) {
     std::ostringstream os;
-    os << "{\n  \"num_pages\": " << doc.num_pages << ",\n  \"blocks\": [\n";
+    os << "{\n  \"num_pages\": " << doc.num_pages << ",\n  \"page_sizes\": [";
+    for (size_t i = 0; i < doc.page_sizes.size(); ++i)
+        os << (i ? ", " : "") << "[" << doc.page_sizes[i].first << "," << doc.page_sizes[i].second << "]";
+    os << "],\n  \"blocks\": [\n";
     for (size_t bi = 0; bi < doc.blocks.size(); ++bi) {
         const auto& b = doc.blocks[bi];
         os << "    {\n"
            << "      \"role\": \"" << escape_json(b.role) << "\",\n"
            << "      \"page\": " << b.page_idx << ",\n"
            << "      \"text\": \"" << escape_json(b.joined_text()) << "\",\n";
+        float x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1;
+        if (x1 <= x0 && !b.lines.empty()) {
+            x0 = b.lines[0].x0, y0 = b.lines[0].y0, x1 = b.lines[0].x1, y1 = b.lines[0].y1;
+            for (const auto& l : b.lines) x0 = std::min(x0, l.x0), y0 = std::min(y0, l.y0), x1 = std::max(x1, l.x1), y1 = std::max(y1, l.y1);
+        }
+        os << "      \"box\": [" << x0 << "," << y0 << "," << x1 << "," << y1 << "],\n";
         if (b.role == "table" && !b.table_rows.empty()) {
             os << "      \"rows\": [";
             for (size_t ri = 0; ri < b.table_rows.size(); ++ri) {

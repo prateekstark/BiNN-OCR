@@ -1,5 +1,9 @@
 #include "vision/line_detect.h"
 
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -7,6 +11,8 @@
 #include <cstring>
 #include <fstream>
 #include <png.h>
+
+#include "core/parallel.h"
 
 namespace binnocr {
 
@@ -274,7 +280,80 @@ GrayImage rotate_90(const GrayImage& img, bool cw) {
     return out;
 }
 
-float deskew_image(GrayImage& img) {
+namespace {
+
+// One output row of a bilinear rotation about (cx, cy); pixels that map outside the page keep their value.
+void rotate_span(const GrayImage& img, int y, int x_beg, int x_end, float cs, float sn, float cx, float cy, uint8_t* out) {
+    const float dy = y - cy;
+    for (int x = x_beg; x < x_end; ++x) {
+        const float dx = x - cx;
+        const float sx = dx * cs - dy * sn + cx;
+        const float sy = dx * sn + dy * cs + cy;
+        const int x0 = static_cast<int>(std::floor(sx));
+        const int y0 = static_cast<int>(std::floor(sy));
+        if (x0 < 0 || y0 < 0 || x0 + 1 >= img.w || y0 + 1 >= img.h) continue;
+        const float wx = sx - x0, wy = sy - y0;
+        const uint8_t* p = img.px.data() + static_cast<size_t>(y0) * img.w + x0;
+        const float v = (1 - wy) * ((1 - wx) * p[0] + wx * p[1]) + wy * ((1 - wx) * p[img.w] + wx * p[img.w + 1]);
+        out[x] = static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 255));
+    }
+}
+
+#if defined(__x86_64__)
+// Same operations in the same order as rotate_span, eight pixels at a time. No FMA, so results are identical.
+__attribute__((target("avx2"))) int rotate_row_avx2(const GrayImage& img, int y, float cs, float sn, float cx, float cy, uint8_t* out) {
+    const float dy = y - cy;
+    const __m256 vcs = _mm256_set1_ps(cs), vsn = _mm256_set1_ps(sn), vcx = _mm256_set1_ps(cx), vcy = _mm256_set1_ps(cy);
+    const __m256 dysn = _mm256_set1_ps(dy * sn), dycs = _mm256_set1_ps(dy * cs), one = _mm256_set1_ps(1.f), half = _mm256_set1_ps(0.5f);
+    const __m256i step = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), byte = _mm256_set1_epi32(255), zero = _mm256_setzero_si256();
+    const __m256i vw = _mm256_set1_epi32(img.w), wm1 = _mm256_set1_epi32(img.w - 1), hm1 = _mm256_set1_epi32(img.h - 1);
+    const long long last = static_cast<long long>(img.px.size()) - 4;  // a gather reads four bytes
+    int x = 0;
+    for (; x + 8 <= img.w; x += 8) {
+        const __m256 dx = _mm256_sub_ps(_mm256_cvtepi32_ps(_mm256_add_epi32(_mm256_set1_epi32(x), step)), vcx);
+        const __m256 sx = _mm256_add_ps(_mm256_sub_ps(_mm256_mul_ps(dx, vcs), dysn), vcx);
+        const __m256 sy = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(dx, vsn), dycs), vcy);
+        const __m256 fx = _mm256_floor_ps(sx), fy = _mm256_floor_ps(sy);
+        const __m256i x0 = _mm256_cvttps_epi32(fx), y0 = _mm256_cvttps_epi32(fy);
+        const __m256i outside = _mm256_or_si256(_mm256_or_si256(_mm256_cmpgt_epi32(zero, x0), _mm256_cmpgt_epi32(zero, y0)),
+            _mm256_or_si256(_mm256_cmpgt_epi32(_mm256_add_epi32(x0, _mm256_set1_epi32(1)), wm1), _mm256_cmpgt_epi32(_mm256_add_epi32(y0, _mm256_set1_epi32(1)), hm1)));
+        const int out_bits = _mm256_movemask_ps(_mm256_castsi256_ps(outside));
+        if (out_bits == 255) continue;
+        const __m256i i0 = _mm256_add_epi32(_mm256_mullo_epi32(y0, vw), x0);
+        alignas(32) int idx[8];
+        _mm256_store_si256(reinterpret_cast<__m256i*>(idx), i0);
+        if (out_bits || static_cast<long long>(*std::max_element(idx, idx + 8)) + img.w > last) {
+            rotate_span(img, y, x, x + 8, cs, sn, cx, cy, out);
+            continue;
+        }
+        const __m256i top = _mm256_i32gather_epi32(reinterpret_cast<const int*>(img.px.data()), i0, 1);
+        const __m256i bot = _mm256_i32gather_epi32(reinterpret_cast<const int*>(img.px.data() + img.w), i0, 1);
+        auto px = [&](__m256i v) __attribute__((target("avx2"))) { return _mm256_cvtepi32_ps(_mm256_and_si256(v, byte)); };
+        const __m256 wx = _mm256_sub_ps(sx, fx), wy = _mm256_sub_ps(sy, fy);
+        const __m256 ux = _mm256_sub_ps(one, wx), uy = _mm256_sub_ps(one, wy);
+        const __m256 a = _mm256_add_ps(_mm256_mul_ps(ux, px(top)), _mm256_mul_ps(wx, px(_mm256_srli_epi32(top, 8))));
+        const __m256 b = _mm256_add_ps(_mm256_mul_ps(ux, px(bot)), _mm256_mul_ps(wx, px(_mm256_srli_epi32(bot, 8))));
+        const __m256 v = _mm256_add_ps(_mm256_mul_ps(uy, a), _mm256_mul_ps(wy, b));
+        const __m256i q = _mm256_min_epi32(_mm256_max_epi32(_mm256_cvttps_epi32(_mm256_add_ps(v, half)), zero), byte);
+        const __m128i w16 = _mm_packus_epi32(_mm256_castsi256_si128(q), _mm256_extracti128_si256(q, 1));
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(out + x), _mm_packus_epi16(w16, w16));
+    }
+    return x;
+}
+#endif
+
+void rotate_row(const GrayImage& img, int y, float cs, float sn, float cx, float cy, uint8_t* out) {
+    int x = 0;
+#if defined(__x86_64__)
+    static const bool avx2 = __builtin_cpu_supports("avx2");
+    if (avx2) x = rotate_row_avx2(img, y, cs, sn, cx, cy, out);
+#endif
+    rotate_span(img, y, x, img.w, cs, sn, cx, cy, out);
+}
+
+}  // namespace
+
+float deskew_image(GrayImage& img, int threads) {
     if (img.w < 64 || img.h < 64) return 0.f;
     // 4x downsampled ink points for <3ms skew search
     const int ds = (img.w >= 1000) ? 4 : 2;
@@ -318,21 +397,9 @@ float deskew_image(GrayImage& img) {
     const float cs = std::cos(rad), sn = std::sin(rad);
     const float cx = 0.5f * img.w, cy = 0.5f * img.h;
     std::vector<uint8_t> dst(img.px.size(), 255);
-    for (int y = 0; y < img.h; ++y) {
-        const float dy = y - cy;
-        for (int x = 0; x < img.w; ++x) {
-            const float dx = x - cx;
-            const float sx = dx * cs - dy * sn + cx;
-            const float sy = dx * sn + dy * cs + cy;
-            const int x0 = static_cast<int>(std::floor(sx));
-            const int y0 = static_cast<int>(std::floor(sy));
-            if (x0 < 0 || y0 < 0 || x0 + 1 >= img.w || y0 + 1 >= img.h) continue;
-            const float wx = sx - x0, wy = sy - y0;
-            const float v = (1 - wy) * ((1 - wx) * img.px[y0 * img.w + x0] + wx * img.px[y0 * img.w + x0 + 1]) +
-                            wy * ((1 - wx) * img.px[(y0 + 1) * img.w + x0] + wx * img.px[(y0 + 1) * img.w + x0 + 1]);
-            dst[static_cast<size_t>(y) * img.w + x] = static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 255));
-        }
-    }
+    parallel_ranges(img.h, threads, [&](int y_beg, int y_end) {
+        for (int y = y_beg; y < y_end; ++y) rotate_row(img, y, cs, sn, cx, cy, dst.data() + static_cast<size_t>(y) * img.w);
+    });
     img.px.swap(dst);
     return rad;
 }

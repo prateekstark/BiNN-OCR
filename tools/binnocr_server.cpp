@@ -5,11 +5,15 @@
 #include <netinet/in.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
+#include <fcntl.h>
+#include <spawn.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <numeric>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -27,6 +31,7 @@
 
 #include "emit/emitters.h"
 #include "emit/ir.h"
+#include "core/parallel.h"
 #include "input/glyph_math.h"
 #include "structure/rule_table.h"
 #include "input/pdf_bbox.h"
@@ -137,22 +142,21 @@ void send_http(int fd, int code, const char* status, const char* ctype, const st
 // Run a subprocess safely via fork+execvp and capture stdout.
 bool run_exec_capture(const std::vector<std::string>& args, std::string& stdout_out) {
     int pipefd[2];
-    if (::pipe(pipefd) < 0) return false;
+    if (::pipe2(pipefd, O_CLOEXEC) < 0) return false;
     std::vector<char*> argv;
     for (const auto& a : args) argv.push_back(const_cast<char*>(a.c_str()));
     argv.push_back(nullptr);
 
-    pid_t pid = ::fork();
-    if (pid < 0) {
+    // posix_spawn, not fork: fork copies the page tables of the whole server, which costs more than the helper itself.
+    posix_spawn_file_actions_t actions;
+    ::posix_spawn_file_actions_init(&actions);
+    ::posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+    pid_t pid = -1;
+    const int spawn_err = ::posix_spawnp(&pid, argv[0], &actions, nullptr, argv.data(), environ);
+    ::posix_spawn_file_actions_destroy(&actions);
+    if (spawn_err != 0) {
         ::close(pipefd[0]); ::close(pipefd[1]);
         return false;
-    }
-    if (pid == 0) {
-        ::close(pipefd[0]);
-        ::dup2(pipefd[1], STDOUT_FILENO);
-        ::close(pipefd[1]);
-        ::execvp(argv[0], argv.data());
-        ::_exit(127);
     }
     ::close(pipefd[1]);
     stdout_out.clear();
@@ -217,22 +221,23 @@ int page_dpi(const std::string& pdf_path, int page_num, int dpi, float max_px = 
     return side * static_cast<float>(dpi) > limit ? std::max(20, static_cast<int>(max_px / side)) : dpi;
 }
 
-bool render_pdf_page_png(const std::string& pdf_path, int page_num, int dpi,
-                         const std::string& prefix, std::string& out_png) {
+// Renders to PGM: compressing a temporary PNG took longer than reading the page.
+bool render_pdf_page(const std::string& pdf_path, int page_num, int dpi,
+                         const std::string& prefix, std::string& out_path) {
     std::vector<std::string> args = {
-        "pdftoppm", "-png", "-gray", "-r", std::to_string(std::clamp(dpi, 20, 700)),
+        "pdftoppm", "-gray", "-r", std::to_string(std::clamp(dpi, 20, 700)),
         "-f", std::to_string(page_num), "-l", std::to_string(page_num),
         pdf_path, prefix
     };
     std::string dummy;
     if (!run_exec_capture(args, dummy)) return false;
-    // pdftoppm names output <prefix>-<padded_page>.png
+    // pdftoppm names output <prefix>-<padded_page>.pgm
     fs::path dir = fs::path(prefix).parent_path();
     std::string stem = fs::path(prefix).filename().string() + "-";
     for (const auto& e : fs::directory_iterator(dir)) {
         const std::string fn = e.path().filename().string();
-        if (fn.rfind(stem, 0) == 0 && e.path().extension() == ".png") {
-            out_png = e.path().string();
+        if (fn.rfind(stem, 0) == 0 && e.path().extension() == ".pgm") {
+            out_path = e.path().string();
             return true;
         }
     }
@@ -246,6 +251,7 @@ struct ParseJob {
     std::string model_name;
     double model_kb = 0.0;
     int threads = 8;
+    bool keep_furniture = false;  // running headers, footers and page numbers
 
     std::atomic<int> total_pages{0};
     std::atomic<int> pages_done{0};
@@ -540,6 +546,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         }
                     for (auto& b : built) {
                         b.block.page_idx = bp.page_idx;
+                        b.block.x0 = b.x0, b.block.y0 = b.y0, b.block.x1 = b.x1, b.block.y1 = b.y1;
                         split.tables.push_back(std::move(b.block));
                         split.table_y0.push_back(b.y0);
                     }
@@ -637,11 +644,11 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 }
                                 groups.push_back(std::move(g));
                             }
-                            std::string png_path;
+                            std::string page_path;
                             std::string pref = (tdir / ("m_" + std::to_string(bp.page_idx))).string();
                             GrayImage pimg;
-                            if (render_pdf_page_png(upload_path.string(), bp.page_idx + 1, page_dpi(upload_path.string(), bp.page_idx + 1, 200), pref, png_path) &&
-                                load_gray_image(png_path, pimg, nullptr)) {
+                            if (render_pdf_page(upload_path.string(), bp.page_idx + 1, page_dpi(upload_path.string(), bp.page_idx + 1, 200), pref, page_path) &&
+                                load_gray_image(page_path, pimg, nullptr)) {
                                 const float sx = static_cast<float>(pimg.w) / std::max(1.f, bp.width);
                                 const float sy = static_cast<float>(pimg.h) / std::max(1.f, bp.height);
                                 auto is_clean_math = [](const MathResult& mr, float min_conf) {
@@ -731,25 +738,9 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                         }
                                     }
                                 };
-                                if (mw <= 1) {
-                                    for (size_t gi = 0; gi < groups.size(); ++gi) run_group(gi);
-                                } else {
-                                    std::atomic<size_t> g_idx{0};
-                                    std::vector<std::thread> mpool;
-                                    mpool.reserve(mw);
-                                    for (int t = 0; t < mw; ++t) {
-                                        mpool.emplace_back([&]() {
-                                            while (true) {
-                                                const size_t gi = g_idx.fetch_add(1, std::memory_order_relaxed);
-                                                if (gi >= groups.size()) break;
-                                                run_group(gi);
-                                            }
-                                        });
-                                    }
-                                    for (auto& th : mpool) th.join();
-                                }
+                                parallel_for(static_cast<int>(groups.size()), mw, [&](int gi) { run_group(static_cast<size_t>(gi)); });
                             }
-                            if (!png_path.empty()) { std::error_code ec; fs::remove(png_path, ec); }
+                            if (!page_path.empty()) { std::error_code ec; fs::remove(page_path, ec); }
                         }
                     }
 
@@ -763,6 +754,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     auto plinks = flow_link_order(p_boxes);
                     Document pdoc = assemble_document(p_lines, plinks, 1);
                     interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, bp.width);
+                    if (job->keep_furniture) add_page_furniture(pdoc, p_lines);
+                    doc.page_sizes.emplace_back(bp.width, bp.height);
                     for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
                 }
                 std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
@@ -825,34 +818,36 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 GrayImage cw  = rotate_90(img, true);
                 img = (score_rot(ccw) >= score_rot(cw)) ? std::move(ccw) : std::move(cw);
             }
-            deskew_image(img);
+            deskew_image(img, line_workers);
             auto boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
+            // Readings by exact crop geometry: the recognizer is deterministic, so a line is never read twice.
+            auto crop_key = [](const LineBox& b) { return std::array<float, 7>{b.x0, b.y0, b.x1, b.y1, b.xref, b.slope, b.curve}; };
+            std::map<std::array<float, 7>, RecResult> already_read;
             // Two line finders; the recognizer decides which one crops this page better.
             if (auto printed = detect_printed_lines(img, pi, "p" + std::to_string(pi)); printed.size() >= 4) {
-                auto quality = [&](std::vector<LineBox> c) {
+                // Sample both sets, read all samples in one parallel loop, and keep the readings for the page itself.
+                struct Sample { int set; LineBox box; RecResult read; };
+                std::vector<Sample> samples;
+                auto sample = [&](std::vector<LineBox> c, int set) {
                     std::sort(c.begin(), c.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
                     if (c.size() > 40) c.resize(std::max<size_t>(40, c.size() / 2));
                     const size_t step = std::max<size_t>(1, c.size() / 14);
-                    std::vector<size_t> pick;
-                    for (size_t i = 0; i < c.size(); i += step) pick.push_back(i);
-                    std::vector<float> conf(pick.size(), 0.f), len(pick.size(), 0.f);
-                    std::atomic<size_t> nx{0};
-                    std::vector<std::thread> pool;
-                    for (int t = 0; t < std::max(1, line_workers); ++t)
-                        pool.emplace_back([&]() {
-                            for (size_t k; (k = nx.fetch_add(1)) < pick.size();) {
-                                GrayImage cr = crop_line(img, c[pick[k]], 3);
-                                RecResult rr = rec->recognize(cr.px.data(), cr.w, cr.h);
-                                len[k] = static_cast<float>(std::min<size_t>(rr.text.size(), 60));
-                                conf[k] = rr.confidence * len[k];
-                            }
-                        });
-                    for (auto& th : pool) th.join();
-                    float a = 0.f, b = 1e-3f;
-                    for (size_t k = 0; k < pick.size(); ++k) { a += conf[k]; b += len[k]; }
-                    return a / b;
+                    for (size_t i = 0; i < c.size(); i += step) samples.push_back({set, c[i], {}});
                 };
-                const float q_old = boxes.empty() ? 0.f : quality(boxes), q_new = quality(printed);
+                sample(boxes, 0);
+                sample(printed, 1);
+                parallel_for(static_cast<int>(samples.size()), line_workers, [&](int k) {
+                    GrayImage cr = crop_line(img, samples[k].box, 3);
+                    samples[k].read = rec->recognize(cr.px.data(), cr.w, cr.h);
+                });
+                float conf[2] = {0.f, 0.f}, len[2] = {1e-3f, 1e-3f};
+                for (auto& s : samples) {
+                    const float n = static_cast<float>(std::min<size_t>(s.read.text.size(), 60));
+                    conf[s.set] += s.read.confidence * n;
+                    len[s.set] += n;
+                    already_read.emplace(crop_key(s.box), std::move(s.read));
+                }
+                const float q_old = boxes.empty() ? 0.f : conf[0] / len[0], q_new = conf[1] / len[1];
                 if (q_new > q_old) boxes = std::move(printed);
                 std::fprintf(stderr, "[lines] printed %.3f vs strips %.3f\n", q_new, q_old);
             }
@@ -1147,8 +1142,13 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
 
             auto do_line = [&](size_t i) {
                 const auto& b = boxes[i];
-                GrayImage crop = crop_line(img, b, 3);
-                RecResult r = rec->recognize(crop.px.data(), crop.w, crop.h);
+                RecResult r;
+                if (auto it = already_read.find(crop_key(b)); it != already_read.end()) {
+                    r = it->second;
+                } else {
+                    GrayImage crop = crop_line(img, b, 3);
+                    r = rec->recognize(crop.px.data(), crop.w, crop.h);
+                }
                 collapse_spaces(r.text);
                 // Adaptive math gate on scanned pages:
                 // - On math book pages (>=2 neural math boxes), catch medium-height equations (>=1.15*med_h)
@@ -1195,24 +1195,11 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 job->lines_done.fetch_add(1, std::memory_order_relaxed);
             };
 
-            if (line_workers <= 1 || nl <= 2) {
-                for (size_t i = 0; i < nl; ++i) do_line(i);
-            } else {
-                std::atomic<size_t> idx{0};
-                int nw = std::min(line_workers, static_cast<int>(nl));
-                std::vector<std::thread> pool;
-                pool.reserve(nw);
-                for (int t = 0; t < nw; ++t) {
-                    pool.emplace_back([&]() {
-                        while (true) {
-                            size_t i = idx.fetch_add(1, std::memory_order_relaxed);
-                            if (i >= nl) break;
-                            do_line(i);
-                        }
-                    });
-                }
-                for (auto& th : pool) th.join();
-            }
+            // Widest lines first, so that no worker starts a long line when the others are done.
+            std::vector<int> line_order(nl);
+            std::iota(line_order.begin(), line_order.end(), 0);
+            std::stable_sort(line_order.begin(), line_order.end(), [&](int a, int b) { return boxes[a].x1 - boxes[a].x0 > boxes[b].x1 - boxes[b].x0; });
+            parallel_for(static_cast<int>(nl), line_workers, [&](int k) { do_line(static_cast<size_t>(line_order[k])); });
 
             // Page-level majority-Latin cleanup: if >=70% of non-trivial lines on this scanned page are
             // English/Latin, re-decode stray Indic-misfired noisy lines under the "en" script mask.
@@ -1258,14 +1245,14 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 const int pi = next_page.fetch_add(1, std::memory_order_relaxed);
                 if (pi >= num_pages) break;
                 std::string img_path;
-                bool temp_png = false;
+                bool temp_image = false;
                 if (is_pdf) {
                     std::string prefix = (tdir / ("pg_" + std::to_string(pi))).string();
-                    if (!render_pdf_page_png(upload_path.string(), pi + 1, page_dpi(upload_path.string(), pi + 1, dpi), prefix, img_path)) {
+                    if (!render_pdf_page(upload_path.string(), pi + 1, page_dpi(upload_path.string(), pi + 1, dpi), prefix, img_path)) {
                         page_outs[pi].err = "failed to render page " + std::to_string(pi + 1);
                         continue;
                     }
-                    temp_png = true;
+                    temp_image = true;
                 } else {
                     img_path = upload_path.string();
                 }
@@ -1277,7 +1264,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     process_page_image(pi, img, line_workers_per_page);
                 }
                 // Free disk immediately so 1000-page books never fill /tmp
-                if (temp_png) {
+                if (temp_image) {
                     std::error_code ec;
                     fs::remove(img_path, ec);
                 }
@@ -1315,6 +1302,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             auto plinks = flow_link_order(p_boxes);
             Document pdoc = assemble_document(p_lines, plinks, 1);
             interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, page_outs[pi].width);
+            if (job->keep_furniture) add_page_furniture(pdoc, p_lines);
+            doc.page_sizes.emplace_back(page_outs[pi].width, page_outs[pi].height);
             for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
         }
         std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
@@ -1524,6 +1513,7 @@ void handle_client(int fd, ServerState* st) {
         job->model_name = model_name;
         job->model_kb = rec->model_bytes() / 1024.0;
         job->threads = st->threads;
+        job->keep_furniture = q.count("headers") && q["headers"] == "keep";
         job->t_start = std::chrono::steady_clock::now();
 
         if (is_async) {

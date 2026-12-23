@@ -94,6 +94,25 @@ int main() {
         assert(tex.find("Revenue & EURm & 81,758 & 84,186 & 82,855") != std::string::npos);
     }
 
+    // 4. Page furniture goes around the body in page order; JSON carries the page size and one box per block
+    {
+        auto line = [](const char* id, const char* role, float x0, float y0, const char* text) {
+            DocLine l;
+            l.id = id, l.role = role, l.x0 = x0, l.y0 = y0, l.x1 = x0 + 50, l.y1 = y0 + 10, l.text = text;
+            return l;
+        };
+        std::vector<DocLine> ls = {line("n", "pagenum", 300, 780, "7"), line("b", "text", 50, 100, "Body."),
+                                   line("h2", "header", 400, 20, "Right"), line("h1", "header", 50, 21, "Left")};
+        Document doc = assemble_document(ls, {}, 1);
+        assert(doc.blocks.size() == 1);
+        add_page_furniture(doc, ls);
+        doc.page_sizes.emplace_back(612.f, 792.f);
+        assert(emit_markdown(doc) == "Left\n\nRight\n\nBody.\n\n7\n\n");
+        const std::string js = emit_json(doc);
+        assert(js.find("\"page_sizes\": [[612,792]]") != std::string::npos);
+        assert(js.find("\"box\": [50,100,100,110]") != std::string::npos);
+    }
+
     std::cout << "test_parser: all assertions passed\n";
     return 0;
 }
