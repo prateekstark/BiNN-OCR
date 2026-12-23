@@ -45,4 +45,7 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// Share of the words of three or more Latin letters that are in the English lexicon; 1 when there are fewer than four.
+float english_ratio(const std::string& text);
+
 }  // namespace binnocr

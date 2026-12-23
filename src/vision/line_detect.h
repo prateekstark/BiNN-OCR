@@ -13,7 +13,7 @@ struct GrayImage {
     std::vector<uint8_t> px;  // row-major, 0 = black ink, 255 = white paper
 };
 
-// Load a PNG or binary PGM (P5) image as 8-bit grayscale.
+// Load a PNG, JPEG (turned upright by its EXIF tag) or binary PGM (P5) image as 8-bit grayscale.
 bool load_gray_image(const std::string& path, GrayImage& out, std::string* err = nullptr);
 
 // Fast projection-variance check: returns true if a scanned page is rotated 90/270 degrees (vertical text lines).

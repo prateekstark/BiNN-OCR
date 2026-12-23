@@ -11,6 +11,11 @@
 #include <cstring>
 #include <fstream>
 #include <png.h>
+#ifdef BINNOCR_JPEG
+#include <csetjmp>
+#include <cstdio>
+#include <jpeglib.h>
+#endif
 
 #include "core/parallel.h"
 
@@ -96,6 +101,75 @@ bool load_png(const std::string& path, GrayImage& out, std::string* err) {
     return true;
 }
 
+#ifdef BINNOCR_JPEG
+struct JpegError {
+    jpeg_error_mgr base;
+    std::jmp_buf jump;
+};
+
+// EXIF orientation (1 to 8) from the APP1 marker, 1 when absent.
+int exif_orientation(const JOCTET* d, unsigned n) {
+    if (n < 20 || std::memcmp(d, "Exif\0\0", 6) != 0) return 1;
+    const JOCTET* t = d + 6;
+    const unsigned len = n - 6;
+    const bool le = t[0] == 'I';
+    auto u16 = [&](unsigned o) -> unsigned { return o + 2 > len ? 0u : le ? t[o] | t[o + 1] << 8 : t[o] << 8 | t[o + 1]; };
+    auto u32 = [&](unsigned o) -> unsigned { return o + 4 > len ? 0u : le ? u16(o) | u16(o + 2) << 16 : u16(o) << 16 | u16(o + 2); };
+    const unsigned ifd = u32(4);
+    if (ifd > len) return 1;
+    const unsigned count = std::min(u16(ifd), 64u);
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned e = ifd + 2 + 12 * i;
+        if (e + 12 > len) break;
+        if (u16(e) == 0x0112) return std::clamp(static_cast<int>(u16(e + 8)), 1, 8);
+    }
+    return 1;
+}
+
+bool load_jpeg(const std::string& path, GrayImage& out, std::string* err) {
+    FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return false;
+    unsigned char sig[3] = {};
+    if (std::fread(sig, 1, 3, fp) != 3 || sig[0] != 0xFF || sig[1] != 0xD8 || sig[2] != 0xFF) { std::fclose(fp); return false; }
+    std::rewind(fp);
+    jpeg_decompress_struct c{};
+    JpegError e{};
+    c.err = jpeg_std_error(&e.base);
+    e.base.error_exit = [](j_common_ptr p) { std::longjmp(reinterpret_cast<JpegError*>(p->err)->jump, 1); };
+    e.base.output_message = [](j_common_ptr) {};
+    if (setjmp(e.jump)) {
+        jpeg_destroy_decompress(&c);
+        std::fclose(fp);
+        if (err) *err = "libjpeg decode error";
+        return false;
+    }
+    jpeg_create_decompress(&c);
+    jpeg_stdio_src(&c, fp);
+    jpeg_save_markers(&c, JPEG_APP0 + 1, 0xFFFF);
+    jpeg_read_header(&c, TRUE);
+    int turn = 1;
+    for (auto* m = c.marker_list; m; m = m->next) if (m->marker == JPEG_APP0 + 1 && turn == 1) turn = exif_orientation(m->data, m->data_length);
+    c.out_color_space = JCS_GRAYSCALE;
+    // Phone photos have far more pixels than the text needs.
+    while (std::max(c.image_width, c.image_height) / (c.scale_denom * 2) >= 2400 && c.scale_denom < 8) c.scale_denom *= 2;
+    jpeg_start_decompress(&c);
+    out.w = static_cast<int>(c.output_width);
+    out.h = static_cast<int>(c.output_height);
+    out.px.resize(static_cast<size_t>(out.w) * out.h);
+    while (c.output_scanline < c.output_height) {
+        JSAMPROW row = out.px.data() + static_cast<size_t>(c.output_scanline) * out.w;
+        jpeg_read_scanlines(&c, &row, 1);
+    }
+    jpeg_finish_decompress(&c);
+    jpeg_destroy_decompress(&c);
+    std::fclose(fp);
+    if (turn == 3 || turn == 4) out = rotate_90(rotate_90(out, true), true);
+    else if (turn == 6 || turn == 5) out = rotate_90(out, true);
+    else if (turn == 8 || turn == 7) out = rotate_90(out, false);
+    return true;
+}
+#endif
+
 float median_f(std::vector<float> v) {
     if (v.empty()) return 0.f;
     std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
@@ -107,6 +181,9 @@ float median_f(std::vector<float> v) {
 bool load_gray_image(const std::string& path, GrayImage& out, std::string* err) {
     if (path.size() >= 4 && path.substr(path.size() - 4) == ".pgm") return load_pgm(path, out, err);
     if (load_png(path, out, err)) return true;
+#ifdef BINNOCR_JPEG
+    if (load_jpeg(path, out, err)) return true;
+#endif
     return load_pgm(path, out, err);
 }
 

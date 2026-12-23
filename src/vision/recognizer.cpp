@@ -1419,4 +1419,31 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
     return res;
 }
 
+float english_ratio(const std::string& text) {
+    const EnLexModel& m = en_lex_model();
+    size_t words = 0, known = 0;
+    auto end = [&](const std::string& w) {
+        if (w.size() < 3) return;
+        ++words;
+        int32_t node = 0;
+        for (char c : w) {
+            node = c >= 'a' && c <= 'z' ? m.trie[static_cast<size_t>(node)][static_cast<size_t>(c - 'a')] : -1;
+            if (node <= 0) return;
+        }
+        known += m.is_word[static_cast<size_t>(node)] != 0;
+    };
+    std::string w;
+    for (unsigned char c : text + " ") {
+        if (c > ' ') { w.push_back(static_cast<char>(std::tolower(c))); continue; }
+        // Punctuation around a word does not count; symbols inside it make it unknown.
+        size_t a = 0, b = w.size();
+        while (a < b && std::ispunct(static_cast<unsigned char>(w[a]))) ++a;
+        while (b > a && std::ispunct(static_cast<unsigned char>(w[b - 1]))) --b;
+        if (!std::all_of(w.begin() + static_cast<long>(a), w.begin() + static_cast<long>(b), [](unsigned char q) { return std::isdigit(q) || q == '.' || q == ',' || q == '-' || q == '/'; }))
+            end(w.substr(a, b - a));
+        w.clear();
+    }
+    return words < 4 ? 1.f : static_cast<float>(known) / static_cast<float>(words);
+}
+
 }  // namespace binnocr

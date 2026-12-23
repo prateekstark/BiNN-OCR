@@ -1,5 +1,6 @@
 #include "input/pdf_bbox.h"
 
+#include <map>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -128,6 +129,7 @@ std::string clean_unicode(const std::string& s) {
     static const std::pair<const char*, const char*> kMap[] = {
         {"\xEF\xAC\x80", "ff"}, {"\xEF\xAC\x81", "fi"}, {"\xEF\xAC\x82", "fl"}, {"\xEF\xAC\x83", "ffi"}, {"\xEF\xAC\x84", "ffl"},
         {"\xEF\xAC\x85", "st"}, {"\xEF\xAC\x86", "st"}, {"\xE2\x80\xA6", "..."}, {"\xC2\xAD", "-"}, {"\xC2\xA0", " "},
+        {"\xC8\xB1", " "}, {"\xC8\xAD", "-"},  // space and hyphen of a common broken Type 1 encoding
         {"\xE2\x80\x90", "-"}, {"\xE2\x80\x8B", ""}, {"\xEF\xBB\xBF", ""}};
     bool any = false;
     for (unsigned char c : s) any = any || c >= 0x80;
@@ -243,6 +245,41 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                 for (int x = a0; x <= a1; ++x) mn = std::min(mn, x_cov[x]);
                 return a0 <= a1 && mn * 12 <= peak_cov;
             };
+
+            // Widest word gap of each justified line: its gaps are wide but even, and it ends where a normally
+            // spaced line of the same block ends. Such a line is never cut into cells.
+            std::map<int, float> justified;
+            {
+                struct Row { float x0 = 1e9f, x1 = -1e9f, lo = 1e9f, hi = 0.f; int block = -1, n = 0; };
+                std::map<int, std::vector<const WordBox*>> by_line;
+                for (const auto& w : words) if (w.line >= 0) by_line[w.line].push_back(&w);
+                std::map<int, Row> rows;
+                std::map<int, std::vector<int>> blocks;
+                for (auto& [id, ws] : by_line) {
+                    std::sort(ws.begin(), ws.end(), [](const WordBox* a, const WordBox* b) { return a->x0 < b->x0; });
+                    Row q;
+                    q.x0 = ws.front()->x0;
+                    q.x1 = ws.back()->x1;
+                    q.block = ws.front()->block;
+                    q.n = static_cast<int>(ws.size());
+                    for (size_t k = 1; k < ws.size(); ++k) {
+                        const float g = ws[k]->x0 - ws[k - 1]->x1;
+                        q.lo = std::min(q.lo, g);
+                        q.hi = std::max(q.hi, g);
+                    }
+                    rows[id] = q;
+                    blocks[q.block].push_back(id);
+                }
+                for (const auto& [id, q] : rows) {
+                    if (q.n < 3 || q.hi <= 0.6f * med_h || q.hi > 3.5f * med_h || q.lo <= 0.f || q.hi > 1.5f * q.lo + 0.15f * med_h) continue;
+                    for (int o : blocks[q.block]) {
+                        const Row& t = rows[o];
+                        if (o == id || t.n < 4 || t.hi > 0.6f * med_h || std::abs(t.x1 - q.x1) > 0.5f * med_h || std::abs(t.x0 - q.x0) > 3.f * med_h) continue;
+                        justified[id] = q.hi;
+                        break;
+                    }
+                }
+            }
 
             struct SegTok {
                 float x0, y0, x1, y1;
@@ -559,8 +596,10 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                     const bool same_pdf_line = (w.line >= 0 && w.line == seg_line[i]) &&
                                                gap > 0.72f * med_h && !gap_is_gutter(s.x1, w.x0);
                     const float rel = same_pdf_line ? typ_space : 0.f;
-                    const float max_gap = table_like_gap ? std::max(0.72f * med_h, 1.45f * rel)
-                                                         : std::max(0.95f * med_h, 1.75f * rel);
+                    float max_gap = table_like_gap ? std::max(0.72f * med_h, 1.45f * rel)
+                                                   : std::max(0.95f * med_h, 1.75f * rel);
+                    if (w.line >= 0 && w.line == seg_line[i])
+                        if (const auto j = justified.find(w.line); j != justified.end()) max_gap = std::max(max_gap, j->second + 0.05f * med_h);
                     // Different pdftotext lines and clearly more than a word space: another column.
                     const bool other_col = !legacy_math && typ_space > 0.f && w.line >= 0 && w.line != seg_line[i] && !is_math &&
                                            s.text.back() != '$' &&
