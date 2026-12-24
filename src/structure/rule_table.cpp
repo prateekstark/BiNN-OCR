@@ -6,6 +6,7 @@
 #include <cstring>
 #include <functional>
 #include <numeric>
+#include <unordered_set>
 
 namespace binnocr {
 namespace {
@@ -122,6 +123,18 @@ void append_text(std::string& dst, const std::string& t) {
 struct Cell { std::string text; int rs = 1, cs = 1; bool head = false, covered = false; };
 
 }  // namespace
+
+bool sentence_cells(const std::vector<std::vector<std::string>>& rows) {
+    static const std::unordered_set<std::string> small = {"of", "the", "and", "in", "to", "for", "is", "was", "are", "with", "that", "by", "on", "as", "or", "from", "we",
+                                                          "de", "la", "et", "les", "des", "und", "der", "die", "von", "el", "en", "los", "que", "del"};
+    size_t spread = 0;
+    for (const auto& r : rows) {
+        size_t single = 0, func = 0;
+        for (const auto& c : r) if (!c.empty()) single += word_count(c) == 1, func += small.count(c);
+        spread += single >= 6 && func >= 2;
+    }
+    return spread > 0 && spread * 4 >= rows.size();
+}
 
 bool prose_like(const std::vector<std::vector<std::string>>& rows) {
     size_t cells = 0, words = 0, nums = 0, longc = 0, nc = 0;

@@ -660,7 +660,10 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                     const bool other_col = !legacy_math && typ_space > 0.f && w.line >= 0 && w.line != seg_line[i] && !is_math &&
                                            s.text.back() != '$' &&
                                            gap > (w.block != seg_block[i] ? 1.15f * typ_space : std::max(1.9f * typ_space, 0.45f * med_h));
-                    if (!other_col && !eq_tag_separated && std::abs(wcy - scy) <= 0.45f * med_h && gap >= -0.5f * med_h && gap <= max_gap) {
+                    // pdftotext joins two columns of text with a narrow gutter into one line where their baselines agree.
+                    const bool gutter = !legacy_math && typ_space > 0.f && w.line >= 0 && w.line == seg_line[i] && !is_math && s.text.size() >= 12 &&
+                                        gap > std::max(2.5f * typ_space, 0.6f * med_h) && gap_is_gutter(s.x1, w.x0) && !justified.count(w.line);
+                    if (!other_col && !gutter && !eq_tag_separated && std::abs(wcy - scy) <= 0.45f * med_h && gap >= -0.5f * med_h && gap <= max_gap) {
                         s.x0 = std::min(s.x0, w.x0);
                         s.y0 = std::min(s.y0, w.y0);
                         s.x1 = std::max(s.x1, w.x1);
@@ -773,6 +776,7 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                 peel(false);
             }
 
+            const size_t base = pg.lines.size();
             // Convert to LineBox + DocLine with header/footer role tagging
             for (size_t i = 0; i < segs.size(); ++i) {
                 const auto& s = segs[i];
@@ -934,6 +938,25 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                         if (sw >= 12.f && sw <= 0.72f * pg.width && c1 > toks[st].c0) {
                             pg.inline_math.push_back(InlineMathSpan{i, sx0, sy0, sx1, sy1, toks[st].c0, c1});
                         }
+                    }
+                }
+            }
+            // The last line of a paragraph near the page edge is no running head or foot: it goes on from the body line above.
+            if (!legacy_math) {
+                std::vector<size_t> by(segs.size());
+                for (size_t i = 0; i < by.size(); ++i) by[i] = i;
+                std::sort(by.begin(), by.end(), [&](size_t a, size_t b) { return segs[a].y0 < segs[b].y0; });
+                for (size_t i : by) {
+                    if (pg.lines[base + i].role != "header" && pg.lines[base + i].role != "pagenum") continue;
+                    const auto& s = segs[i];
+                    const float h = s.y1 - s.y0;
+                    for (size_t j = 0; j < segs.size(); ++j) {
+                        const auto& u = segs[j];
+                        const float gap = s.y0 - u.y1, uh = u.y1 - u.y0;
+                        if (pg.lines[base + j].role != "text" || u.text.size() < 30 || std::strchr(".:!?", u.text.back())) continue;
+                        if (gap < -0.4f * h || gap > 0.5f * h || std::abs(s.x0 - u.x0) > 0.6f * h || s.x1 > u.x1 + h || std::abs(uh - h) > 0.12f * h) continue;
+                        pg.lines[base + i].role = pg.boxes[base + i].role = "text";
+                        break;
                     }
                 }
             }

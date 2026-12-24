@@ -1293,36 +1293,48 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     for (char32_t c : decode_utf8(all)) (c > 0xBF || std::isalnum(static_cast<int>(c)) ? letters : signs) += c > 32;
                     const bool noise = signs > 20 && signs * 2 > letters && !stamp && std::count(all.begin(), all.end(), '.') * 3 < static_cast<long>(signs);  // not dot leaders
                     const bool odd = !stamp && !noise && doubtful_text(all);
-                    if (!stamp && !odd && !noise) return false;
+                    // A scan with somebody else's reading behind it: ours replaces it if it has clearly more real words.
+                    const float theirs = english_ratio(all);
+                    const bool weak = !stamp && !noise && !odd && is_scanned_page(*gp) && theirs < 0.85f && letters > 400;
+                    if (!stamp && !odd && !noise && !weak) return false;
                     std::string path;
                     GrayImage img;
                     const std::string pdf = upload_path.string();
                     const bool ok = render_pdf_page(pdf, bp.page_idx + 1, page_dpi(pdf, bp.page_idx + 1, 200), (tdir / ("oc_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr);
                     if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                     if (!ok) return false;
-                    if (odd) {
+                    if (odd || weak) {
                         // Read some of the lines and compare. The text layer loses only against a clear, different reading.
                         std::vector<const DocLine*> pick;
                         for (const auto& l : bp.lines) if (l.text.size() >= 12 && l.x1 - l.x0 > 4 * (l.y1 - l.y0)) pick.push_back(&l);
                         std::stable_sort(pick.begin(), pick.end(), [](const DocLine* a, const DocLine* b) { return a->text.size() > b->text.size(); });
                         if (pick.size() < 3) return false;
-                        pick.resize(std::min<size_t>(pick.size(), 10));
+                        pick.resize(std::min<size_t>(pick.size(), weak ? 24 : 10));
                         const float sx = static_cast<float>(img.w) / bp.width, sy = static_cast<float>(img.h) / bp.height;
                         std::vector<char> differs(pick.size(), 0);
+                        std::vector<std::string> ours(pick.size());
                         parallel_for(static_cast<int>(pick.size()), n_threads, [&](int k) {
                             LineBox b;
                             b.x0 = pick[k]->x0 * sx, b.x1 = pick[k]->x1 * sx, b.y0 = pick[k]->y0 * sy, b.y1 = pick[k]->y1 * sy;
                             GrayImage cr = crop_line(img, b, 3);
                             const RecResult t = rec->recognize(cr.px.data(), cr.w, cr.h);
+                            ours[k] = t.text;
                             differs[k] = t.confidence >= (t.lang == "en" ? 0.80f : 0.70f) && t.text.size() >= 8 && (t.lang != "en" || !doubtful_text(t.text + " " + t.text)) && text_similarity(t.text, pick[k]->text) < 0.4f;
                         });
-                        if (std::count(differs.begin(), differs.end(), 1) * 2 <= static_cast<long>(pick.size())) return false;
+                        if (weak) {
+                            std::string a, b;
+                            for (size_t k = 0; k < pick.size(); ++k) a += pick[k]->text + "\n", b += ours[k] + "\n";
+                            const float ra = english_ratio(a), rb = english_ratio(b);
+                            static const float need = std::getenv("BINN_WEAK") ? std::atof(std::getenv("BINN_WEAK")) : 0.10f;
+                            if (std::getenv("BINN_WEAK")) std::fprintf(stderr, "WEAK %s layer %.2f sample %.2f ours %.2f\n", upload_path.filename().c_str(), theirs, ra, rb);
+                            if (rb < ra + need) return false;
+                        } else if (std::count(differs.begin(), differs.end(), 1) * 2 <= static_cast<long>(pick.size())) return false;
                     }
                     process_page_image(static_cast<int>(bi), img, n_threads);
                     size_t got = 0;
                     for (const auto& l : page_outs[bi].lines) got += l.confidence >= 0.6f ? l.text.size() : 0;
                     for (const auto& t : page_outs[bi].tables) for (const auto& row : t.block.table_rows) for (const auto& c : row) got += c.size();
-                    return odd || got > (noise ? chars : 2 * chars + 80);
+                    return odd || got > (noise ? chars : weak ? chars * 7 / 10 : 2 * chars + 80);
                 };
                 for (size_t bi = 0; bi < bpages.size(); ++bi) {
                     auto& bp = bpages[bi];
@@ -1399,7 +1411,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         for (auto& t : build_aligned_tables(twords, trules, bp.width, built)) built.push_back(std::move(t));
                         // On a scan, a line between two text columns looks like a table grid.
                         if (whole) std::erase_if(built, [](const BuiltTable& t) { return prose_like(t.block.table_rows); });
-                        std::erase_if(built, [](const BuiltTable& t) { return newspaper_columns(t.block.table_rows); });
+                        std::erase_if(built, [](const BuiltTable& t) { return newspaper_columns(t.block.table_rows) || sentence_cells(t.block.table_rows); });
                         for (auto& t : built) {
                             for (auto& row : t.block.table_rows) for (auto& c : row) c = rtl_line(c);
                             for (auto& row : t.block.table_cells) for (auto& c : row) c.text = rtl_line(c.text);
@@ -1416,20 +1428,23 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     auto split = extract_page_tables(rest, bp.page_idx);
                     if (gp)
                         for (size_t ti = 0; ti < split.tables.size();) {
-                            if (!prose_like(split.tables[ti].table_rows)) { ++ti; continue; }
-                            for (auto& l : split.tables[ti].lines) split.non_table.push_back(std::move(l));
-                            split.tables.erase(split.tables.begin() + static_cast<long>(ti));
-                            split.table_y0.erase(split.table_y0.begin() + static_cast<long>(ti));
-                        }
-                    if (gp)
-                        for (auto& t : split.tables) {
-                            if (t.lines.empty()) continue;
-                            float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
-                            for (const auto& l : t.lines) { x0 = std::min(x0, l.x0); y0 = std::min(y0, l.y0); x1 = std::max(x1, l.x1); y1 = std::max(y1, l.y1); }
+                            auto& t = split.tables[ti];
                             BuiltTable b;
-                            if (!build_table_region(twords, trules, x0, y0, x1, y1, b)) continue;
-                            t.table_rows = std::move(b.block.table_rows);
-                            t.table_cells = std::move(b.block.table_cells);
+                            bool text = prose_like(t.table_rows), rebuilt = false;
+                            if (!text && !t.lines.empty()) {
+                                float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+                                for (const auto& l : t.lines) { x0 = std::min(x0, l.x0); y0 = std::min(y0, l.y0); x1 = std::max(x1, l.x1); y1 = std::max(y1, l.y1); }
+                                rebuilt = build_table_region(twords, trules, x0, y0, x1, y1, b);
+                                text = sentence_cells(rebuilt ? b.block.table_rows : t.table_rows);
+                            }
+                            if (text) {
+                                for (auto& l : t.lines) split.non_table.push_back(std::move(l));
+                                split.tables.erase(split.tables.begin() + static_cast<long>(ti));
+                                split.table_y0.erase(split.table_y0.begin() + static_cast<long>(ti));
+                                continue;
+                            }
+                            if (rebuilt) t.table_rows = std::move(b.block.table_rows), t.table_cells = std::move(b.block.table_cells);
+                            ++ti;
                         }
                     for (auto& b : built) {
                         b.block.page_idx = bp.page_idx;

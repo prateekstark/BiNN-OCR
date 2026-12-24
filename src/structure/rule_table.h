@@ -16,6 +16,9 @@ struct BuiltTable {
     DocBlock block;  // role "table"; table_rows (plain grid) and table_cells (with spans)
 };
 
+// A sentence cut into one word per cell: real cells do not consist of "of" or "the" alone.
+bool sentence_cells(const std::vector<std::vector<std::string>>& rows);
+
 // Columns of running text rather than table cells?
 bool prose_like(const std::vector<std::vector<std::string>>& rows);
 
