@@ -188,7 +188,7 @@ int get_pdf_page_count(const std::string& pdf_path) {
 
 std::string extract_pdf_bbox_xml(const std::string& pdf_path, int max_pages) {
     std::string out_xml = pdf_path + ".xml";
-    std::vector<std::string> args = {"pdftotext", "-bbox-layout"};
+    std::vector<std::string> args = {"pdftotext", "-cropbox", "-bbox-layout"};
     if (max_pages > 0) {
         args.push_back("-f"); args.push_back("1");
         args.push_back("-l"); args.push_back(std::to_string(max_pages));
@@ -228,7 +228,7 @@ int page_dpi(const std::string& pdf_path, int page_num, int dpi, float max_px = 
 bool render_pdf_page(const std::string& pdf_path, int page_num, int dpi,
                          const std::string& prefix, std::string& out_path) {
     std::vector<std::string> args = {
-        "pdftoppm", "-gray", "-r", std::to_string(std::clamp(dpi, 20, 700)),
+        "pdftoppm", "-cropbox", "-gray", "-r", std::to_string(std::clamp(dpi, 20, 700)),
         "-f", std::to_string(page_num), "-l", std::to_string(page_num),
         pdf_path, prefix
     };
@@ -1230,6 +1230,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             // Exact math from glyph names and positions, spliced in as $...$ / $$...$$ words.
             auto glyph_pages = parse_glyph_dump(extract_pdf_glyphs(upload_path.string(), max_pages));
             const bool has_glyphs = !glyph_pages.empty();
+            if (has_glyphs) correct_page_frames(xml, glyph_pages);
             if (has_glyphs) rotate_sideways_pages(xml, glyph_pages);
             if (has_glyphs) xml = splice_glyph_math(xml, glyph_pages);
             auto bpages = parse_pdftotext_bbox(xml, !has_glyphs);

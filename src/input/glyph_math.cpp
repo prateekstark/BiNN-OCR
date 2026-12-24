@@ -1709,6 +1709,41 @@ std::string word_xml(float x0, float y0, float x1, float y1, const std::string& 
 }
 }  // namespace
 
+void correct_page_frames(std::string& xml, const std::vector<GlyphPage>& pages) {
+    std::string out;
+    out.reserve(xml.size());
+    size_t pos = 0;
+    for (const auto& pg : pages) {
+        const size_t ps = xml.find("<page ", pos);
+        if (ps == std::string::npos) break;
+        const size_t te = xml.find('>', ps);
+        size_t pe = xml.find("</page>", ps);
+        if (te == std::string::npos) break;
+        if (pe == std::string::npos) pe = xml.size();
+        out.append(xml, pos, ps - pos);
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "<page width=\"%.3f\" height=\"%.3f\">", pg.width, pg.height);
+        out += buf;
+        size_t cur = te + 1;
+        while (true) {
+            const size_t ws = xml.find("<word ", cur);
+            if (ws == std::string::npos || ws >= pe) break;
+            const size_t e = xml.find('>', ws);
+            size_t we = xml.find("</word>", e);
+            if (we == std::string::npos) break;
+            we += 7;
+            const float cx = 0.5f * (xml_attr(xml, ws, e, "xMin") + xml_attr(xml, ws, e, "xMax")), cy = 0.5f * (xml_attr(xml, ws, e, "yMin") + xml_attr(xml, ws, e, "yMax"));
+            const bool seen = cx > 0 && cy > 0 && cx < pg.width && cy < pg.height;
+            out.append(xml, cur, (seen ? we : ws) - cur);
+            cur = we;
+        }
+        out.append(xml, cur, pe - cur);
+        pos = pe;
+    }
+    out.append(xml, pos, std::string::npos);
+    xml = std::move(out);
+}
+
 void rotate_sideways_pages(std::string& xml, std::vector<GlyphPage>& pages) {
     size_t pos = 0;
     for (auto& pg : pages) {
