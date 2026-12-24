@@ -1163,12 +1163,20 @@ void correct_pi_fonts(std::vector<GlyphPage>& pages) {
         {"H9004", 0x394}, {"H9251", 0x3B1}, {"H9252", 0x3B2}, {"H9253", 0x3B3}, {"H9254", 0x3B4}, {"H9255", 0x3B5}, {"H9257", 0x3B7}, {"H9258", 0x3B8}, {"H9260", 0x3BA}, {"H9261", 0x3BB},
         {"H9262", 0x3BC}, {"H9263", 0x3BD}, {"H9266", 0x3C0}, {"H9267", 0x3C1}, {"H9268", 0x3C3}, {"H9270", 0x3C4}, {"H9272", 0x3C6}, {"H9273", 0x3C7}, {"H9274", 0x3C8}, {"H9275", 0x3C9}};
     for (auto& pg : pages) {
+        std::vector<char> small;
+        for (std::string f : pg.fonts) {
+            if (f.size() > 7 && f[6] == '+') f.erase(0, 7);
+            const bool sc = f.size() > 4 && (f.ends_with("SC") || f.find("SC-") != std::string::npos || f.find("-SC") != std::string::npos || f.find("SmallCap") != std::string::npos || f.find("Smallcap") != std::string::npos);
+            small.push_back(sc && f.find("NotoS") == std::string::npos && f.find("Hans") == std::string::npos);  // "SC" also stands for Simplified Chinese
+        }
         // A font whose only glyph is "six", used several times, holds the plus-minus sign.
         std::unordered_map<int, std::pair<int, int>> six;  // font: glyphs, of them "six"
         for (const auto& g : pg.glyphs) { auto& n = six[g.font]; ++n.first; n.second += g.uni == '6'; }
         for (auto& g : pg.glyphs) {
             uint32_t to = 0;
-            if (const auto it = kPi.find(g.name); it != kPi.end()) to = it->second;
+            // Small-capital fonts draw capitals but call them by the small letters.
+            if (static_cast<size_t>(g.font) < small.size() && small[static_cast<size_t>(g.font)] && g.text.size() <= 2 && ((g.uni >= 'a' && g.uni <= 'z') || (g.uni >= 0xE0 && g.uni <= 0xFE && g.uni != 0xF7))) to = g.uni - 32;
+            else if (const auto it = kPi.find(g.name); it != kPi.end()) to = it->second;
             else if (g.uni == '6' && six.size() > 1 && six[g.font].first >= 3 && six[g.font].first == six[g.font].second) to = 0xB1;
             if (!to || to == g.uni) continue;
             g.uni = to;

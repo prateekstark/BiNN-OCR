@@ -1280,7 +1280,12 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     for (const auto& im : gp->images) pic += std::max(0.f, std::min(im.x1, bp.width) - std::max(im.x0, 0.f)) * std::max(0.f, std::min(im.y1, bp.height) - std::max(im.y0, 0.f));
                     size_t chars = 0;
                     std::string all;
-                    for (const auto& l : bp.lines) { chars += l.text.size(); all += l.text + "\n"; }
+                    for (const auto& l : bp.lines) {
+                        chars += l.text.size();
+                        bool math = false;  // formulas are full of signs and say nothing about the text layer
+                        for (char c : l.text) { if (c == '$') { math = !math; continue; } if (!math) all += c; }
+                        all += '\n';
+                    }
                     const bool drawn = gp->shapes.size() > 300;  // text drawn as outlines
                     const bool stamp = ((pic > 0.5f * bp.width * bp.height && gp->hidden < 20) || drawn) && chars < 260;  // a scan with a printed-on case number
                     size_t letters = 0, signs = 0;

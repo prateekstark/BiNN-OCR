@@ -129,7 +129,7 @@ namespace {
 std::string clean_unicode(const std::string& s) {
     static const std::pair<const char*, const char*> kMap[] = {
         {"\xEF\xAC\x80", "ff"}, {"\xEF\xAC\x81", "fi"}, {"\xEF\xAC\x82", "fl"}, {"\xEF\xAC\x83", "ffi"}, {"\xEF\xAC\x84", "ffl"},
-        {"\xEF\xAC\x85", "st"}, {"\xEF\xAC\x86", "st"}, {"\xE2\x80\xA6", "..."}, {"\xC2\xAD", "-"}, {"\xC2\xA0", " "},
+        {"\xEF\xAC\x85", "st"}, {"\xEF\xAC\x86", "st"}, {"\xE2\x80\xA6", "..."}, {"\xC2\xAD", "-"}, {"\xC2\xA0", " "}, {"\xC2\xB5", "\xCE\xBC"},
         // Private-use codes: old-style digits, and the unambiguous signs of the Symbol and Wingdings fonts.
         {"\xEF\x99\x83", "0"}, {"\xEF\x99\x84", "1"}, {"\xEF\x99\x85", "2"}, {"\xEF\x99\x86", "3"}, {"\xEF\x99\x87", "4"}, {"\xEF\x99\x88", "5"}, {"\xEF\x99\x89", "6"}, {"\xEF\x99\x8A", "7"}, {"\xEF\x99\x8B", "8"}, {"\xEF\x99\x8C", "9"},
         {"\xEF\x9C\xB0", "0"}, {"\xEF\x9C\xB1", "1"}, {"\xEF\x9C\xB2", "2"}, {"\xEF\x9C\xB3", "3"}, {"\xEF\x9C\xB4", "4"}, {"\xEF\x9C\xB5", "5"}, {"\xEF\x9C\xB6", "6"}, {"\xEF\x9C\xB7", "7"}, {"\xEF\x9C\xB8", "8"}, {"\xEF\x9C\xB9", "9"},
