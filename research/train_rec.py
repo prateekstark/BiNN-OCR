@@ -112,7 +112,8 @@ def main():
     chars = k["chars"] if k else mix.chars()
     if set(chars) <= set(ws.get("chars", [])):  # keep the output layer of the warm start
         chars = ws["chars"]
-    langs = mix.src[0][0].langs
+    langs = max((s[0].langs for s in mix.src), key=len)  # English-only sets list one language
+    assert all(s[0].langs == langs[:len(s[0].langs)] for s in mix.src), "the sources number their languages differently"
     idx = {c: i + 1 for i, c in enumerate(chars)}
     missing = set(mix.chars()) - set(chars)
     assert not missing, f"characters outside the checkpoint's alphabet: {sorted(missing)[:20]}"

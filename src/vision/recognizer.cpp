@@ -644,7 +644,10 @@ std::vector<uint8_t> resize_to_32(const uint8_t* src, int w, int h, int& nw) {
 
 }  // namespace
 
+bool char_allowed_for_lang(char32_t cp, const std::string& lang);
+
 struct Recognizer::Impl {
+    std::vector<std::vector<uint8_t>> allowed;  // [n_lang][n_cls]: may this language use the output class?
     bool ok = false;
     size_t file_bytes = 0;
     std::string mixer;
@@ -895,6 +898,10 @@ bool Recognizer::load(const std::string& model_path, std::string* err) {
         } else {
             im->head_w_f32 = copy_f32(mf, "head.w");
         }
+        for (const auto& l : im->langs) {
+            auto& ok = im->allowed.emplace_back(im->n_cls, 1);
+            for (int c = 1; c < im->n_cls; ++c) ok[c] = char_allowed_for_lang(im->vocab[c - 1], l);
+        }
         im->ok = true;
         impl_ = std::move(im);
         return true;
@@ -919,6 +926,8 @@ void Recognizer::forward_logits(const uint8_t* gray, int w, std::vector<float>& 
 
 // Script-guided CTC allowance: keep ASCII/punctuation/Greek/math symbols + the predicted script's Unicode block.
 bool char_allowed_for_lang(char32_t cp, const std::string& lang) {
+    // Danda and double danda sit in the Devanagari block but end sentences in most Indic scripts.
+    if (cp == 0x0964 || cp == 0x0965) return lang != "en";
     // Latin, digits, punctuation, Greek (< 0x0900), general punctuation (0x2000..0x206F),
     // letterlike/arrows/math operators (0x2100..0x22FF)
     if (cp < 0x0900 || (cp >= 0x2000 && cp <= 0x206F) || (cp >= 0x2100 && cp <= 0x22FF)) return true;
@@ -952,26 +961,43 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
         }
         std::vector<float> logits, sc;
         impl_->forward(sub.data(), sw, logits, sc);
-        for (int l = 0; l < impl_->n_lang; ++l) sc_accum[l] += sc[l];
-
-        // Check if script head is confident (> 0.50 softmax prob) on this slice, or honor force_lang
+        const int T = static_cast<int>(logits.size()) / impl_->n_cls;
+        // The script comes from the language head and the letters together: a script pays for every frame whose best
+        // letter it does not allow. The language head alone takes short Indic words for English.
         std::string slice_lang;
         bool use_mask = false;
         if (!force_lang.empty()) {
             slice_lang = force_lang;
             use_mask = true;
+            for (int l = 0; l < impl_->n_lang; ++l) sc_accum[l] += sc[l];
         } else if (impl_->n_lang > 1 && !impl_->langs.empty()) {
-            int bl = 0;
-            for (int l = 1; l < impl_->n_lang; ++l) if (sc[l] > sc[bl]) bl = l;
+            const int nl = std::min(impl_->n_lang, static_cast<int>(impl_->langs.size()));
+            constexpr float kHead = 0.5f;  // the language head is overconfident on short words
+            const auto& ok = impl_->allowed;  // [n_lang][n_cls]
+            std::vector<float> score(nl);
+            for (int l = 0; l < nl; ++l) score[l] = kHead * sc[l];
+            for (int t = 0; t < T; ++t) {
+                // Only classes near the top matter: frames whose best letter is allowed everywhere cost nothing.
+                const float* lp = logits.data() + static_cast<size_t>(t) * impl_->n_cls;
+                const int top = static_cast<int>(std::max_element(lp, lp + impl_->n_cls) - lp);
+                for (int l = 0; l < nl; ++l) {
+                    if (ok[l][top]) continue;
+                    float mine = lp[0];
+                    for (int c = 1; c < impl_->n_cls; ++c)
+                        if (ok[l][c] && lp[c] > mine) mine = lp[c];
+                    score[l] -= lp[top] - mine;
+                }
+            }
+            const int bl = static_cast<int>(std::max_element(score.begin(), score.end()) - score.begin());
             float z = 0.f;
-            for (int l = 0; l < impl_->n_lang; ++l) z += std::exp(sc[l] - sc[bl]);
-            if (1.0f / z > 0.50f && bl < static_cast<int>(impl_->langs.size())) {
+            for (int l = 0; l < nl; ++l) z += std::exp(score[l] - score[bl]);
+            for (int l = 0; l < nl; ++l) sc_accum[l] += score[l];
+            if (1.0f / z > 0.50f) {
                 slice_lang = impl_->langs[bl];
                 use_mask = true;
             }
         }
 
-        const int T = static_cast<int>(logits.size()) / impl_->n_cls;
         struct Emit { char32_t cp; int t; float max_v; };
         auto build_allowed = [&](bool mask, const std::string& lang) -> std::vector<uint8_t> {
             std::vector<uint8_t> ok(impl_->n_cls, 1);
