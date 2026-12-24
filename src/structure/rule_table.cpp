@@ -592,9 +592,17 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
         full += k;
         multi += k >= 2;
     }
-    if (multi < 2 || multi * 10 < nr * 4 || (!lattice && full * 10 < nr * nc * 3)) return false;
+    // One label per group of rows: every row fills the last column, and the labels fill the first.
+    size_t last = 0;
+    for (size_t r = 0; r < nr; ++r) last += !g[r][nc - 1].text.empty();
+    const bool grouped = nc == 2 && multi >= 3 && last * 10 >= nr * 8;
+    if (multi < 2 || (multi * 10 < nr * 4 && !grouped) || (!lattice && full * 10 < nr * nc * 3)) return false;
 
-    if (!lattice) {
+    // Rows set apart by rules across the whole width are cells even when they hold sentences.
+    size_t across = 0;
+    for (float y = -1e9f; const auto& q : H)
+        if (q.y0 > y + 0.8f * h && q.y0 > Y0 + 0.5f * h && q.y1 < Y1 - 0.5f * h && q.x1 - q.x0 > 0.85f * (X1 - X0)) { ++across; y = q.y0; }
+    if (!lattice && !(across >= 3 && multi == nr && nr <= across + 2)) {
         // Columns of running text line up as well; real cells are short or numeric.
         std::vector<std::vector<std::string>> lt(lines.size(), std::vector<std::string>(nc));
         for (size_t li = 0; li < lines.size(); ++li) for (const auto& c : lc[li]) append_text(lt[li][c.a], c.text);
@@ -659,7 +667,34 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
     const float fill = static_cast<float>(full) / static_cast<float>(cells), rows = static_cast<float>(dense) / static_cast<float>(R.size());
     const float num = static_cast<float>(nums) / static_cast<float>(full), per = static_cast<float>(wordsn) / static_cast<float>(full);
     const bool mixed = static_cast<float>(odd) > 0.10f * static_cast<float>(hs.size()), text = pairs && runs_on * 4 >= pairs;
-    if (ruled) return 1 + (num >= 0.3f) + (rows >= 0.75f) + (fill >= 0.75f) - text - mixed - (fill < 0.5f) - (rows < 0.35f) - (per > 4.5f);
+    // Rules as wide as the table, and columns ruled from top to bottom, are drawn for tables on purpose.
+    // They are often drawn cell by cell, so pieces at one position count together.
+    auto drawn_through = [&](bool hor) {
+        std::vector<std::pair<float, std::pair<float, float>>> seg;  // position, extent
+        const float lo = hor ? t.x0 : t.y0, hi = hor ? t.x1 : t.y1, a0 = (hor ? t.y0 : t.x0) - 6, a1 = (hor ? t.y1 : t.x1) + 6;
+        for (const auto& q : rules) {
+            if (horizontal(q) != hor) continue;
+            const float at = hor ? 0.5f * (q.y0 + q.y1) : 0.5f * (q.x0 + q.x1), u = hor ? q.x0 : q.y0, v = hor ? q.x1 : q.y1;
+            if (at < a0 || at > a1 || v < lo || u > hi || v - u > 1.15f * (hi - lo) + 8) continue;
+            seg.push_back({at, {std::max(u, lo), std::min(v, hi)}});
+        }
+        std::sort(seg.begin(), seg.end());
+        int n = 0;
+        for (size_t i = 0; i < seg.size();) {
+            size_t j = i;
+            std::vector<std::pair<float, float>> e;
+            while (j < seg.size() && seg[j].first - seg[i].first < 3.f) e.push_back(seg[j++].second);
+            std::sort(e.begin(), e.end());
+            float cover = 0, end = lo;
+            for (const auto& [u, v] : e) { cover += std::max(0.f, v - std::max(u, end)); end = std::max(end, v); }
+            n += cover > 0.88f * (hi - lo);
+            i = j;
+        }
+        return n;
+    };
+    const int full_h = drawn_through(true), full_v = drawn_through(false);
+    const int drawn = (full_h >= 3) + (full_h >= 3 && full_v >= 3);
+    if (ruled) return drawn + 1 + (num >= 0.3f) + (rows >= 0.75f) + (fill >= 0.75f) - text - mixed - (fill < 0.5f) - (rows < 0.35f) - (per > 4.5f);
     return (lines >= 3) + (num >= 0.25f) + (num >= 0.45f) + (fill >= 0.9f && rows >= 0.9f) - text - mixed - (per > 3.5f) - (fill < 0.6f);
 }
 
