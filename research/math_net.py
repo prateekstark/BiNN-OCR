@@ -8,7 +8,10 @@ Architecture:
 import math, os, sys
 import torch, torch.nn as nn, torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from bitorch_backend import STEBinaryConv2d, STEBinaryLinear
+try:
+    from bitorch_backend import STEBinaryConv2d, STEBinaryLinear
+except Exception:  # BiTorch is not installed: same layers in plain PyTorch
+    from ste_layers import STEBinaryConv2d, STEBinaryLinear
 from model import Int8Conv2d, Int8Linear
 
 
