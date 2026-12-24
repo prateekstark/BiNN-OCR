@@ -127,12 +127,14 @@ def main():
     net = model.Rec(c, len(chars) + 1, len(langs)).to(dev)
     opts, _ = make(net, "adam", a.lr, a.lr_latent)
     base = [[g["lr"] for g in o.param_groups] for o in opts]
-    step, seen, run, best = 0, 0, None, 9.0
+    step, seen, run, best, seen0 = 0, 0, None, 9.0, 0
     if k:
         net.load_state_dict(k["net"])
-        for o, s in zip(opts, k["opts"]):
+        for o, s in zip(opts, k.get("opts", [])):
             o.load_state_dict(s)
         step, seen, run, best = k["step"], k["seen"], k["run"], k["best"]
+        if "opts" not in k:  # weights copied by colab_watch.sh: warm the optimizers up again
+            seen0 = seen
         print(f"resumed: step {step}, {seen / 1e6:.2f}M of {a.total / 1e6:.1f}M lines", flush=True)
     elif a.warm_start:
         old, new = ws["net"], net.state_dict()
@@ -224,7 +226,7 @@ def main():
     for x, w, y, yl, lg, name, rng in prefetch(step):
         if seen >= a.total:
             break
-        f = min(1.0, (seen + a.bs) / (300 * a.bs + 8000)) * 0.5 * (1 + math.cos(math.pi * min(1.0, seen / a.total))) + 1e-3
+        f = min(1.0, (seen - seen0 + a.bs) / (300 * a.bs + 8000)) * 0.5 * (1 + math.cos(math.pi * min(1.0, seen / a.total))) + 1e-3
         for o, b in zip(opts, base):
             for g, l in zip(o.param_groups, b):
                 g["lr"] = l * f
