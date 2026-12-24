@@ -432,6 +432,38 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
     ++nr;
     if (nr < 2) return false;
 
+    // --- rows that go on in the next one: a word broken at its hyphen, a list that ends in a comma, or units under headings
+    for (size_t r = 0; r + 1 < nr; ++r) {
+        std::vector<std::string> up(nc), lo(nc);
+        float bottom = -1e9f, top = 1e9f;
+        bool spans = false;
+        size_t end = 0;
+        for (size_t li = 0; li < lines.size(); ++li) {
+            if (row_of[li] != r && row_of[li] != r + 1) continue;
+            if (row_of[li] == r) bottom = std::max(bottom, lines[li].y1), end = li;
+            else top = std::min(top, lines[li].y0);
+            for (const auto& c : lc[li]) { spans = spans || c.a != c.b; append_text(row_of[li] == r ? up[c.a] : lo[c.a], c.text); }
+        }
+        if (spans || top - bottom > 0.6f * h) continue;
+        bool ok = true, any = false, broken = false, list = false, units = true;
+        for (size_t c = 0; c < nc; ++c) {
+            ok = ok && !ruled_between(end, c);
+            if (lo[c].empty()) continue;
+            any = true;
+            if (up[c].empty() || numeric(lo[c])) { ok = false; break; }
+            const char e = up[c].back();
+            const unsigned char f = static_cast<unsigned char>(lo[c][0]);
+            broken = broken || (e == '-' && up[c].size() > 3 && std::islower(f));
+            list = list || ((e == ',' || e == ';') && std::isalpha(f));
+            units = units && f == '(' && lo[c].back() == ')' && lo[c].size() <= 12 && !numeric(up[c]) && std::none_of(lo[c].begin(), lo[c].end(), [](unsigned char x) { return std::isdigit(x); });
+        }
+        if (!ok || !any || !(broken || list || (units && r < 3))) continue;
+        for (auto& x : row_of) if (x > r) --x;
+        --nr;
+        --r;  // the joined row may go on further (unsigned wrap-around is undone by the loop's ++r)
+    }
+    if (nr < 2) return false;
+
     // --- header rows
     std::vector<float> ry0(nr, 1e9f), ry1(nr, -1e9f);
     std::vector<size_t> last_line(nr, 0);

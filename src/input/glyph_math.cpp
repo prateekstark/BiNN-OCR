@@ -1154,6 +1154,31 @@ bool is_prose_word(const El& e) {
 
 }  // namespace
 
+namespace {
+// Pi fonts of many journals: the PDF maps their signs to unrelated letters, but the glyph names ("H11006") are fixed.
+void correct_pi_fonts(std::vector<GlyphPage>& pages) {
+    static const std::unordered_map<std::string, uint32_t> kPi = {
+        {"H20849", '('}, {"H20850", ')'}, {"H20851", '{'}, {"H20852", '}'}, {"H20853", '['}, {"H20854", ']'}, {"H11001", '+'}, {"H11002", 0x2212}, {"H11003", 0xD7}, {"H11005", '='},
+        {"H11006", 0xB1}, {"H11007", 0x2213}, {"H11008", 0x2248}, {"H11011", 0x223C}, {"H11021", '<'}, {"H11022", '>'}, {"H11032", 0x2032}, {"H11349", 0x2264}, {"H11350", 0x2265},
+        {"H9004", 0x394}, {"H9251", 0x3B1}, {"H9252", 0x3B2}, {"H9253", 0x3B3}, {"H9254", 0x3B4}, {"H9255", 0x3B5}, {"H9257", 0x3B7}, {"H9258", 0x3B8}, {"H9260", 0x3BA}, {"H9261", 0x3BB},
+        {"H9262", 0x3BC}, {"H9263", 0x3BD}, {"H9266", 0x3C0}, {"H9267", 0x3C1}, {"H9268", 0x3C3}, {"H9270", 0x3C4}, {"H9272", 0x3C6}, {"H9273", 0x3C7}, {"H9274", 0x3C8}, {"H9275", 0x3C9}};
+    for (auto& pg : pages) {
+        // A font whose only glyph is "six", used several times, holds the plus-minus sign.
+        std::unordered_map<int, std::pair<int, int>> six;  // font: glyphs, of them "six"
+        for (const auto& g : pg.glyphs) { auto& n = six[g.font]; ++n.first; n.second += g.uni == '6'; }
+        for (auto& g : pg.glyphs) {
+            uint32_t to = 0;
+            if (const auto it = kPi.find(g.name); it != kPi.end()) to = it->second;
+            else if (g.uni == '6' && six.size() > 1 && six[g.font].first >= 3 && six[g.font].first == six[g.font].second) to = 0xB1;
+            if (!to || to == g.uni) continue;
+            g.uni = to;
+            g.text = utf8(to);
+            g.flags |= 2;
+        }
+    }
+}
+}  // namespace
+
 std::vector<GlyphPage> parse_glyph_dump(const std::string& d) {
     std::vector<GlyphPage> pages;
     std::map<int, std::string> fonts;
@@ -1218,6 +1243,7 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& d) {
         p.fonts.resize(static_cast<size_t>(nf));
         for (auto& [i, n] : fonts) p.fonts[static_cast<size_t>(i)] = n;
     }
+    correct_pi_fonts(pages);
     return pages;
 }
 
@@ -1736,7 +1762,8 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
         const auto spans = extract_glyph_math(pg);
         // A few sideways words on an upright page are margin stamps ("arXiv:...", "Downloaded from ...").
         const bool drop_rotated = !pg.rotated.empty() && pg.rotated.size() * 5 < pg.glyphs.size() + pg.hidden;
-        if (spans.empty() && !drop_rotated) { out.append(xml, pos, pe - pos); pos = pe; continue; }
+        const bool fixed = std::any_of(pg.glyphs.begin(), pg.glyphs.end(), [](const PdfGlyph& q) { return q.flags & 2; });
+        if (spans.empty() && !drop_rotated && !fixed) { out.append(xml, pos, pe - pos); pos = pe; continue; }
         std::vector<int> owner(pg.glyphs.size(), -1);
         for (size_t s = 0; s < spans.size(); ++s) for (int g : spans[s].glyphs) owner[static_cast<size_t>(g)] = static_cast<int>(s);
         std::vector<bool> emitted(spans.size(), false);
@@ -1764,7 +1791,7 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
                 const float cx = q.x + 0.5f * q.adv;
                 if (cx < x0 - 0.1f || cx > x1 + 0.1f || q.base < y0 || q.base - 0.3f * q.size > y1) continue;
                 in.push_back(static_cast<int>(g));
-                hit = hit || owner[g] >= 0;
+                hit = hit || owner[g] >= 0 || (q.flags & 2);
             }
             out.append(xml, cur, ws - cur);
             bool sideways = false;
