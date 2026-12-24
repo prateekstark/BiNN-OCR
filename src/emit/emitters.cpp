@@ -123,6 +123,27 @@ bool continues(const DocLine& a, const DocLine& b) {
     const bool next_column = b.y0 < a.y0 && b.x0 > a.x1 - 0.5f * h;
     return below || next_column;
 }
+
+bool one_heading(const DocLine& a, const DocLine& b) {
+    if (a.page_idx != b.page_idx) return false;
+    const std::string s = styles_removed(a.text), t = styles_removed(b.text);
+    if (s.size() < 3 || t.size() < 3 || std::strchr(".:;!?", s.back()) || std::isdigit(static_cast<unsigned char>(t[0]))) return false;
+    const float ha = std::max(1.f, a.y1 - a.y0), hb = std::max(1.f, b.y1 - b.y0), h = std::max(ha, hb), gap = b.y0 - a.y1;
+    if (std::min(ha, hb) < 0.85f * h || (a.size > 0.f && b.size > 0.f && std::abs(a.size - b.size) > 0.6f)) return false;
+    if (b.y0 < a.y0 + 0.5f * ha || gap > 0.6f * h) return false;
+    const bool aligned = std::abs(a.x0 - b.x0) < 0.6f * h || std::abs(a.x0 + a.x1 - b.x0 - b.x1) < 1.2f * h;
+    if (!aligned) return false;
+    auto capitals = [](const std::string& x) {
+        int up = 0;
+        for (unsigned char c : x) { if (std::islower(c)) return false; up += std::isupper(c) != 0; }
+        return up >= 5;
+    };
+    if (capitals(s) && capitals(t)) return true;
+    if (std::islower(static_cast<unsigned char>(t[0]))) return true;
+    static const char* open_end[] = {" of", " the", " and", " for", " in", " to", " a", " an", " on", " with", " de", " la", " et", " und", ",", " -"};
+    for (const char* e : open_end) if (const size_t n = std::strlen(e); s.size() > n && s.compare(s.size() - n, n, e) == 0) return true;
+    return false;
+}
 }  // namespace
 
 Document assemble_document(const std::vector<DocLine>& lines, const std::vector<FlowLink>& links,
@@ -193,6 +214,13 @@ Document assemble_document(const std::vector<DocLine>& lines, const std::vector<
             const bool caption = t.rfind("Table", 0) == 0 || t.rfind("Fig", 0) == 0;
             if (words <= 14 && t.size() >= 4 && !caption && !std::strchr(".,;", t.back()) && std::any_of(t.begin(), t.end(), [](unsigned char c) { return std::isalpha(c) || c >= 0x80; })) b.role = "heading";
         }
+    // Bold lines that make up one heading: set tight, and either all in capitals or clearly not finished.
+    for (size_t i = 0; i + 1 < doc.blocks.size();) {
+        auto &a = doc.blocks[i], &b = doc.blocks[i + 1];
+        if (a.role != "heading" || b.role != "heading" || a.lines.empty() || b.lines.empty() || a.lines.size() + b.lines.size() > 4 || !one_heading(a.lines.back(), b.lines.front())) { ++i; continue; }
+        for (auto& l : b.lines) a.lines.push_back(std::move(l));
+        doc.blocks.erase(doc.blocks.begin() + static_cast<long>(i) + 1);
+    }
     return doc;
 }
 

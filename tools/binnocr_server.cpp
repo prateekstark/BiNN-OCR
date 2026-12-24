@@ -1325,9 +1325,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             std::string a, b;
                             for (size_t k = 0; k < pick.size(); ++k) a += pick[k]->text + "\n", b += ours[k] + "\n";
                             const float ra = english_ratio(a), rb = english_ratio(b);
-                            static const float need = std::getenv("BINN_WEAK") ? std::atof(std::getenv("BINN_WEAK")) : 0.10f;
-                            if (std::getenv("BINN_WEAK")) std::fprintf(stderr, "WEAK %s layer %.2f sample %.2f ours %.2f\n", upload_path.filename().c_str(), theirs, ra, rb);
-                            if (rb < ra + need) return false;
+                            if (rb < ra + 0.10f) return false;
                         } else if (std::count(differs.begin(), differs.end(), 1) * 2 <= static_cast<long>(pick.size())) return false;
                     }
                     process_page_image(static_cast<int>(bi), img, n_threads);
