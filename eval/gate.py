@@ -38,7 +38,7 @@ class Server:
             port = s.getsockname()[1]
         self.log = open(os.path.join(self.dir, "log"), "w")
         self.p = subprocess.Popen([os.path.join(self.dir, "binnocr-server"), "--port", str(port), "--models-dir",
-                                   os.path.join(ROOT, "models"), "--web-dir", os.path.join(ROOT, "web")],
+                                   os.environ.get("BINN_MODELS", os.path.join(ROOT, "models")), "--web-dir", os.path.join(ROOT, "web")],
                                   stdout=self.log, stderr=self.log)
         bench_olmocr.BINN_URL = f"http://127.0.0.1:{port}/api/parse"
         for _ in range(100):

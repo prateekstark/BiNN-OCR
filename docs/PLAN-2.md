@@ -239,3 +239,14 @@ Scores are on the olmOCR-bench dev split unless noted. "Before" is the release a
 
 ParseBench-2 has no dev split. Table and layout rules were tuned on half of its pages (even MD5 of the page name) and
 checked on the other half; both halves gained alike (layout +6.1 and +3.7).
+
+**Update, 24 December, afternoon**
+- The Colab Pro account (200 units, cap 100) is used through the `colab` command. The larger recognizer now trains there on a T4
+  (2.2 units per hour) for 16 million lines, with 500,000 new English lines: public-domain prose, print and typewriter fonts, half
+  of them small, with the scan-damage model of the math trainer (`research/prepare_print_lines.py`).
+- After 1.5 million of the 16 million lines it already gives, on dev: tables 74.7, tiny text 83.0, multi-column 71.3, old scans 19.0,
+  and a Mozhi mean of 94.5 (Tamil 97.6, Malayalam 98.6).
+- The desktop app was closed three times by the kernel because memory ran out. The ParseBench scorer starts 8 processes of 1.5 GB;
+  `eval/parsebench_provider.py` now limits them. The server returns memory after each job, and long runs have a memory limit.
+- PDF pages are now read in one frame, the visible (cropped, rotated) page. Before, formulas and text could be shifted against each
+  other on cropped pages, and text outside the visible page was included.
