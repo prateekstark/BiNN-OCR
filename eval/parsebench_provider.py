@@ -60,9 +60,12 @@ def main():
     ap.add_argument("--system", default="binnocr", choices=["binnocr", "liteparse_ocria_nano"])
     ap.add_argument("--build", default=str(root / "build"))
     ap.add_argument("--jobs", type=int, default=3)
+    ap.add_argument("--score-jobs", type=int, default=2, help="scorer processes, up to 1.5 GB each")
     ap.add_argument("--force", action="store_true", help="parse again even when results exist")
     ap.add_argument("--score-only", action="store_true")
     a = ap.parse_args()
+    # The scorer starts one process per CPU, up to 8, and each needs up to 1.5 GB: with 16 GB of memory that kills other programs.
+    os.cpu_count = lambda: a.score_jobs
     server = None
     if a.system == "binnocr" and not a.score_only:
         with socket.socket() as s:
