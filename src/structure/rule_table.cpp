@@ -311,8 +311,10 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
     // closing brackets to the numbers on its left.
     if (!cuts.empty() && cuts.size() <= 60) {
         std::vector<int> cur(cuts.size() + 1, 0), pct(cuts.size() + 1, 0), oth(cuts.size() + 1, 0);
+        bool body = false;  // headings end where the first sign stands
         for (const auto& l : lines) {
-            if (l.cy() < head_y) continue;
+            for (int w : l.w) { const std::string& t = words[static_cast<size_t>(w)].text; body = body || t == "$" || t == "%" || t == "\xE2\x82\xAC" || t == "\xC2\xA3" || t == ")"; }
+            if (l.cy() < head_y || !body) continue;
             for (int w : l.w) {
                 const auto& q = words[static_cast<size_t>(w)];
                 const size_t c = static_cast<size_t>(std::upper_bound(cuts.begin(), cuts.end(), 0.5f * (q.x0 + q.x1)) - cuts.begin());
@@ -1031,6 +1033,29 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             if (cx > n.x0 && cx < n.x1 && cy > n.y0 && cy < n.y1) { out.erase(out.begin() + static_cast<long>(k)); if (k < i) --i; }
         }
     }
+    // D. Where rules only stand between rows, the first row lies above the first rule.
+    for (auto& t : out)
+        for (int step = 0; step < 3; ++step) {
+            std::vector<int> ids;
+            for (size_t k = 0; k < words.size(); ++k) {
+                const auto& w = words[k];
+                const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
+                if (cx > t.x0 - 2 && cx < t.x1 + 2 && cy < t.y0 && cy > t.y0 - 2.4f * h) ids.push_back(static_cast<int>(k));
+            }
+            if (ids.empty()) break;
+            const auto la = text_lines(words, ids, h);
+            const Line& a = la.back();
+            size_t nc = 0;
+            for (const auto& r : t.block.table_rows) nc = std::max(nc, r.size());
+            if (wide_cells(a, h) < 2 || a.segs.size() > nc + 1 || a.w.size() > nc * 6 || a.segs.back().x1 < t.x1 - 4 * h || (nc == 2 && a.segs.front().x0 > t.x0 + 3 * h)) break;
+            if (std::any_of(out.begin(), out.end(), [&](const BuiltTable& o) { return &o != &t && a.cy() > o.y0 && a.cy() < o.y1 && t.x0 < o.x1 && t.x1 > o.x0; })) break;
+            BuiltTable u;
+            if (!build_table_region(words, rules, t.x0, a.y0 - 1, t.x1, t.y1, u)) break;
+            size_t un = 0;
+            for (const auto& r : u.block.table_rows) un = std::max(un, r.size());
+            if (un != nc || u.block.table_rows.size() <= t.block.table_rows.size()) break;
+            t = std::move(u);
+        }
     std::sort(out.begin(), out.end(), [](const BuiltTable& a, const BuiltTable& b) { return a.y0 < b.y0; });
     std::erase_if(out, [&](const BuiltTable& t) { return table_evidence(t, words, rules, true) < 1; });
     return out;
