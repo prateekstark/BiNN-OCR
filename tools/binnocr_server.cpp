@@ -1336,7 +1336,15 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     const GlyphPage* gp = nullptr;
                     for (const auto& g : glyph_pages) if (g.page_idx == bp.page_idx) gp = &g;
                     if (gp) {
-                        for (const auto& w : bp.words) twords.push_back({w.x0, w.y0, w.x1, w.y1, w.text});
+                        for (const auto& w : bp.words) {
+                            // Dot leaders guide the eye from a label to its number and are not part of either.
+                            const size_t n = w.text.find_last_not_of('.') + 1, dots = w.text.size() - n;
+                            if (dots >= 4 || (n == 0 && dots >= 3)) {
+                                if (n) twords.push_back({w.x0, w.y0, w.x0 + (w.x1 - w.x0) * static_cast<float>(n) / (static_cast<float>(n) + 0.5f * static_cast<float>(dots)), w.y1, w.text.substr(0, n)});
+                                continue;
+                            }
+                            twords.push_back({w.x0, w.y0, w.x1, w.y1, w.text});
+                        }
                         for (const auto& q : gp->rules) trules.push_back({q.x0, q.y0, q.x1, q.y1});
                         // Lines and tables that exist only as pixels: scans with a text layer, and embedded pictures.
                         const bool whole = is_scanned_page(*gp);
