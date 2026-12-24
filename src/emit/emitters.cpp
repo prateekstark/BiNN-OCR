@@ -695,7 +695,31 @@ std::string escape_json(std::string_view s) {
 }
 }  // namespace
 
-std::string emit_json(const Document& doc) {
+std::string emit_json(const Document& whole) {
+    // A paragraph that goes on in the next column has one region per column; the later ones are marked as continued.
+    Document doc;
+    doc.num_pages = whole.num_pages;
+    doc.page_sizes = whole.page_sizes;
+    std::vector<char> continued;
+    for (const auto& b : whole.blocks) {
+        DocBlock part = b;
+        part.lines.clear();
+        bool later = false;
+        for (const auto& l : b.lines) {
+            if (!part.lines.empty()) {
+                const auto& p = part.lines.back();
+                if (l.page_idx != p.page_idx || l.y1 < p.y0 - 0.5f * (p.y1 - p.y0)) {
+                    doc.blocks.push_back(part);
+                    continued.push_back(later);
+                    part.lines.clear();
+                    later = true;
+                }
+            }
+            part.lines.push_back(l);
+        }
+        doc.blocks.push_back(std::move(part));
+        continued.push_back(later);
+    }
     std::ostringstream os;
     os << "{\n  \"num_pages\": " << doc.num_pages << ",\n  \"page_sizes\": [";
     for (size_t i = 0; i < doc.page_sizes.size(); ++i)
@@ -706,6 +730,7 @@ std::string emit_json(const Document& doc) {
         os << "    {\n"
            << "      \"role\": \"" << escape_json(b.role) << "\",\n"
            << "      \"page\": " << b.page_idx << ",\n"
+           << (continued[bi] ? "      \"continued\": true,\n" : "")
            << "      \"text\": \"" << escape_json(styles_removed(b.joined_text())) << "\",\n";
         float x0 = b.x0, y0 = b.y0, x1 = b.x1, y1 = b.y1;
         if (x1 <= x0 && !b.lines.empty()) {

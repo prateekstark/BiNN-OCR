@@ -13,7 +13,7 @@ int font_style(std::string n) {
     if (const size_t p = n.find('+'); p == 6) n.erase(0, 7);  // subset tag
     auto has = [&](const char* s) { return n.find(s) != std::string::npos; };
     int s = 0;
-    if (has("bold") || has("black") || has("heavy") || has("demi") || has("cmbx") || has("sfbx") || (n.size() > 3 && (n.ends_with("-bd") || n.ends_with(".b") || n.ends_with("-b")))) s |= kBold;
+    if (has("bold") || has("black") || has("heavy") || has("demi") || has("cmbx") || has("sfbx") || (n.size() > 3 && (n.ends_with("-bd") || n.ends_with("-hv") || n.ends_with("-blk") || n.ends_with("-sb") || n.ends_with(".b") || n.ends_with("-b")))) s |= kBold;
     if (has("italic") || has("oblique") || has("cmti") || has("slanted") || n.ends_with("-it") || n.ends_with(".i") || n.ends_with("-i")) s |= kItalic;
     return s;
 }
