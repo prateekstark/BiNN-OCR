@@ -1056,6 +1056,30 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             if (un != nc || u.block.table_rows.size() <= t.block.table_rows.size()) break;
             t = std::move(u);
         }
+    // Totals often stand below the last rule.
+    for (auto& t : out)
+        for (int step = 0; step < 4; ++step) {
+            std::vector<int> ids;
+            for (size_t k = 0; k < words.size(); ++k) {
+                const auto& w = words[k];
+                const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
+                if (cx > t.x0 - 2 && cx < t.x1 + 2 && cy > t.y1 && cy < t.y1 + 1.7f * h) ids.push_back(static_cast<int>(k));
+            }
+            if (ids.empty()) break;
+            const auto lb = text_lines(words, ids, h);
+            const Line& a = lb.front();
+            size_t nc = 0, nums = 0;
+            for (const auto& r : t.block.table_rows) nc = std::max(nc, r.size());
+            for (const auto& g : a.segs) nums += numeric(words[static_cast<size_t>(g.w.back())].text);
+            if (nc < 3 || a.segs.size() * 10 < nc * 7 || a.segs.size() > nc + 1 || nums * 10 < a.segs.size() * 6 || a.segs.back().x1 < t.x1 - 3 * h) break;
+            if (std::any_of(out.begin(), out.end(), [&](const BuiltTable& o) { return &o != &t && a.cy() > o.y0 && a.cy() < o.y1 && t.x0 < o.x1 && t.x1 > o.x0; })) break;
+            BuiltTable u;
+            if (!build_table_region(words, rules, t.x0, t.y0, t.x1, a.y1 + 1, u)) break;
+            size_t un = 0;
+            for (const auto& r : u.block.table_rows) un = std::max(un, r.size());
+            if (un != nc || u.block.table_rows.size() <= t.block.table_rows.size()) break;
+            t = std::move(u);
+        }
     std::sort(out.begin(), out.end(), [](const BuiltTable& a, const BuiltTable& b) { return a.y0 < b.y0; });
     std::erase_if(out, [&](const BuiltTable& t) { return table_evidence(t, words, rules, true) < 1; });
     return out;
