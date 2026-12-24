@@ -1278,9 +1278,13 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     size_t chars = 0;
                     std::string all;
                     for (const auto& l : bp.lines) { chars += l.text.size(); all += l.text + "\n"; }
-                    const bool stamp = pic > 0.5f * bp.width * bp.height && gp->hidden < 20 && chars < 260;  // a scan with a printed-on case number
-                    const bool odd = !stamp && doubtful_text(all);
-                    if (!stamp && !odd) return false;
+                    const bool drawn = gp->shapes.size() > 300;  // text drawn as outlines
+                    const bool stamp = ((pic > 0.5f * bp.width * bp.height && gp->hidden < 20) || drawn) && chars < 260;  // a scan with a printed-on case number
+                    size_t letters = 0, signs = 0;
+                    for (char32_t c : decode_utf8(all)) (c > 0xBF || std::isalnum(static_cast<int>(c)) ? letters : signs) += c > 32;
+                    const bool noise = signs > 20 && signs * 2 > letters && !stamp && std::count(all.begin(), all.end(), '.') * 3 < static_cast<long>(signs);  // not dot leaders
+                    const bool odd = !stamp && !noise && doubtful_text(all);
+                    if (!stamp && !odd && !noise) return false;
                     std::string path;
                     GrayImage img;
                     const std::string pdf = upload_path.string();
@@ -1309,7 +1313,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     size_t got = 0;
                     for (const auto& l : page_outs[bi].lines) got += l.confidence >= 0.6f ? l.text.size() : 0;
                     for (const auto& t : page_outs[bi].tables) for (const auto& row : t.block.table_rows) for (const auto& c : row) got += c.size();
-                    return odd || got > 2 * chars + 80;
+                    return odd || got > (noise ? chars : 2 * chars + 80);
                 };
                 for (size_t bi = 0; bi < bpages.size(); ++bi) {
                     auto& bp = bpages[bi];
@@ -1379,6 +1383,10 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         // On a scan, a line between two text columns looks like a table grid.
                         if (whole) std::erase_if(built, [](const BuiltTable& t) { return prose_like(t.block.table_rows); });
                         std::erase_if(built, [](const BuiltTable& t) { return newspaper_columns(t.block.table_rows); });
+                        for (auto& t : built) {
+                            for (auto& row : t.block.table_rows) for (auto& c : row) c = rtl_line(c);
+                            for (auto& row : t.block.table_cells) for (auto& c : row) c.text = rtl_line(c.text);
+                        }
                         auto inside = [&](const DocLine& l) {
                             const float cx = 0.5f * (l.x0 + l.x1), cy = 0.5f * (l.y0 + l.y1);
                             for (const auto& t : built) if (cx > t.x0 - 2 && cx < t.x1 + 2 && cy > t.y0 - 1 && cy < t.y1 + 1) return true;

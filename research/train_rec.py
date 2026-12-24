@@ -108,7 +108,10 @@ def main():
     k = torch.load(last, map_location="cpu", weights_only=False) if os.path.exists(last) else None
 
     mix = Mix(a.sources)
+    ws = torch.load(a.warm_start, map_location="cpu", weights_only=False) if a.warm_start and not k else {}
     chars = k["chars"] if k else mix.chars()
+    if set(chars) <= set(ws.get("chars", [])):  # keep the output layer of the warm start
+        chars = ws["chars"]
     langs = mix.src[0][0].langs
     idx = {c: i + 1 for i, c in enumerate(chars)}
     missing = set(mix.chars()) - set(chars)
@@ -131,7 +134,7 @@ def main():
         step, seen, run, best = k["step"], k["seen"], k["run"], k["best"]
         print(f"resumed: step {step}, {seen / 1e6:.2f}M of {a.total / 1e6:.1f}M lines", flush=True)
     elif a.warm_start:
-        old, new = torch.load(a.warm_start, map_location="cpu", weights_only=False)["net"], net.state_dict()
+        old, new = ws["net"], net.state_dict()
         hit = [n for n, v in old.items() if n in new and new[n].shape == v.shape]
         new.update({n: old[n] for n in hit})
         net.load_state_dict(new)

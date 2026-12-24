@@ -18,4 +18,9 @@ std::u32string squeeze_space(std::u32string_view s);
 // Orthographic clusters (aksharas): base + marks, joined across virama and ZWJ/ZWNJ.
 std::vector<std::u32string> clusters(std::u32string_view s);
 
+// Hebrew, Arabic and related text comes out of a PDF in the order in which it is seen, left to right. These turn a word,
+// and a line of such words, into reading order; text in other scripts is returned unchanged.
+std::string rtl_word(const std::string& seen);
+std::string rtl_line(const std::string& words);
+
 }  // namespace binnocr

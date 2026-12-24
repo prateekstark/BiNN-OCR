@@ -1,4 +1,5 @@
 #include "input/pdf_bbox.h"
+#include "text/unicode.h"
 
 #include <map>
 #include <algorithm>
@@ -527,7 +528,7 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                 // $...$ and $$...$$ words come from glyph_math.cpp and are final.
                 const bool is_math = w_raw.text.find('$') != std::string::npos && w_raw.text.size() > 2 && w_raw.text.front() == '$' && w_raw.text.back() == '$';
                 const bool is_disp = is_math && w_raw.text.compare(0, 2, "$$") == 0;
-                if (!is_math) w.text = legacy_math ? unicode_math_to_latex(w_raw.text) : clean_unicode(w_raw.text);
+                if (!is_math) w.text = legacy_math ? unicode_math_to_latex(w_raw.text) : rtl_word(clean_unicode(w_raw.text));
                 if (w.text.empty()) continue;
                 if (!legacy_math) pg.words.push_back({w.x0, w.y0, w.x1, w.y1, w.text});
                 bool merged = false;
@@ -804,7 +805,7 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                 DocLine dl;
                 dl.id = id; dl.page_idx = pidx; dl.role = role;
                 dl.x0 = s.x0; dl.y0 = s.y0; dl.x1 = s.x1; dl.y1 = s.y1;
-                dl.text = s.text; dl.lang = "en"; dl.confidence = 1.0f;
+                dl.text = rtl_line(s.text); dl.lang = "en"; dl.confidence = 1.0f;
                 // Collapse LaTeX pdftotext spaced ellipses: "\cdot \cdot \cdot" -> "\cdots", ". . ." -> "\ldots"
                 auto replace_all = [](std::string& str, const std::string& from, const std::string& to) {
                     size_t p = 0;
