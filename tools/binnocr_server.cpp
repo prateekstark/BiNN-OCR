@@ -15,6 +15,9 @@
 #include <numeric>
 #include <array>
 #include <cmath>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -1792,6 +1795,15 @@ std::string job_to_json(const ParseJob& job, bool include_output) {
     return os.str();
 }
 
+// Pages can need hundreds of megabytes for a moment: give them back, or a long-running server keeps them.
+void run_job_and_trim(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload_path, bool is_pdf, int max_pages, int dpi, std::string pdf_mode,
+                      std::shared_ptr<Recognizer> rec, std::shared_ptr<MathRecognizer> math_rec, std::shared_ptr<PageNet> page_net) {
+    run_parse_job(std::move(job), std::move(tdir), std::move(upload_path), is_pdf, max_pages, dpi, std::move(pdf_mode), std::move(rec), std::move(math_rec), std::move(page_net));
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
+
 void handle_client(int fd, ServerState* st) {
     struct timeval tv{300, 0};
     ::setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -1959,13 +1971,15 @@ void handle_client(int fd, ServerState* st) {
             {
                 std::lock_guard<std::mutex> lk(st->job_mu);
                 // Keep last 16 completed jobs to prevent unbounded memory growth
-                if (st->jobs.size() > 16) st->jobs.erase(st->jobs.begin());
+                if (st->jobs.size() > 16)  // the oldest: ids are "j1", "j2", ... "j10"
+                    st->jobs.erase(std::min_element(st->jobs.begin(), st->jobs.end(), [](const auto& a, const auto& b) {
+                        return a.first.size() != b.first.size() ? a.first.size() < b.first.size() : a.first < b.first; }));
                 st->jobs[job->id] = job;
             }
-            std::thread(run_parse_job, job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net).detach();
+            std::thread(run_job_and_trim, job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net).detach();
             send_http(fd, 202, "Accepted", "application/json", job_to_json(*job, false));
         } else {
-            run_parse_job(job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net);
+            run_job_and_trim(job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net);
             int code = (job->status == "done") ? 200 : 400;
             send_http(fd, code, code == 200 ? "OK" : "Bad Request", "application/json; charset=utf-8",
                       job_to_json(*job, true));
@@ -1981,6 +1995,9 @@ void handle_client(int fd, ServerState* st) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#ifdef __GLIBC__
+    mallopt(M_ARENA_MAX, 4);  // one heap per connection thread would keep the memory of large pages
+#endif
     int port = 8080;
     ServerState st;
     st.models_dir = "models";
