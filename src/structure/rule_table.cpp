@@ -360,6 +360,18 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
                 if (typ <= 0.f) typ = 0.25f * h;
                 lone = l.cy() > head_y && !num_right && gap < 1.25f * typ;
             }
+            if (lone && a != b && !ruled && s.w.size() > b - a + 1) {
+                // Headings side by side: the spaces at the column borders are wider than the ones inside.
+                float at_cut = 1e9f, inside = 0.f;
+                size_t seen = 0;
+                for (size_t k = 1; k < s.w.size(); ++k) {
+                    const auto &p = words[static_cast<size_t>(s.w[k - 1])], &q = words[static_cast<size_t>(s.w[k])];
+                    const float d = q.x0 - p.x1;
+                    if (col_of(0.5f * (p.x0 + p.x1)) != col_of(0.5f * (q.x0 + q.x1))) at_cut = std::min(at_cut, d), ++seen;
+                    else inside = std::max(inside, d);
+                }
+                if (seen == b - a && inside > 0.f && at_cut > 1.4f * inside) lone = false;
+            }
             if (lone && s.w.size() == b - a + 1 && b - a >= 2) {  // one word per column: headings set close together
                 bool each = true;
                 for (size_t k = 0; k < s.w.size(); ++k) { const auto& q = words[static_cast<size_t>(s.w[k])]; each = each && col_of(0.5f * (q.x0 + q.x1)) == a + k; }
@@ -376,6 +388,16 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
                     if (!lc[li].empty() && lc[li].back().a == c && lc[li].back().b == c && lc[li].back().x1 >= s.x0) { append_text(lc[li].back().text, words[w].text); lc[li].back().x1 = words[w].x1; }
                     else lc[li].push_back({words[w].text, c, c, words[w].x0, words[w].x1});
                 }
+            }
+        }
+        // A currency sign at the end of a cell belongs to the number in the next one.
+        for (size_t k = 0; k + 1 < lc[li].size(); ++k) {
+            std::string &t = lc[li][k].text, &n = lc[li][k + 1].text;
+            for (const char* sign : {" $", " \xE2\x82\xAC", " \xC2\xA3", " \xC2\xA5"}) {
+                const size_t m = std::strlen(sign);
+                if (t.size() <= m || t.compare(t.size() - m, m, sign) != 0 || n.empty() || !(std::isdigit(static_cast<unsigned char>(n[0])) || n[0] == '(' || n[0] == '-' || static_cast<unsigned char>(n[0]) == 0xE2)) continue;
+                t.resize(t.size() - m);
+                n = std::string(sign + 1) + " " + n;
             }
         }
         for (const auto& c : lc[li]) { ++all_cells; long_cells += word_count(c.text) >= 7; }

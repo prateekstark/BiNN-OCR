@@ -208,3 +208,34 @@ kernel is the largest single cost, at 39% of one-thread time.
 - ParseBench-2 layout and formatting need no training for their first gains: figure regions, bold, underline and
   strikeout. Do them alongside stage 4 instead of waiting for stage 7.
 - JPEG input is missing. It costs 21 ParseBench-2 pages and blocks phone photos.
+
+## 10. Progress of stages 2 to 7 (2026-12-24)
+
+Scores are on the olmOCR-bench dev split unless noted. "Before" is the release at the start of the plan.
+
+| Item | Before | Now | Gate | OCRia |
+|---|---|---|---|---|
+| Tables | 62.1 | 72.7 | 72 | 72.5 |
+| Scanned math | 11.8 | 28.6 | 25 | 0.0 |
+| Scanned math, independent hold-out | 10.1 | 34.0 | similar gain | 0.6 |
+| Multi-column | 68.4 | 68.9 | 72 | 67.8 |
+| Pages whose LaTeX compiles | 84.2 (formulas were printed as text) | 99.4 | 99 | - |
+| ParseBench-2 formatting | 67.2 | 81.1 | - | 82.2 |
+| ParseBench-2 layout | 44.3 | 54.5 | - | 72.4 |
+
+**Training**
+- The Google account in the browser has no Colab compute units, so nothing was spent. The larger recognizer (D=384, 6 layers)
+  ran on a free T4 at 515 lines/s until the free quota ended, 5.6 of 8 million lines in. Only the weights at 2.0 million
+  lines had been copied. The laptop lowers their learning rate to zero over another 0.5 million lines (26 lines/s).
+- Learning rates for batch 128 destroy the weights at batch 32: loss 0.45 rose to 1.43 in 800 steps with 1e-3 / 5e-2.
+  2.5e-4 / 1e-2 is stable.
+- The math model was fine-tuned on the laptop for 250,000 formulas typeset like old textbooks, with scan damage
+  applied before the same crop preparation as in C++ (`research/prepare_textbook_math.py`, `research/train_math_v4.py`).
+
+**What did not work**
+- Rendering small scanned book pages at their native resolution: scanned math fell from 28.6 to 25.5.
+- Multi-column failures are mostly not order errors. They are single characters that differ from the reference and poor hidden
+  OCR layers, so the remaining gain has to come from the recognizer.
+
+ParseBench-2 has no dev split. Table and layout rules were tuned on half of its pages (even MD5 of the page name) and
+checked on the other half; both halves gained alike (layout +6.1 and +3.7).
