@@ -650,8 +650,10 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                     const bool same_pdf_line = (w.line >= 0 && w.line == seg_line[i]) &&
                                                gap > 0.72f * med_h && !gap_is_gutter(s.x1, w.x0);
                     const float rel = same_pdf_line ? typ_space : 0.f;
-                    float max_gap = table_like_gap ? std::max(0.72f * med_h, 1.45f * rel)
-                                                   : std::max(0.95f * med_h, 1.75f * rel);
+                    // Large type has large spaces: within one text line the words' own height counts.
+                    const float lh = w.line >= 0 && w.line == seg_line[i] ? std::max(med_h, std::min(s.y1 - s.y0, w.y1 - w.y0)) : med_h;
+                    float max_gap = table_like_gap ? std::max({0.72f * med_h, 1.45f * rel, 0.5f * lh})
+                                                   : std::max({0.95f * med_h, 1.75f * rel, 0.6f * lh});
                     if (w.line >= 0 && w.line == seg_line[i])
                         if (const auto j = justified.find(w.line); j != justified.end()) max_gap = std::max(max_gap, j->second + 0.05f * med_h);
                     // Different pdftotext lines and clearly more than a word space: another column.
