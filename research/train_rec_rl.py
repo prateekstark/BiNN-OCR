@@ -108,7 +108,7 @@ def main():
             worse = [s for s in sets if sets[s] > first[s] + a.slack]
             if score < best and not worse:
                 best = score
-                torch.save(dict(k, net={n: v.cpu() for n, v in net.state_dict().items()}, rl_steps=st), f"{a.out}/best.pt.tmp")
+                torch.save(dict(k, best=score, net={n: v.cpu() for n, v in net.state_dict().items()}, rl_steps=st), f"{a.out}/best.pt.tmp")
                 os.replace(f"{a.out}/best.pt.tmp", f"{a.out}/best.pt")
                 rec["saved"] = True
             print("VAL", json.dumps(rec), ("worse: " + ",".join(worse)) if worse else "", flush=True)
