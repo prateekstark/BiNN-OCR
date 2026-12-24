@@ -1,5 +1,7 @@
 #include "emit/emitters.h"
 
+#include <string_view>
+#include <vector>
 #include <cstring>
 #include <algorithm>
 #include <iterator>
@@ -274,11 +276,232 @@ std::string escape_latex(std::string_view utf8) {
             case '_':  out += "\\_"; break;
             case '^':  out += "\\textasciicircum{}"; break;
             case '~':  out += "\\textasciitilde{}"; break;
-            default:   out.push_back(ch); break;
+            default:   if (static_cast<unsigned char>(ch) >= 0x20 || ch == '\x01' || ch == '\x02' || ch == '\n') out.push_back(ch); break;
         }
     }
     return out;
 }
+
+namespace {
+// Commands of amsmath and amssymb that take arguments; anything else that is unknown would stop the compiler.
+bool known_math_command(const std::string& c) {
+    static const std::unordered_set<std::string> k = [] {
+        std::unordered_set<std::string> v;
+        std::istringstream in(
+            "frac dfrac tfrac cfrac sqrt left right middle big Big bigg Bigg bigl bigr Bigl Bigr biggl biggr Biggl Biggr begin end text mathrm mathbf mathit mathsf mathtt mathcal "
+            "mathbb mathfrak mathscr boldsymbol pmb operatorname overline underline overbrace underbrace overset underset stackrel substack binom dbinom tbinom hat widehat tilde widetilde "
+            "bar vec dot ddot acute grave breve check mathring sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh coth log ln lg exp det dim ker hom arg deg gcd inf sup min max lim "
+            "liminf limsup Pr sum prod coprod int iint iiint oint bigcup bigcap bigoplus bigotimes bigsqcup bigvee bigwedge biguplus bigodot limits nolimits displaystyle textstyle scriptstyle "
+            "scriptscriptstyle alpha beta gamma delta epsilon varepsilon zeta eta theta vartheta iota kappa varkappa lambda mu nu xi pi varpi rho varrho sigma varsigma tau upsilon phi varphi chi "
+            "psi omega Gamma Delta Theta Lambda Xi Pi Sigma Upsilon Phi Psi Omega times div cdot cdots ldots dots dotsc dotsb dotsm vdots ddots pm mp ast star circ bullet cap cup uplus sqcap sqcup vee "
+            "wedge setminus smallsetminus oplus ominus otimes oslash odot dagger ddagger amalg leq le geq ge neq ne ll gg equiv sim simeq approx cong propto subset supset subseteq supseteq subsetneq "
+            "supsetneq in ni notin prec succ preceq succeq vdash dashv models perp mid nmid parallel nparallel leqslant geqslant lesssim gtrsim leqq geqq doteq asymp bowtie smile frown to "
+            "leftarrow rightarrow leftrightarrow Leftarrow Rightarrow Leftrightarrow longleftarrow longrightarrow longleftrightarrow Longleftarrow Longrightarrow Longleftrightarrow mapsto "
+            "longmapsto hookrightarrow hookleftarrow uparrow downarrow updownarrow Uparrow Downarrow nearrow searrow swarrow nwarrow rightharpoonup rightharpoondown leftharpoonup rightleftharpoons "
+            "xrightarrow xleftarrow iff implies forall exists nexists neg lnot land lor emptyset varnothing infty partial nabla hbar hslash ell wp Re Im aleph angle measuredangle triangle "
+            "triangleleft triangleright trianglelefteq trianglerighteq bigtriangleup bigtriangledown square Box blacksquare Diamond diamond lozenge clubsuit spadesuit heartsuit diamondsuit flat natural sharp prime backprime top bot "
+            "therefore because langle rangle lfloor rfloor lceil rceil lvert rvert lVert rVert vert Vert lbrace rbrace lbrack rbrack backslash colon quad qquad thinspace enspace enskip not bmod pmod mod pod "
+            "imath jmath tag notag nonumber phantom hphantom vphantom hline cline rm bf it cal sf tt boldmath mathop mathbin mathrel mathord mathopen mathclose surd S P dag ddag copyright pounds "
+            "overrightarrow overleftarrow overleftrightarrow underrightarrow ltimes rtimes boxplus boxtimes boxminus boxdot circledast lhd rhd unlhd unrhd multimap Subset Supset vDash Vdash Vvdash "
+            "eqsim gtrless lessgtr lessapprox gtrapprox twoheadrightarrow rightsquigarrow leadsto upharpoonright restriction complement eth mho Finv Game beth gimel daleth digamma textrm textbf textit textsf texttt mbox hbox hspace hfill arrowvert smash "
+            "coloneqq iddots lnsim gnsim nleq ngeq nless ngtr nsubseteq nsupseteq subseteqq supseteqq sqsubset sqsupset sqsubseteq sqsupseteq varinjlim varprojlim injlim projlim intop genfrac");
+        for (std::string w; in >> w;) v.insert(w);
+        return v;
+    }();
+    return k.count(c) > 0;
+}
+
+// A formula that compiles, or an empty string when it cannot be repaired.
+std::string safe_math(const std::string& m, bool display) {
+    static const std::unordered_map<std::string, std::string> kSame = {
+        {"Bbb", "mathbb"}, {"bold", "mathbf"}, {"frak", "mathfrak"}, {"mit", "mathit"}, {"Tilde", "widetilde"}, {"Bar", "bar"}, {"dotso", "dots"}, {"hdots", "ldots"}, {"textnormal", "text"},
+        {"triangleq", "stackrel{\\triangle}{=}"}, {"real", "Re"}, {"Vec", "vec"}, {"Hat", "hat"}, {"cdotp", "cdot"}, {"slash", "/"}, {"land", "wedge"}, {"lor", "vee"}, {"bfseries", "bf"}, {"scr", "mathcal"}};
+    std::string o;
+    int depth = 0;
+    std::vector<std::string> env;
+    std::vector<int> left;   // brace depth at each open \left
+    std::vector<int> env_depth;
+    for (size_t i = 0; i < m.size();) {
+        const char c = m[i];
+        if (c == '\\' && i + 1 < m.size()) {
+            size_t j = i + 1;
+            while (j < m.size() && std::isalpha(static_cast<unsigned char>(m[j]))) ++j;
+            if (j == i + 1) {  // a sign: \{ \, \\ and so on
+                if (m[j] == '\\' && env.empty()) { o += "\\ "; i += 2; continue; }  // a line break needs an environment
+                if (!std::strchr("{}\\,;:!|&%$#_ >", m[j])) { ++i; continue; }
+                o.append(m, i, 2);
+                i += 2;
+                continue;
+            }
+            std::string name = m.substr(i + 1, j - i - 1);
+            i = j;
+            if (name == "begin" || name == "end") {
+                const size_t e = m.find('}', i);
+                if (i >= m.size() || m[i] != '{' || e == std::string::npos) return "";
+                const std::string en = m.substr(i + 1, e - i - 1);
+                static const std::unordered_set<std::string> kEnv = {"array", "matrix", "pmatrix", "bmatrix", "vmatrix", "Vmatrix", "Bmatrix", "smallmatrix", "cases", "aligned", "gathered", "split", "alignedat"};
+                if (!kEnv.count(en)) return "";
+                if (name == "begin") env.push_back(en), env_depth.push_back(depth);
+                else {
+                    if (env.empty() || env.back() != en || env_depth.back() != depth) return "";
+                    env.pop_back(), env_depth.pop_back();
+                }
+                o += "\\" + name + "{" + en + "}";
+                i = e + 1;
+                continue;
+            }
+            if (name == "left" || name == "right") {
+                while (i < m.size() && m[i] == ' ') ++i;
+                if (i >= m.size()) return "";
+                if (name == "left") left.push_back(depth);
+                else {
+                    if (left.empty() || left.back() != depth) return "";
+                    left.pop_back();
+                }
+                // A delimiter must follow.
+                std::string d;
+                if (m[i] == '\\') {
+                    size_t k = i + 1;
+                    while (k < m.size() && std::isalpha(static_cast<unsigned char>(m[k]))) ++k;
+                    if (k == i + 1) ++k;
+                    d = m.substr(i, k - i);
+                    static const std::unordered_set<std::string> kDel = {"\\{", "\\}", "\\|", "\\langle", "\\rangle", "\\lfloor", "\\rfloor", "\\lceil", "\\rceil", "\\vert", "\\Vert", "\\lvert", "\\rvert", "\\lVert", "\\rVert", "\\lbrace", "\\rbrace", "\\lbrack", "\\rbrack", "\\uparrow", "\\downarrow", "\\backslash"};
+                    if (kDel.count(d)) i = k; else d = ".";
+                } else if (std::strchr("()[]|/.<>", m[i])) d = m.substr(i++, 1);
+                else d = ".";
+                o += "\\" + name + d;
+                if (std::isalpha(static_cast<unsigned char>(d.back()))) o += ' ';
+                continue;
+            }
+            if (const auto it = kSame.find(name); it != kSame.end()) name = it->second;
+            if (name == "/") { o += "/"; continue; }
+            if (!known_math_command(name.substr(0, name.find('{')))) { o += "\\mathrm{" + name.substr(0, name.find('{')) + "}"; continue; }
+            if (name == "tag" && !display) name = "text";
+            o += "\\" + name;
+            if (std::isalpha(static_cast<unsigned char>(name.back()))) o += ' ';
+            continue;
+        }
+        if (c == '{') ++depth;
+        if (c == '}' && --depth < 0) return "";
+        if (c == '&' && env.empty()) { ++i; continue; }
+        if (c == '$' || c == '#' || c == '%') { o += '\\'; o += c; ++i; continue; }
+        if (static_cast<unsigned char>(c) < 0x20) { o += ' '; ++i; continue; }
+        if ((c == '^' || c == '_')) {
+            // Two scripts of one kind in a row, or a script without content, are errors.
+            size_t k = i + 1;
+            while (k < m.size() && m[k] == ' ') ++k;
+            if (k >= m.size() || m[k] == '}' || m[k] == '&' || m[k] == '^' || m[k] == '_') { ++i; continue; }
+        }
+        o += c;
+        ++i;
+    }
+    if (depth || !env.empty() || !left.empty()) return "";
+    return o;
+}
+
+// Gives every array as many columns as its longest row, and keeps "[" after a line break from being read as an option.
+std::string fix_arrays(std::string m) {
+    static const std::string kB = "\\begin{array}", kE = "\\end{array}";
+    for (size_t at = 0; (at = m.find(kB, at)) != std::string::npos; at += kB.size()) {
+        size_t i = at + kB.size();
+        while (i < m.size() && m[i] == ' ') ++i;
+        std::string spec;
+        size_t body = i;
+        if (i < m.size() && m[i] == '{') {
+            const size_t e = m.find('}', i);
+            const std::string in = e == std::string::npos ? "" : m.substr(i + 1, e - i - 1);
+            if (!in.empty() && in.find_first_not_of("lcr| ") == std::string::npos) spec = in, body = e + 1;
+        }
+        int depth = 0, cols = 1, most = 1, nest = 0;
+        for (size_t k = body; k < m.size(); ++k) {
+            if (m.compare(k, 7, "\\begin{") == 0) { ++nest; k += 6; ++depth; continue; }
+            if (m.compare(k, 5, "\\end{") == 0) { if (nest-- == 0) break; k += 4; ++depth; continue; }
+            if (m[k] == '\\') { if (k + 1 < m.size() && m[k + 1] == '\\' && !depth && !nest) cols = 1; ++k; continue; }
+            if (m[k] == '{') ++depth;
+            if (m[k] == '}') --depth;
+            if (m[k] == '&' && !nest && depth <= 0) most = std::max(most, ++cols);
+        }
+        int have = static_cast<int>(std::count_if(spec.begin(), spec.end(), [](char c) { return c == 'l' || c == 'c' || c == 'r'; }));
+        for (; have < most; ++have) spec += have ? spec[spec.find_last_of("lcr")] : 'c';
+        m.replace(i, body - i, "{" + spec + "}");
+    }
+    for (size_t p = 0; (p = m.find("\\\\", p)) != std::string::npos; p += 2) {
+        size_t k = p + 2;
+        while (k < m.size() && m[k] == ' ') ++k;
+        if (k < m.size() && (m[k] == '[' || m[k] == '*')) m.insert(k, "{}");
+    }
+    return m;
+}
+
+// Double scripts ("x^a^b", "x''^2") stop the compiler: the base is closed first.
+std::string close_scripts(const std::string& m) {
+    std::string o;
+    struct State { bool sup = false, sub = false; };
+    std::vector<State> st(1);
+    for (size_t i = 0; i < m.size();) {
+        const char c = m[i];
+        auto group_end = [&](size_t k) {  // end of one argument
+            while (k < m.size() && m[k] == ' ') ++k;
+            if (k >= m.size()) return k;
+            if (m[k] == '\\') { ++k; if (k < m.size() && std::isalpha(static_cast<unsigned char>(m[k]))) { while (k < m.size() && std::isalpha(static_cast<unsigned char>(m[k]))) ++k; } else ++k; return std::min(k, m.size()); }
+            if (m[k] != '{') { ++k; while (k < m.size() && (static_cast<unsigned char>(m[k]) & 0xC0) == 0x80) ++k; return k; }
+            int d = 0;
+            for (; k < m.size(); ++k) {
+                if (m[k] == '\\') { ++k; continue; }
+                if (m[k] == '{') ++d;
+                if (m[k] == '}' && --d == 0) return k + 1;
+            }
+            return k;
+        };
+        if (c == '^' || c == '_') {
+            bool& used = c == '^' ? st.back().sup : st.back().sub;
+            if (used) { o += "{}"; st.back() = State{}; }
+            (c == '^' ? st.back().sup : st.back().sub) = true;
+            size_t k = i + 1;
+            while (k < m.size() && m[k] == ' ') ++k;
+            const size_t e = group_end(k);
+            std::string arg = m.substr(k, e - k);
+            o += c;
+            if (!arg.empty() && arg[0] == '{') o += "{" + close_scripts(arg.substr(1, arg.size() - 2)) + "}";
+            else o += "{" + arg + (arg == "\\frac" || arg == "\\sqrt" || arg == "\\mathrm" || arg == "\\text" || arg == "\\mathbf" ? "{}{}" : "") + "}";
+            i = e;
+            continue;
+        }
+        if (c == '\'') { if (st.back().sup) { o += "{}"; st.back() = State{}; } st.back().sup = true; o += c; ++i; while (i < m.size() && m[i] == '\'') o += m[i++]; continue; }
+        if (c == '{') { o += c; st.back() = State{}; st.push_back({}); ++i; continue; }
+        if (c == '}') { o += c; if (st.size() > 1) st.pop_back(); ++i; continue; }
+        if (c != ' ') st.back() = State{};
+        if (c == '\\' && i + 1 < m.size()) { o += c; o += m[i + 1]; i += 2; continue; }
+        o += c;
+        ++i;
+    }
+    return o;
+}
+
+// Text with $...$ and $$...$$ formulas. A lone dollar sign, as in prices, is text.
+std::string latex_text(const std::string& t, bool block = false) {
+    std::string o;
+    size_t i = 0;
+    while (i < t.size()) {
+        const size_t a = t.find('$', i);
+        if (a == std::string::npos) break;
+        const bool disp = a + 1 < t.size() && t[a + 1] == '$';
+        const size_t from = a + (disp ? 2 : 1);
+        const size_t b = t.find(disp ? "$$" : "$", from);
+        const std::string m = b == std::string::npos ? "" : t.substr(from, b - from);
+        const bool math = !m.empty() && (disp || (m.front() != ' ' && m.back() != ' ' && m.find_first_of("\x01\x02") == std::string::npos &&
+                          (m.find_first_of("\\^_=<>+") != std::string::npos || (m.size() <= 3 && std::isalpha(static_cast<unsigned char>(m[0]))))));
+        o += escape_latex(std::string_view(t).substr(i, a - i));
+        if (!math) { o += "\\$"; i = a + 1; continue; }
+        const std::string s = safe_math(m, disp);
+        if (s.empty()) o += "\\texttt{" + escape_latex(m) + "}";
+        else if (block && disp && o.empty() && b + 2 >= t.size()) o += "\\[" + fix_arrays(close_scripts(s)) + "\\]";
+        else o += "$" + fix_arrays(close_scripts(safe_math(m, false))) + "$";
+        i = b + (disp ? 2 : 1);
+    }
+    return o + escape_latex(std::string_view(t).substr(i));
+}
+}  // namespace
 
 std::string emit_latex(const Document& doc) {
     // Detect dominant language for font selection
@@ -309,6 +532,7 @@ std::string emit_latex(const Document& doc) {
     os << "% Generated by BiNN-OCR (1-bit CPU document parser)\n"
        << "\\documentclass[11pt]{article}\n"
        << "\\usepackage{fontspec}\n"
+       << "\\usepackage{amsmath,amssymb,mathrsfs}\n"
        << "\\usepackage{booktabs}\n"
        << "\\usepackage[normalem]{ulem}\n"
        << "\\usepackage[margin=1in]{geometry}\n"
@@ -316,6 +540,7 @@ std::string emit_latex(const Document& doc) {
        << "\\begin{document}\n\n";
 
     for (const auto& blk : doc.blocks) {
+        if (blk.role == "figure") continue;
         if (blk.role == "table" && !blk.table_rows.empty()) {
             size_t ncols = 0;
             for (const auto& r : blk.table_rows) ncols = std::max(ncols, r.size());
@@ -327,7 +552,7 @@ std::string emit_latex(const Document& doc) {
                 const auto& r = blk.table_rows[ri];
                 for (size_t c = 0; c < ncols; ++c) {
                     if (c > 0) os << " & ";
-                    if (c < r.size()) os << escape_latex(r[c]);
+                    if (c < r.size()) { const std::string x = latex_text(r[c]); os << (c == 0 && !x.empty() && (x[0] == '[' || x[0] == '*') ? "{}" : "") << x; }
                 }
                 os << " \\\\\n";
                 if (ri == 0) os << "\\midrule\n";
@@ -335,7 +560,7 @@ std::string emit_latex(const Document& doc) {
             os << "\\bottomrule\n\\end{tabular}\n\\end{table}\n\n";
             continue;
         }
-        const std::string txt = styles_to_latex(escape_latex(blk.joined_text()));
+        const std::string txt = styles_to_latex(latex_text(blk.joined_text(), blk.role == "text"));
         if (txt.empty()) continue;
         if (blk.role == "heading") {
             os << "\\section*{" << txt << "}\n\n";

@@ -338,6 +338,7 @@ void interleave_page_tables(std::vector<DocBlock>& blocks, std::vector<DocBlock>
                             const std::vector<float>& table_y0, float page_w) {
     if (tables.empty()) return;
     auto block_xrange = [](const DocBlock& b) -> std::pair<float, float> {
+        if (b.x1 > b.x0) return {b.x0, b.x1};
         if (b.lines.empty()) return {0.f, 0.f};
         float x0 = b.lines[0].x0, x1 = b.lines[0].x1;
         for (const auto& l : b.lines) { x0 = std::min(x0, l.x0); x1 = std::max(x1, l.x1); }
@@ -349,8 +350,8 @@ void interleave_page_tables(std::vector<DocBlock>& blocks, std::vector<DocBlock>
         const bool twide = (page_w > 1.f) && ((tx1 - tx0) > 0.50f * page_w);
         size_t ins = blocks.size();
         for (size_t bi = 0; bi < blocks.size(); ++bi) {
-            if (blocks[bi].lines.empty()) continue;
-            const float by0 = blocks[bi].lines.front().y0;
+            if (blocks[bi].lines.empty() && blocks[bi].x1 <= blocks[bi].x0) continue;
+            const float by0 = blocks[bi].lines.empty() ? blocks[bi].y0 : blocks[bi].lines.front().y0;
             if (by0 <= ty0) continue;
             auto [bx0, bx1] = block_xrange(blocks[bi]);
             const bool bwide = (page_w > 1.f) && ((bx1 - bx0) > 0.50f * page_w);
@@ -1624,6 +1625,20 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     auto plinks = flow_link_order(p_boxes);
                     Document pdoc = assemble_document(p_lines, plinks, 1);
                     interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, bp.width);
+                    if (gp && job->format == "json" && !is_scanned_page(*gp)) {
+                        std::vector<PdfRule> wr;
+                        for (const auto& w : bp.words) wr.push_back({w.x0, w.y0, w.x1, w.y1});
+                        std::vector<DocBlock> figs;
+                        std::vector<float> fy;
+                        for (const auto& r : find_figures(*gp, wr)) {
+                            DocBlock b;
+                            b.role = "figure", b.page_idx = bp.page_idx;
+                            b.x0 = r.x0, b.y0 = r.y0, b.x1 = r.x1, b.y1 = r.y1;
+                            figs.push_back(std::move(b));
+                            fy.push_back(r.y0);
+                        }
+                        interleave_page_tables(pdoc.blocks, figs, fy, bp.width);
+                    }
                     if (job->keep_furniture) add_page_furniture(pdoc, p_lines);
                     doc.page_sizes.emplace_back(bp.width, bp.height);
                     for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));

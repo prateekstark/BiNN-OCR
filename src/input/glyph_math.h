@@ -27,6 +27,7 @@ struct GlyphPage {
     size_t hidden = 0;              // invisible glyphs: the OCR layer of a scanned page
     std::vector<PdfRule> rules;
     std::vector<PdfRule> images;
+    std::vector<PdfRule> shapes, boxes;  // drawn shapes with curves or slanted lines; filled boxes
     std::vector<std::string> fonts;
 };
 
@@ -42,6 +43,9 @@ struct MathSpan {
 };
 
 std::vector<GlyphPage> parse_glyph_dump(const std::string& dump);
+
+// Regions of pictures and drawings. `words` are the boxes of the page's words: a picture behind text is a background.
+std::vector<PdfRule> find_figures(const GlyphPage& page, const std::vector<PdfRule>& words);
 
 // Turns pages whose text runs sideways (landscape tables) upright, in the XML and in the glyph data.
 void rotate_sideways_pages(std::string& bbox_xml, std::vector<GlyphPage>& pages);

@@ -41,7 +41,7 @@ struct TableCell {
 };
 
 struct DocBlock {
-    std::string role = "text";  // text, heading, caption, footnote, table
+    std::string role = "text";  // text, heading, caption, footnote, table, figure (region only, no text)
     int page_idx = 0;
     std::vector<DocLine> lines;
     std::vector<std::vector<std::string>> table_rows;  // populated when role == "table"

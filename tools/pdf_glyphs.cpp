@@ -10,6 +10,7 @@
 //       flags: 1 = invisible text (OCR layer)
 //   R <x0> <y0> <x1> <y1>      horizontal or vertical rule (thin filled box or stroked segment)
 //   I <x0> <y0> <x1> <y1>      raster image
+//   V <x0> <y0> <x1> <y1> <k>  visible part of a drawn shape; k = c with curves, d with slanted lines, b filled box
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -91,7 +92,9 @@ private:
         for (int i = 0; i < p->getNumSubpaths(); ++i) {
             const GfxSubpath* s = p->getSubpath(i);
             const int n = s->getNumPoints();
-            if (n < 2 || n > 64) continue;
+            if (n < 2) continue;
+            shape(st, *s, stroked);
+            if (n > 64) continue;
             double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, px = 0, py = 0;
             bool curve = false;
             for (int k = 0; k < n; ++k) {
@@ -110,6 +113,30 @@ private:
         }
     }
 
+    static void shape(GfxState* st, const GfxSubpath& s, bool stroked) {
+        double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, px = 0, py = 0;
+        bool curve = false, slant = false;
+        for (int k = 0; k < s.getNumPoints(); ++k) {
+            double x, y;
+            st->transform(s.getX(k), s.getY(k), &x, &y);
+            curve = curve || s.getCurve(k);
+            slant = slant || (k > 0 && std::abs(x - px) > 1.0 && std::abs(y - py) > 1.0);
+            px = x; py = y;
+            x0 = std::min(x0, x); x1 = std::max(x1, x);
+            y0 = std::min(y0, y); y1 = std::max(y1, y);
+        }
+        if (!curve && !slant && stroked) return;  // frames and rules are reported by rule()
+        clip(st, x0, y0, x1, y1);
+        if (x1 - x0 < 1.0 || y1 - y0 < 1.0 || (!curve && !slant && (x1 - x0 < 3.0 || y1 - y0 < 3.0))) return;
+        std::printf("V\t%.2f\t%.2f\t%.2f\t%.2f\t%c\n", x0, y0, x1, y1, curve ? 'c' : slant ? 'd' : 'b');
+    }
+
+    static void clip(GfxState* st, double& x0, double& y0, double& x1, double& y1) {
+        double a, b, c, d;
+        st->getClipBBox(&a, &b, &c, &d);
+        x0 = std::max(x0, a); y0 = std::max(y0, b); x1 = std::min(x1, c); y1 = std::min(y1, d);
+    }
+
     static void image(GfxState* st) {
         double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
         for (int k = 0; k < 4; ++k) {
@@ -118,6 +145,8 @@ private:
             x0 = std::min(x0, x); x1 = std::max(x1, x);
             y0 = std::min(y0, y); y1 = std::max(y1, y);
         }
+        clip(st, x0, y0, x1, y1);
+        if (x1 <= x0 || y1 <= y0) return;
         std::printf("I\t%.2f\t%.2f\t%.2f\t%.2f\n", x0, y0, x1, y1);
     }
 };

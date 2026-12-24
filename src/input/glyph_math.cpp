@@ -1182,6 +1182,9 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& d) {
             const float rw = r.x1 - r.x0, rh = r.y1 - r.y0;  // some producers draw bars as one-pixel-high images
             const bool thin = (rh <= 1.6f && rw > 2 * rh && rw > 1.5f) || (rw <= 1.6f && rh > 2 * rw && rh > 1.5f);
             (f[0] == "R" || thin ? pages.back().rules : pages.back().images).push_back(r);
+        } else if (f[0] == "V" && f.size() >= 6 && !pages.empty()) {
+            PdfRule r{std::strtof(f[1].c_str(), nullptr), std::strtof(f[2].c_str(), nullptr), std::strtof(f[3].c_str(), nullptr), std::strtof(f[4].c_str(), nullptr)};
+            (f[5] == "b" ? pages.back().boxes : pages.back().shapes).push_back(r);
         } else if (f[0] == "C" && f.size() >= 11 && !pages.empty()) {
             PdfGlyph g;
             g.x = std::strtof(f[1].c_str(), nullptr); g.base = std::strtof(f[2].c_str(), nullptr);
@@ -1791,6 +1794,88 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
         pos = pe;
     }
     out.append(xml, pos, std::string::npos);
+    return out;
+}
+
+std::vector<PdfRule> find_figures(const GlyphPage& pg, const std::vector<PdfRule>& words) {
+    const float W = pg.width, H = pg.height;
+    struct Part { PdfRule r; bool image; int n; };
+    std::vector<Part> p;
+    auto words_on = [&](const PdfRule& r) {
+        int n = 0;
+        for (const auto& w : words) {
+            const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
+            n += cx > r.x0 && cx < r.x1 && cy > r.y0 && cy < r.y1;
+        }
+        return n;
+    };
+    for (auto r : pg.images) {
+        r = {std::max(r.x0, 0.f), std::max(r.y0, 0.f), std::min(r.x1, W), std::min(r.y1, H)};
+        const float w = r.x1 - r.x0, h = r.y1 - r.y0;
+        if (w < 4 || h < 4 || w * h > 0.85f * W * H) continue;
+        p.push_back({r, true, 1});
+    }
+    if (pg.shapes.size() < 60000)
+        for (auto r : pg.shapes) {
+            r = {std::max(r.x0, 0.f), std::max(r.y0, 0.f), std::min(r.x1, W), std::min(r.y1, H)};
+            const float w = r.x1 - r.x0, h = r.y1 - r.y0;
+            if (w <= 0 || h <= 0 || w * h > 0.5f * W * H) continue;
+            p.push_back({r, false, 1});
+        }
+    // Merge what touches: image tiles, and the strokes of one drawing. Strokes are first joined on a grid of 6 points,
+    // so that the exact pass below only sees a few regions.
+    {
+        const int gw = static_cast<int>(W / 6.f) + 2, gh = static_cast<int>(H / 6.f) + 2;
+        std::vector<int> owner(static_cast<size_t>(gw) * static_cast<size_t>(gh), -1), par(p.size());
+        std::iota(par.begin(), par.end(), 0);
+        auto root = [&](int v) { while (par[static_cast<size_t>(v)] != v) v = par[static_cast<size_t>(v)] = par[static_cast<size_t>(par[static_cast<size_t>(v)])]; return v; };
+        for (size_t i = 0; i < p.size(); ++i) {
+            if (p[i].image) continue;
+            const auto& r = p[i].r;
+            const int x0 = static_cast<int>(r.x0 / 6), x1 = static_cast<int>(r.x1 / 6), y0 = static_cast<int>(r.y0 / 6), y1 = static_cast<int>(r.y1 / 6);
+            for (int y = y0; y <= y1; ++y)
+                for (int x = x0; x <= x1; ++x) {
+                    int& o = owner[static_cast<size_t>(y) * static_cast<size_t>(gw) + static_cast<size_t>(x)];
+                    if (o < 0) o = static_cast<int>(i);
+                    else par[static_cast<size_t>(root(static_cast<int>(i)))] = root(o);
+                }
+        }
+        std::vector<int> slot(p.size(), -1);
+        std::vector<Part> q;
+        for (size_t i = 0; i < p.size(); ++i) {
+            const auto k = static_cast<size_t>(root(static_cast<int>(i)));
+            if (slot[k] < 0) { slot[k] = static_cast<int>(q.size()); q.push_back(p[i]); continue; }
+            Part& a = q[static_cast<size_t>(slot[k])];
+            a.r = {std::min(a.r.x0, p[i].r.x0), std::min(a.r.y0, p[i].r.y0), std::max(a.r.x1, p[i].r.x1), std::max(a.r.y1, p[i].r.y1)};
+            ++a.n;
+        }
+        p = std::move(q);
+    }
+    if (p.size() > 1500) return {};
+    for (bool again = true; again;) {
+        again = false;
+        for (size_t i = 0; i < p.size(); ++i)
+            for (size_t j = i + 1; j < p.size();) {
+                Part &a = p[i], &b = p[j];
+                const float g = a.image && b.image ? 1.f : 3.f;
+                if (b.r.x0 > a.r.x1 + g || a.r.x0 > b.r.x1 + g || b.r.y0 > a.r.y1 + g || a.r.y0 > b.r.y1 + g) { ++j; continue; }
+                a.r = {std::min(a.r.x0, b.r.x0), std::min(a.r.y0, b.r.y0), std::max(a.r.x1, b.r.x1), std::max(a.r.y1, b.r.y1)};
+                a.image = a.image || b.image;
+                a.n += b.n;
+                b = p.back();
+                p.pop_back();
+                again = true;
+            }
+    }
+    std::vector<PdfRule> out;
+    for (const auto& q : p) {
+        const float w = q.r.x1 - q.r.x0, h = q.r.y1 - q.r.y0;
+        if (std::min(w, h) < 12.f || std::max(w, h) < 18.f || w * h > 0.85f * W * H) continue;
+        if (!q.image && (q.n < 3 || std::min(w, h) < 16.f)) continue;
+        const int n = words_on(q.r);
+        if (static_cast<float>(n) > 12.f + w * h / 1200.f) continue;  // a coloured or textured background of text
+        out.push_back(q.r);
+    }
     return out;
 }
 

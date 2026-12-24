@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstring>
 #include <functional>
 #include <numeric>
 
@@ -622,6 +623,46 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
     return true;
 }
 
+// Evidence for and against a table. Cards, menus and diagrams on designed pages also line up in rows and columns, but
+// mix font sizes, continue sentences from one row to the next, and leave most of the grid empty.
+int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules, bool ruled) {
+    std::vector<float> hs;
+    for (const auto& w : words) {
+        const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
+        if (cx > t.x0 - 1 && cx < t.x1 + 1 && cy > t.y0 - 1 && cy < t.y1 + 1) hs.push_back(w.y1 - w.y0);
+    }
+    const float m = median(hs, 10.f);
+    const auto odd = std::count_if(hs.begin(), hs.end(), [&](float h) { return h > 1.25f * m || h < 0.8f * m; });
+    const auto& R = t.block.table_rows;
+    size_t cols = 0, cells = 0, full = 0, wordsn = 0, nums = 0, dense = 0, pairs = 0, runs_on = 0, lines = 0;
+    for (const auto& r : R) cols = std::max(cols, r.size());
+    for (size_t r = 0; r < R.size(); ++r) {
+        size_t n = 0;
+        for (size_t c = 0; c < R[r].size(); ++c) {
+            const std::string& x = R[r][c];
+            ++cells;
+            if (x.empty()) continue;
+            ++n;
+            const int k = word_count(x);
+            wordsn += static_cast<size_t>(k);
+            nums += k <= 3 && std::any_of(x.begin(), x.end(), [](unsigned char ch) { return std::isdigit(ch); });
+            if (r && c < R[r - 1].size() && !R[r - 1][c].empty()) {
+                ++pairs;
+                runs_on += std::islower(static_cast<unsigned char>(x[0])) && !std::strchr(".:;!?", R[r - 1][c].back());
+            }
+        }
+        full += n;
+        dense += static_cast<float>(n) >= std::max(2.f, 0.6f * static_cast<float>(cols));
+    }
+    if (!full) return -9;
+    for (const auto& q : rules) lines += horizontal(q) && q.x0 < t.x1 && q.x1 > t.x0 && q.y0 < t.y1 + 2 && q.y1 > t.y0 - 2;
+    const float fill = static_cast<float>(full) / static_cast<float>(cells), rows = static_cast<float>(dense) / static_cast<float>(R.size());
+    const float num = static_cast<float>(nums) / static_cast<float>(full), per = static_cast<float>(wordsn) / static_cast<float>(full);
+    const bool mixed = static_cast<float>(odd) > 0.10f * static_cast<float>(hs.size()), text = pairs && runs_on * 4 >= pairs;
+    if (ruled) return 1 + (num >= 0.3f) + (rows >= 0.75f) + (fill >= 0.75f) - text - mixed - (fill < 0.5f) - (rows < 0.35f) - (per > 4.5f);
+    return (lines >= 3) + (num >= 0.25f) + (num >= 0.45f) + (fill >= 0.9f && rows >= 0.9f) - text - mixed - (per > 3.5f) - (fill < 0.6f);
+}
+
 std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, const std::vector<TRule>& rules, float page_w, const std::vector<BuiltTable>& taken) {
     std::vector<BuiltTable> out;
     std::vector<int> free;
@@ -709,6 +750,7 @@ std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, co
             if (build_table_region(words, rules, x0 - 1, lines[s].y0 - 0.5f, x1 + 1, lines[e].y1 + 0.5f, t)) out.push_back(std::move(t));
         }
     }
+    std::erase_if(out, [&](const BuiltTable& t) { return table_evidence(t, words, rules, false) < 1; });
     return out;
 }
 
@@ -821,6 +863,7 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
         }
     }
     std::sort(out.begin(), out.end(), [](const BuiltTable& a, const BuiltTable& b) { return a.y0 < b.y0; });
+    std::erase_if(out, [&](const BuiltTable& t) { return table_evidence(t, words, rules, true) < 1; });
     return out;
 }
 

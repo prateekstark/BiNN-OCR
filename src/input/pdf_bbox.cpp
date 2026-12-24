@@ -138,8 +138,15 @@ std::string clean_unicode(const std::string& s) {
         {"\xE2\x80\x90", "-"}, {"\xE2\x80\x8B", ""}, {"\xEF\xBB\xBF", ""}};
     bool any = false;
     for (unsigned char c : s) any = any || c >= 0x80;
-    if (!any) return s;
+    if (!any && std::none_of(s.begin(), s.end(), [](unsigned char c) { return c < 0x20 || c == 0x7F; })) return s;
     std::string o = s;
+    std::erase_if(o, [](unsigned char c) { return c < 0x20 && c != '\t' && c != '\n'; });  // broken encodings
+    for (size_t p = 0; p < o.size();) {
+        const auto c = static_cast<unsigned char>(o[p]);
+        if (c == 0x7F) o.erase(p, 1);
+        else if (c == 0xC2 && p + 1 < o.size() && static_cast<unsigned char>(o[p + 1]) < 0xA0) o.erase(p, 2);
+        else ++p;
+    }
     // Fonts with a shifted encoding show "fi" and "fl" as a registered sign and a macron.
     for (const auto& [a, b] : {std::pair<const char*, const char*>{"\xC2\xAE", "fi"}, {"\xC2\xAF", "fl"}})
         for (size_t q = 1; (q = o.find(a, q)) != std::string::npos; ++q)
