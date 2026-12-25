@@ -664,7 +664,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     already_read.emplace(crop_key(s.box), std::move(s.read));
                 }
                 const float q_old = boxes.empty() ? 0.f : conf[0] / len[0], q_new = conf[1] / len[1];
-                if (q_new > q_old) boxes = std::move(printed);
+                if (q_new > q_old - 0.015f) boxes = std::move(printed);  // it keeps margin notes and columns apart
                 std::fprintf(stderr, "[lines] printed %.3f vs strips %.3f\n", q_new, q_old);
             }
             // 8-head BiPageUNet-Multi neural layout:
@@ -1296,9 +1296,43 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 if (auto it = box_map.find(l.id); it != box_map.end()) p_boxes.push_back(std::move(it->second));
                 p_lines.push_back(std::move(l));
             }
+            // Notes in the margin, line letters and line numbers stand beside the text, not in it: they follow at the end.
+            std::vector<LineBox> n_boxes;
+            std::vector<DocLine> n_lines;
+            {
+                std::vector<float> x0, x1;
+                float widest = 0.f;
+                for (const auto& b : p_boxes) widest = std::max(widest, b.x1 - b.x0);
+                for (const auto& b : p_boxes) if (b.x1 - b.x0 > 0.85f * widest) x0.push_back(b.x0), x1.push_back(b.x1);
+                if (p_boxes.size() == p_lines.size() && x0.size() >= 10 && widest > 0.45f * page_outs[pi].width) {
+                    std::sort(x0.begin(), x0.end());
+                    std::sort(x1.begin(), x1.end());
+                    const float left = x0[x0.size() / 2], right = x1[x1.size() / 2];
+                    auto beside = [&](const LineBox& b) {
+                        const float h = b.y1 - b.y0;
+                        if ((b.x0 < right - 0.3f * h && b.x1 > left + 0.3f * h) || b.x1 - b.x0 > 0.28f * page_outs[pi].width) return false;
+                        return std::any_of(p_boxes.begin(), p_boxes.end(), [&](const LineBox& o) { return o.x1 - o.x0 > 0.5f * widest && o.y0 < b.y1 && o.y1 > b.y0; });
+                    };
+                    std::vector<char> note(p_boxes.size(), 0);
+                    for (size_t i = 0; i < p_boxes.size(); ++i) note[i] = beside(p_boxes[i]);
+                    if (std::count(note.begin(), note.end(), 1) >= 2) {
+                        std::vector<LineBox> mb;
+                        std::vector<DocLine> ml;
+                        for (size_t i = 0; i < p_boxes.size(); ++i) {
+                            (note[i] ? n_boxes : mb).push_back(std::move(p_boxes[i]));
+                            (note[i] ? n_lines : ml).push_back(std::move(p_lines[i]));
+                        }
+                        p_boxes = std::move(mb), p_lines = std::move(ml);
+                    }
+                }
+            }
             auto plinks = flow_link_order(p_boxes);
             Document pdoc = assemble_document(p_lines, plinks, 1);
             interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, page_outs[pi].width);
+            if (!n_lines.empty()) {
+                Document notes = assemble_document(n_lines, flow_link_order(n_boxes), 1);
+                for (auto& blk : notes.blocks) pdoc.blocks.push_back(std::move(blk));
+            }
             if (job->keep_furniture) add_page_furniture(pdoc, p_lines);
             doc.page_sizes.emplace_back(page_outs[pi].width, page_outs[pi].height);
             for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
