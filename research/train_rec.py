@@ -13,7 +13,7 @@ from data_rec import DATA, Mix, Split, collate
 from optim import make
 
 SOURCES = "train13_v2:0.34,mozhi_full:0.36:join,old_scans_train:0.14,cursive_train:0.06,fin_tables_train:0.06,inline_math:0.04"
-VALS = dict(mozhi_val=0.35, val13=0.25, old_scans_val=0.15, tiny=0.15, cursive_val=0.10, letters_val=0.20)  # weights of the selection score; missing sets do not count
+VALS = dict(mozhi_val=0.35, val13=0.25, old_scans_val=0.15, tiny=0.15, cursive_val=0.10, letters_val=0.20, latin_val=0.15)  # weights of the selection score; missing sets do not count
 
 
 def edit(a, b):
@@ -92,6 +92,8 @@ def main():
     ap.add_argument("--lr-latent", type=float, default=1e-1)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--warm-start", default="", help="copy every tensor whose name and shape match, on a fresh start")
+    ap.add_argument("--anchor", type=float, default=0, help="weight of a KL term to the readings of the warm start; plain training otherwise undoes its RL gains")
+    ap.add_argument("--free", default="letters,latin", help="sources without the anchor (comma list of name parts): what the warm start cannot read yet")
     ap.add_argument("--amp", choices=["no", "fp16", "bf16"], default="no")
     ap.add_argument("--every", type=float, default=64e3, help="lines between validations")
     ap.add_argument("--save-minutes", type=float, default=10)
@@ -142,6 +144,13 @@ def main():
         new.update({n: old[n] for n in hit})
         net.load_state_dict(new)
         print(f"warm start: {len(hit)} of {len(new)} tensors copied", flush=True)
+    ref = None
+    if a.anchor:
+        rk = ws or torch.load(a.warm_start, map_location="cpu", weights_only=False)
+        assert rk["chars"] == chars, "the anchor needs the alphabet of the warm start"
+        ref = model.Rec(model.Cfg(**rk["cfg"]), len(chars) + 1, len(langs)).to(dev).eval()
+        ref.load_state_dict(rk["net"])
+        for p in ref.parameters(): p.requires_grad_(False)
     print(json.dumps(dict(cfg=vars(c), chars=len(chars), params=sum(p.numel() for p in net.parameters()), backend=model.BACKEND,
                           sources=a.sources, bs=a.bs, amp=a.amp)), flush=True)
 
@@ -238,6 +247,12 @@ def main():
         lp = out.float().log_softmax(-1)
         loss = F.ctc_loss(lp.transpose(0, 1), y.to(dev), w // 4, yl.to(dev), zero_infinity=True)
         loss = loss + 0.2 * F.cross_entropy(sc.float(), lg.to(dev))
+        if ref is not None and not any(n in name for n in a.free.split(",")):
+            with torch.no_grad(), torch.autocast("cuda", amp_type, enabled=amp_type is not None):
+                want = ref(x, w)[0]
+            want = want.float().log_softmax(-1)
+            on = (torch.arange(lp.shape[1], device=dev)[None] < (w // 4)[:, None]).float()
+            loss = loss + a.anchor * (((want.exp() * (want - lp)).sum(-1)) * on).sum() / on.sum()
         for o in opts:
             o.zero_grad(set_to_none=True)
         scaler.scale(loss).backward()
