@@ -52,6 +52,7 @@
 #include "vision/math_rec.h"
 #include "vision/page_net.h"
 #include "vision/picture_find.h"
+#include "vision/label_read.h"
 #include "vision/recognizer.h"
 
 namespace fs = std::filesystem;
@@ -2047,6 +2048,33 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 for (size_t w = 0; w < twords.size(); ++w)
                                     if (std::any_of(q.at.begin(), q.at.end(), [&](const auto& c) { return c.first > twords[w].x0 && c.first < twords[w].x1 && c.second > twords[w].y0 && c.second < twords[w].y1; })) l.words.push_back(static_cast<int>(w));
                                 slanted.push_back(std::move(l));
+                            }
+                            // Letters drawn as shapes.
+                            std::vector<LetterShape> letters;
+                            size_t curved = 0;
+                            for (const auto& q : gp->fills) {
+                                const float w = q.x1 - q.x0, h = q.y1 - q.y0;
+                                if (w > 11.f || h > 12.f || std::max(w, h) < 1.2f || q.rgb == 0xFFFFFF) continue;
+                                letters.push_back({q.x0, q.y0, q.x1, q.y1, q.rgb, q.box});
+                                curved += !q.box && h > 2.f;
+                            }
+                            if (curved >= 30 && letters.size() < 8000) {
+                                std::string path;
+                                GrayImage img;
+                                const std::string pdf = upload_path.string();
+                                if (render_pdf_page(pdf, bp.page_idx + 1, page_dpi(pdf, bp.page_idx + 1, 300, 3600.f, 4400.f), (tdir / ("lb_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr)) {
+                                    for (auto& l : read_drawn_labels(letters, img, static_cast<float>(img.w) / bp.width, *rec, n_threads)) {
+                                        if (!l.level) { slanted.push_back({l.x, l.y, l.text, {}}); continue; }
+                                        const float per = (l.x1 - l.x0) / static_cast<float>(l.text.size());
+                                        for (size_t a = 0; a < l.text.size();) {
+                                            size_t b = l.text.find(' ', a);
+                                            if (b == std::string::npos) b = l.text.size();
+                                            if (b > a) twords.push_back({l.x0 + per * static_cast<float>(a), l.y0, l.x0 + per * static_cast<float>(b), l.y1, l.text.substr(a, b - a)});
+                                            a = b + 1;
+                                        }
+                                    }
+                                }
+                                if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                             }
                             drawn_charts = read_charts(fills, strokes, twords, bp.width, bp.height, slanted);
                         }
