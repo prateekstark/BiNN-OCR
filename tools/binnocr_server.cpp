@@ -1062,6 +1062,35 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::iota(line_order.begin(), line_order.end(), 0);
             std::stable_sort(line_order.begin(), line_order.end(), [&](int a, int b) { return boxes[a].x1 - boxes[a].x0 > boxes[b].x1 - boxes[b].x0; });
             parallel_for(static_cast<int>(nl), line_workers, [&](int k) { read_line(static_cast<size_t>(line_order[k])); });
+            // Black scanner borders and page edges read as "!", "|" or "I" between the lines of the text.
+            {
+                std::vector<float> left, right;
+                for (size_t i = 0; i < nl; ++i)
+                    if (reading[i].text.size() >= 20 && reading[i].confidence >= 0.7f) left.push_back(boxes[i].x0), right.push_back(boxes[i].x1);
+                std::vector<char> speck(nl, 0);
+                if (left.size() >= 8) {
+                    std::sort(left.begin(), left.end());
+                    std::sort(right.begin(), right.end());
+                    const float bx0 = left[left.size() / 10], bx1 = right[right.size() - 1 - right.size() / 10];
+                    for (size_t i = 0; i < nl; ++i) {
+                        const auto cps = decode_utf8(reading[i].text);
+                        const float cx = 0.5f * (boxes[i].x0 + boxes[i].x1);
+                        speck[i] = cps.size() <= 3 && (cx < std::min(bx0, 0.1f * img.w) || cx > std::max(bx1, 0.9f * img.w)) &&
+                                   std::none_of(cps.begin(), cps.end(), [](char32_t c) { return c >= U'0' && c <= U'9'; });
+                    }
+                }
+                if (std::count(speck.begin(), speck.end(), 1) >= 3) {
+                    size_t w = 0;
+                    for (size_t i = 0; i < nl; ++i) {
+                        if (speck[i]) continue;
+                        if (w != i) boxes[w] = std::move(boxes[i]), reading[w] = std::move(reading[i]), neural_math[w] = neural_math[i], neural_table[w] = neural_table[i];
+                        ++w;
+                    }
+                    nl = w;
+                    boxes.resize(nl), reading.resize(nl), neural_math.resize(nl), neural_table.resize(nl), formula.resize(nl), dlines.resize(nl), line_order.resize(nl);
+                    std::iota(line_order.begin(), line_order.end(), 0);
+                }
+            }
             for (size_t i = 0; i < nl; ++i) {
                 formula[i] = formula_like(reading[i].text);
                 formula_cnt += formula[i];
@@ -1273,11 +1302,14 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     size_t letters = 0, signs = 0;
                     for (char32_t c : decode_utf8(all)) (c > 0xBF || std::isalnum(static_cast<int>(c)) ? letters : signs) += c > 32;
                     const bool noise = signs > 20 && signs * 2 > letters && !stamp && std::count(all.begin(), all.end(), '.') * 3 < static_cast<long>(signs);  // not dot leaders
-                    const bool odd = !stamp && !noise && doubtful_text(all);
+                    // Fonts without a Unicode table: the page shows letters that the text layer does not contain.
+                    const size_t mute = static_cast<size_t>(std::count_if(gp->glyphs.begin(), gp->glyphs.end(), [](const PdfGlyph& g) { return !g.uni && g.name.empty(); }));
+                    const bool silent = !stamp && mute > 40 && mute * 10 > gp->glyphs.size() * 3;
+                    const bool odd = !stamp && !noise && !silent && doubtful_text(all);
                     // A scan with somebody else's reading behind it: ours replaces it if it has clearly more real words.
                     const float theirs = english_ratio(all);
-                    const bool weak = !stamp && !noise && !odd && is_scanned_page(*gp) && theirs < 0.85f && letters > 400;
-                    if (!stamp && !odd && !noise && !weak) return false;
+                    const bool weak = !stamp && !noise && !silent && !odd && is_scanned_page(*gp) && theirs < 0.85f && letters > 400;
+                    if (!stamp && !odd && !noise && !silent && !weak) return false;
                     std::string path;
                     GrayImage img;
                     const std::string pdf = upload_path.string();
@@ -1313,7 +1345,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     size_t got = 0;
                     for (const auto& l : page_outs[bi].lines) got += l.confidence >= 0.6f ? l.text.size() : 0;
                     for (const auto& t : page_outs[bi].tables) for (const auto& row : t.block.table_rows) for (const auto& c : row) got += c.size();
-                    return odd || got > (noise ? chars : weak ? chars * 7 / 10 : 2 * chars + 80);
+                    return odd || got > (noise ? chars : silent ? chars * 6 / 10 : weak ? chars * 7 / 10 : 2 * chars + 80);
                 };
                 for (size_t bi = 0; bi < bpages.size(); ++bi) {
                     auto& bp = bpages[bi];
@@ -1390,7 +1422,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         for (auto& t : build_aligned_tables(twords, trules, bp.width, built)) built.push_back(std::move(t));
                         // On a scan, a line between two text columns looks like a table grid.
                         if (whole) std::erase_if(built, [](const BuiltTable& t) { return prose_like(t.block.table_rows); });
-                        std::erase_if(built, [](const BuiltTable& t) { return newspaper_columns(t.block.table_rows) || sentence_cells(t.block.table_rows); });
+                        std::erase_if(built, [](const BuiltTable& t) { return newspaper_columns(t.block.table_rows) || sentence_cells(t.block.table_rows) || (!t.drawn && flowing_cells(t.block.table_rows)); });
                         for (auto& t : built) {
                             for (auto& row : t.block.table_rows) for (auto& c : row) c = rtl_line(c);
                             for (auto& row : t.block.table_cells) for (auto& c : row) c.text = rtl_line(c.text);
@@ -1414,7 +1446,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
                                 for (const auto& l : t.lines) { x0 = std::min(x0, l.x0); y0 = std::min(y0, l.y0); x1 = std::max(x1, l.x1); y1 = std::max(y1, l.y1); }
                                 rebuilt = build_table_region(twords, trules, x0, y0, x1, y1, b);
-                                text = sentence_cells(rebuilt ? b.block.table_rows : t.table_rows);
+                                text = sentence_cells(rebuilt ? b.block.table_rows : t.table_rows) || (!(rebuilt && b.drawn) && flowing_cells(rebuilt ? b.block.table_rows : t.table_rows));
                             }
                             if (text) {
                                 for (auto& l : t.lines) split.non_table.push_back(std::move(l));
@@ -1662,6 +1694,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     doc.page_sizes.emplace_back(bp.width, bp.height);
                     for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
                 }
+                for (auto& b : doc.blocks) if (b.role == "table") tidy_table(b);
                 std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
                                    : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);
                 job->total_pages = doc.num_pages;
@@ -1748,6 +1781,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             if (!page_outs[pi].err.empty()) { fail(page_outs[pi].err); return; }
             append_image_page(pi, doc);
         }
+        for (auto& b : doc.blocks) if (b.role == "table") tidy_table(b);
         std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
                            : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);
 

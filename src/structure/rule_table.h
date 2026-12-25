@@ -13,11 +13,20 @@ struct TRule { float x0, y0, x1, y1; };
 
 struct BuiltTable {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+    std::vector<float> cuts;  // column borders, left to right
+    bool drawn = false;       // the column borders are drawn
     DocBlock block;  // role "table"; table_rows (plain grid) and table_cells (with spans)
 };
 
 // A sentence cut into one word per cell: real cells do not consist of "of" or "the" alone.
 bool sentence_cells(const std::vector<std::vector<std::string>>& rows);
+
+// Last repairs on any table: a currency sign that sticks to the cell on its left, and columns that hold nothing but
+// stray words of a group heading.
+void tidy_table(DocBlock& table);
+
+// Text blocks side by side: most cells go on with the sentence of the cell above.
+bool flowing_cells(const std::vector<std::vector<std::string>>& rows);
 
 // Columns of running text rather than table cells?
 bool prose_like(const std::vector<std::vector<std::string>>& rows);
