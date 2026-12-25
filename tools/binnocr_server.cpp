@@ -410,6 +410,24 @@ bool newspaper_columns(const std::vector<std::vector<std::string>>& rows) {
     return longc >= 8 && runs_on * 3 >= longc;
 }
 
+// The text layer reports the full height of the font, with the empty space above the capitals. The box of a line
+// should enclose what is visible: from the top of the tallest kind of letter in it to the baseline or the descenders.
+void fit_to_ink(DocLine& l, const GlyphPage& page) {
+    const std::string text = styles_removed(l.text);
+    if (text.empty() || std::any_of(text.begin(), text.end(), [](unsigned char c) { return c > 0xC9; })) return;  // Latin only
+    float top = 1e9f, bottom = -1e9f;
+    for (const auto& g : page.glyphs) {
+        if (g.base <= l.y0 || g.base > l.y1 + 0.5f || g.x < l.x0 - 1.f || g.x > l.x1 + 1.f || g.uni <= 32) continue;
+        const bool tall = g.uni > 127 || std::isupper(static_cast<int>(g.uni)) || std::isdigit(static_cast<int>(g.uni)) || std::strchr("bdfhijklt()[]{}/|\"'!?&%$#@*", static_cast<int>(g.uni));
+        const bool deep = g.uni < 128 && std::strchr("gjpqyQ()[]{}|,;/@$", static_cast<int>(g.uni));
+        top = std::min(top, g.base - (tall ? 0.73f : 0.52f) * g.size);
+        bottom = std::max(bottom, g.base + (deep ? 0.21f : 0.01f) * g.size);
+    }
+    if (top > bottom) return;
+    l.y0 = std::clamp(top, l.y0, l.y1);
+    l.y1 = std::clamp(bottom, l.y0, l.y1);
+}
+
 // Drawings, maps and photographs also contain straight lines. A real table is mostly filled, with readable cells.
 bool legible(const std::vector<std::vector<std::string>>& rows) {
     size_t cells = 0, filled = 0, good = 0;
@@ -1848,6 +1866,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         interleave_page_tables(pdoc.blocks, figs, fy, bp.width);
                     }
                     if (job->keep_furniture) add_page_furniture(pdoc, p_lines);
+                    if (gp && job->format == "json") for (auto& b : pdoc.blocks) if (b.role != "table") for (auto& l : b.lines) fit_to_ink(l, *gp);
                     doc.page_sizes.emplace_back(bp.width, bp.height);
                     for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
                 }
