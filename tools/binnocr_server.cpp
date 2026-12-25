@@ -390,6 +390,19 @@ float text_similarity(const std::string& a, const std::string& b) {
     return 1.f - static_cast<float>(d[y.size()]) / static_cast<float>(std::max(x.size(), y.size()));
 }
 
+// Share of the text that stands in words of four and more letters, in any script. Scattered signs have hardly any.
+float word_share(const std::string& s) {
+    size_t all = 0, in = 0, run = 0;
+    auto close = [&] { in += run >= 4 ? run : 0; run = 0; };
+    for (char32_t c : decode_utf8(s)) {
+        if (c <= 32) { close(); continue; }
+        ++all;
+        if (c >= 0xC0 || std::isalpha(static_cast<int>(c))) ++run; else close();
+    }
+    close();
+    return all ? static_cast<float>(in) / static_cast<float>(all) : 0.f;
+}
+
 // Text that may come from a font with a wrong character table: hardly any word is English. Other languages in Latin
 // script also land here; the comparison with the page image then clears them. Text in other scripts is not doubted.
 bool doubtful_text(const std::string& s) {
@@ -1206,7 +1219,25 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                    std::none_of(cps.begin(), cps.end(), [](char32_t c) { return c >= U'0' && c <= U'9'; });
                     }
                 }
-                if (std::count(speck.begin(), speck.end(), 1) >= 3) {
+                if (std::count(speck.begin(), speck.end(), 1) < 3) std::fill(speck.begin(), speck.end(), 0);
+                // Ornaments, stamps and dirt on a page of well-read text: short scraps that the recognizer doubts, or in another script.
+                {
+                    size_t good = 0, sure = 0, all = 0, latin = 0;
+                    for (size_t i = 0; i < nl; ++i) {
+                        const size_t n = reading[i].text.size();
+                        all += n;
+                        if (reading[i].confidence >= 0.8f && n >= 8) ++good, sure += n, latin += reading[i].lang == "en" ? n : 0;
+                    }
+                    if (good >= 8 && sure * 10 >= all * 8)
+                        for (size_t i = 0; i < nl; ++i) {
+                            const auto cps = decode_utf8(reading[i].text);
+                            if (cps.size() > 5 || neural_table[i]) continue;
+                            const bool digit = std::any_of(cps.begin(), cps.end(), [](char32_t c) { return c >= U'0' && c <= U'9'; });
+                            const bool foreign = latin * 10 >= sure * 9 && std::all_of(cps.begin(), cps.end(), [](char32_t c) { return c >= 0x900 && c < 0xE00; });
+                            if (reading[i].confidence < (digit ? 0.5f : 0.72f) || foreign) speck[i] = 1;
+                        }
+                }
+                if (std::count(speck.begin(), speck.end(), 1) >= 1) {
                     size_t w = 0;
                     for (size_t i = 0; i < nl; ++i) {
                         if (speck[i]) continue;
@@ -1648,7 +1679,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     }
                     process_page_image(static_cast<int>(bi), img, n_threads);
                     size_t got = 0;
-                    for (const auto& l : page_outs[bi].lines) got += l.confidence >= 0.6f ? l.text.size() : 0;
+                    for (const auto& l : page_outs[bi].lines) got += l.confidence >= 0.6f && l.text.size() >= 5 ? l.text.size() : 0;  // a photo reads as scattered letters
                     for (const auto& t : page_outs[bi].tables) for (const auto& row : t.block.table_rows) for (const auto& c : row) got += c.size();
                     if (mathy) {
                         std::string ours;
@@ -1660,7 +1691,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         std::string ours;
                         for (const auto& l : page_outs[bi].lines) ours += l.text + "\n";
                         for (const auto& t : page_outs[bi].tables) for (const auto& row : t.block.table_rows) for (const auto& c : row) ours += c + " ";
-                        if (got * 3 > chars && english_ratio(ours) > theirs + 0.3f) return true;
+                        if ((got * 3 > chars && english_ratio(ours) > theirs + 0.3f) || (got * 5 > chars && got > 120 && word_share(ours) > word_share(all) + 0.3f)) return true;
                     }
                     return odd || got > (noise ? chars : silent ? chars * 6 / 10 : weak ? chars * 7 / 10 : 2 * chars + 80);
                 };
