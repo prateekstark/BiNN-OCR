@@ -1203,11 +1203,87 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 formula_cnt = 0;
                 for (size_t i = 0; i < nl; ++i) formula_cnt += formula[i] = formula_like(reading[i].text);
             }
+            // Exercise lists: rows of a number and an expression ("12. a + [b - (a - b)]."). Found while the plain readings are
+            // still there; read after everything else.
+            struct Exercise { std::string label; LineBox num, expr; };
+            std::vector<Exercise> exercises;
+            if (math_rec && math_rec->loaded() && nl >= 4) {
+                auto number_only = [](const std::string& s, std::string& label) {
+                    size_t i = 0;
+                    std::string d;
+                    while (i < s.size() && !std::isdigit(static_cast<unsigned char>(s[i]))) if (++i > 3) return size_t{0};
+                    while (i < s.size() && std::isdigit(static_cast<unsigned char>(s[i]))) d += s[i++];
+                    if (d.empty() || d.size() > 3 || i >= s.size() || !std::strchr(".,:)", s[i])) return size_t{0};
+                    label = d + (s[i] == ')' ? ")" : ".");
+                    return i + 1;
+                };
+                for (size_t i = 0; i < nl; ++i) {
+                    const LineBox& b = boxes[i];
+                    const float h = b.y1 - b.y0;
+                    Exercise e{"", b, b};
+                    const size_t cut = number_only(reading[i].text, e.label);
+                    if (!cut) continue;
+                    std::string rest;
+                    e.expr.x0 = b.x1;
+                    if (reading[i].text.size() > cut + 1) {
+                        rest = reading[i].text.substr(cut);
+                        if (running_text(rest)) continue;
+                        // Cut at the gap after the number, and make sure that it is the number that was cut off.
+                        const GrayImage line = crop_line(img, b, 0);
+                        int gaps = 0;
+                        bool done = false;
+                        for (int x = 2, s = -1; x < std::min(line.w, static_cast<int>(5 * h)) && gaps < 4 && !done; ++x) {
+                            bool ink = false;
+                            for (int y = line.h / 8; y < line.h && !ink; ++y) ink = line.px[static_cast<size_t>(y) * line.w + x] < 140;
+                            if (!ink) { if (s < 0) s = x; continue; }
+                            if (s > 2 && static_cast<float>(x - s) > 0.22f * h) {
+                                ++gaps;
+                                LineBox num = b;
+                                num.x1 = b.x0 + static_cast<float>(s);
+                                const GrayImage c = crop_line(img, num, 3);
+                                std::string again;
+                                const std::string got = rec->recognize(c.px.data(), c.w, c.h, "en").text;
+                                if (const size_t m = number_only(got, again); m && m + 1 >= got.size() && again == e.label) e.num = num, e.expr.x0 = b.x0 + 0.5f * static_cast<float>(s + x), done = true;
+                            }
+                            s = -1;
+                        }
+                        if (!done) continue;
+                    }
+                    // The rest of the row, however many pieces the line finder made of it.
+                    std::vector<size_t> row;
+                    for (size_t j = 0; j < nl; ++j)
+                        if (j != i && boxes[j].x0 > e.num.x1 - 2 && boxes[j].y0 < 0.5f * (b.y0 + b.y1) && boxes[j].y1 > 0.5f * (b.y0 + b.y1)) row.push_back(j);
+                    std::sort(row.begin(), row.end(), [&](size_t p, size_t q) { return boxes[p].x0 < boxes[q].x0; });
+                    for (size_t j : row) {
+                        if (boxes[j].x0 - e.expr.x1 > 3.5f * h) break;
+                        rest += " " + reading[j].text;
+                        e.expr.x1 = std::max(e.expr.x1, boxes[j].x1), e.expr.y0 = std::min(e.expr.y0, boxes[j].y0), e.expr.y1 = std::max(e.expr.y1, boxes[j].y1);
+                    }
+                    if (e.expr.x1 - e.expr.x0 > h && formula_like(rest) && !running_text(rest)) exercises.push_back(std::move(e));
+                }
+                // A list has several numbers below each other.
+                std::vector<char> listed(exercises.size(), 0);
+                for (size_t i = 0; i < exercises.size(); ++i) {
+                    int n = 0;
+                    for (const auto& o : exercises) n += std::abs(o.num.x1 - exercises[i].num.x1) < 0.7f * (exercises[i].num.y1 - exercises[i].num.y0);
+                    listed[i] = n >= 4;
+                }
+                size_t w = 0;
+                for (size_t i = 0; i < exercises.size(); ++i) if (listed[i]) { if (w != i) exercises[w] = std::move(exercises[i]); ++w; }
+                exercises.resize(w);
+            }
             // Display formulas are cut into pieces by the line finder: find them again by their ink and read each as one.
             if (math_rec && math_rec->loaded() && nl >= 3) {
                 std::vector<char> prose(nl, 0);
                 for (size_t i = 0; i < nl; ++i) prose[i] = running_text(reading[i].text);
                 auto found = find_display_formulas(img, boxes, prose, med_h);
+                for (auto& e : exercises)  // fractions reach above and below the line of the number
+                    for (const auto& q : found) {
+                        const float cy = 0.5f * (e.num.y0 + e.num.y1);
+                        if (q.y0 > cy || q.y1 < cy || q.x1 < e.expr.x0 || q.x0 > e.expr.x1) continue;
+                        if (std::count_if(exercises.begin(), exercises.end(), [&](const Exercise& o) { return 0.5f * (o.num.y0 + o.num.y1) > q.y0 && 0.5f * (o.num.y0 + o.num.y1) < q.y1; }) != 1) continue;
+                        e.expr.y0 = std::min(e.expr.y0, q.y0), e.expr.y1 = std::max(e.expr.y1, q.y1), e.expr.x1 = std::max(e.expr.x1, q.x1);
+                    }
                 std::vector<std::string> latex(found.size());
                 parallel_for(static_cast<int>(found.size()), line_workers, [&](int k) {
                     const auto [mr, spam] = read_formula(found[static_cast<size_t>(k)], 1);
@@ -1279,6 +1355,64 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             }
             for (auto& dl : dlines) if (dl.lang == "en" && dl.text.compare(0, 2, "$$") != 0) dl.text = fix_latin_confusions(dl.text);
             for (auto& dl : dlines) if (dl.lang == "en") dl.text = wrap_inline_equations(dl.text);
+            if (!exercises.empty()) {
+                // Some room for exponents, but never into the row above or below.
+                for (auto& e : exercises) {
+                    const float cy = 0.5f * (e.num.y0 + e.num.y1), h = e.num.y1 - e.num.y0;
+                    float lo = -1e9f, hi = 1e9f;
+                    for (const auto& o : exercises) {
+                        const float oy = 0.5f * (o.num.y0 + o.num.y1);
+                        if (oy < cy - 0.5f * h) lo = std::max(lo, 0.5f * (oy + cy) - 0.05f * h);
+                        if (oy > cy + 0.5f * h) hi = std::min(hi, 0.5f * (oy + cy) + 0.05f * h);
+                    }
+                    // read_formula adds a margin of 8 pixels.
+                    e.expr.y0 = std::max(e.expr.y0, lo + 8.f), e.expr.y1 = std::min(e.expr.y1, hi - 8.f);
+                }
+                // The same numbers inside of formulas that were read as a whole.
+                for (auto& d : dlines) {
+                    if (d.text.compare(0, 2, "$$") != 0) continue;
+                    size_t i = 2;
+                    while (i < d.text.size() && std::isdigit(static_cast<unsigned char>(d.text[i]))) ++i;
+                    if (i < 4 || i > 5 || i >= d.text.size() || !std::strchr(".,", d.text[i])) continue;
+                    const std::string label = d.text.substr(2, i - 2) + ".";
+                    ++i;
+                    for (bool more = true; more;) {
+                        more = false;
+                        for (const char* s : {"\\quad", "\\qquad", "\\ ", "\\,", "~", " "}) if (d.text.compare(i, std::strlen(s), s) == 0) i += std::strlen(s), more = true;
+                    }
+                    if (i + 4 >= d.text.size() || std::isdigit(static_cast<unsigned char>(d.text[i])) || d.text.compare(d.text.size() - 2, 2, "$$") != 0) continue;
+                    d.text = label + " $" + d.text.substr(i, d.text.size() - 2 - i) + "$", d.item = true;
+                }
+                std::vector<std::string> latex(exercises.size());
+                parallel_for(static_cast<int>(exercises.size()), line_workers, [&](int k) {
+                    auto [mr, spam] = read_formula(exercises[static_cast<size_t>(k)].expr, 1);
+                    std::string& s = mr.latex;
+                    while (!s.empty() && std::strchr(".,;:~ ", s.back()) && !(s.size() > 1 && s[s.size() - 2] == '\\')) s.pop_back();
+                    if (!spam && mr.tokens >= 3 && mr.avg_conf >= 0.5f && s.find('$') == std::string::npos) latex[static_cast<size_t>(k)] = s;
+                });
+                for (size_t k = 0; k < exercises.size(); ++k) {
+                    if (latex[k].empty()) continue;
+                    const auto& e = exercises[k];
+                    LineBox row = e.num;
+                    row.x1 = e.expr.x1, row.y0 = std::min(e.num.y0, e.expr.y0), row.y1 = std::max(e.num.y1, e.expr.y1);
+                    size_t at = nl, m = 0;
+                    std::vector<LineBox> kb;
+                    std::vector<DocLine> kl;
+                    for (size_t i = 0; i < nl; ++i) {  // whatever was read here before, also formulas that took in several rows
+                        const float ov = std::min(boxes[i].y1, row.y1) - std::max(boxes[i].y0, row.y0), cx = 0.5f * (boxes[i].x0 + boxes[i].x1);
+                        if (ov > 0.45f * std::min(boxes[i].y1 - boxes[i].y0, row.y1 - row.y0) && cx > row.x0 - 2 && cx < row.x1 + 2 && dlines[i].id.find("_x") == std::string::npos) { at = std::min(at, m); continue; }
+                        kb.push_back(std::move(boxes[i])), kl.push_back(std::move(dlines[i])), ++m;
+                    }
+                    if (at > m) { at = 0; while (at < m && kb[at].y0 < row.y0) ++at; }
+                    row.id = "p" + std::to_string(pi) + "_x" + std::to_string(k), row.page_idx = pi, row.role = "text";
+                    DocLine d;
+                    d.id = row.id, d.page_idx = pi, d.x0 = row.x0, d.y0 = row.y0, d.x1 = row.x1, d.y1 = row.y1;
+                    d.text = e.label + " $" + latex[k] + "$", d.lang = "en", d.confidence = 0.8f, d.item = true;
+                    kb.insert(kb.begin() + static_cast<long>(at), row), kl.insert(kl.begin() + static_cast<long>(at), d);
+                    boxes = std::move(kb), dlines = std::move(kl);
+                    nl = boxes.size();
+                }
+            }
             page_outs[pi].width = static_cast<float>(img.w);
             page_outs[pi].height = static_cast<float>(img.h);
             {
@@ -1432,14 +1566,17 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     // A scan with somebody else's reading behind it: ours replaces it if it has clearly more real words.
                     const float theirs = english_ratio(all);
                     const bool weak = !stamp && !noise && !silent && !odd && is_scanned_page(*gp) && theirs < 0.85f && letters > 400;
-                    if (!stamp && !odd && !noise && !silent && !weak) return false;
+                    // The hidden text of a scan never holds usable formulas: a page with several of them is read from its image.
+                    const auto formulas = std::count_if(bp.lines.begin(), bp.lines.end(), [](const DocLine& l) { return formula_like(l.text) && !running_text(l.text); });
+                    const bool mathy = !stamp && !noise && !silent && !odd && gp->hidden > 100 && is_scanned_page(*gp) && formulas >= 3 && math_rec && math_rec->loaded();
+                    if (!stamp && !odd && !noise && !silent && !weak && !mathy) return false;
                     std::string path;
                     GrayImage img;
                     const std::string pdf = upload_path.string();
                     const bool ok = render_pdf_page(pdf, bp.page_idx + 1, page_dpi(pdf, bp.page_idx + 1, 200), (tdir / ("oc_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr);
                     if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                     if (!ok) return false;
-                    if (odd || weak) {
+                    if ((odd || weak) && !mathy) {
                         // Read some of the lines and compare. The text layer loses only against a clear, different reading.
                         std::vector<const DocLine*> pick;
                         for (const auto& l : bp.lines) if (l.text.size() >= 12 && l.x1 - l.x0 > 4 * (l.y1 - l.y0)) pick.push_back(&l);
@@ -1468,6 +1605,11 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     size_t got = 0;
                     for (const auto& l : page_outs[bi].lines) got += l.confidence >= 0.6f ? l.text.size() : 0;
                     for (const auto& t : page_outs[bi].tables) for (const auto& row : t.block.table_rows) for (const auto& c : row) got += c.size();
+                    if (mathy) {
+                        std::string ours;
+                        for (const auto& l : page_outs[bi].lines) if (l.text.compare(0, 2, "$$") != 0) ours += l.text + "\n";
+                        return english_ratio(ours) > theirs - 0.10f;
+                    }
                     return odd || got > (noise ? chars : silent ? chars * 6 / 10 : weak ? chars * 7 / 10 : 2 * chars + 80);
                 };
                 for (size_t bi = 0; bi < bpages.size(); ++bi) {
