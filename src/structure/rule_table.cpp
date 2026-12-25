@@ -369,6 +369,16 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
             for (const Line* l : use) if (l->segs.size() * 2 >= med) k.push_back(l);
             if (k.size() >= 3) use = k;
         }
+        // Headings between the rows hang over the gaps of the numbers: with enough rows of numbers only those count.
+        {
+            std::vector<const Line*> k;
+            for (const Line* l : use) {
+                size_t nums = 0;
+                for (const auto& s : l->segs) { std::string t; for (int w : s.w) append_text(t, words[static_cast<size_t>(w)].text); nums += numeric(t) || t == "-" || t == "\xE2\x80\x94"; }
+                if (nums * 2 >= l->segs.size()) k.push_back(l);
+            }
+            if (k.size() >= 6 && k.size() * 10 >= use.size() * 6) use = k;
+        }
         const int nb = std::max(1, static_cast<int>(std::ceil(b - a)));
         std::vector<int> cov(static_cast<size_t>(nb), 0);
         for (const Line* l : use)
@@ -401,7 +411,7 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
             size_t two = 0, any = 0;
             for (const auto& l : lines) { int c = 0; for (const auto& s : l.segs) c += s.x0 > edges[k] - 1 && s.x1 < edges[k + 1] + 1; two += c >= 2; any += c >= 1; }
             // In a triangle of numbers the lower rows leave the columns on the right empty: count the rows that reach this column.
-            if (two >= 2 && (two * 10 >= lines.size() * 6 || (two >= 4 && two * 10 >= any * 7))) for (float c : stream_cuts(edges[k] + 1, edges[k + 1] - 1, true)) extra.push_back(c);
+            if (two >= 2 && (two * 10 >= lines.size() * 6 || (two >= 4 && two * 10 >= any * 6))) for (float c : stream_cuts(edges[k] + 1, edges[k + 1] - 1, true)) extra.push_back(c);
         }
         cuts.insert(cuts.end(), extra.begin(), extra.end());
         std::sort(cuts.begin(), cuts.end());
@@ -645,7 +655,7 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
         size_t b = a;
         while (b + 1 < lines.size() && nrul[b] == 0) ++b;
         std::vector<int> num(nc, 0);
-        for (size_t li = a; li <= b; ++li) for (const auto& c : lc[li]) num[c.a] += numeric(c.text);
+        for (size_t li = a; li <= b; ++li) for (const auto& c : lc[li]) num[c.a] += numeric(c.text) || (c.text.size() < 40 && (std::isdigit(static_cast<unsigned char>(c.text[0])) || (c.text[0] == '$' && c.text.size() > 1)));  // also "12 months"
         bool rows = std::count_if(num.begin(), num.end(), [](int n) { return n >= 2; }) >= 2;
         if (!rows && b >= a + 2 && nc >= 4) {  // or lines of short entries that all fill the same columns
             size_t full = 0, cells = 0, ws = 0;
@@ -1183,7 +1193,15 @@ std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, co
         for (size_t i = 0; i < lines.size();) {
             if (cells(lines[i]) < 2) { ++i; continue; }
             size_t e = i, single = 0;
+            auto numbers = [&](const Line& l) { return std::count_if(l.segs.begin(), l.segs.end(), [&](const Seg& s) { return numeric(words[static_cast<size_t>(s.w.back())].text); }); };
+            std::vector<float> pitch;
+            size_t valued = 0;  // rows with numbers so far
             for (size_t j = i + 1; j < lines.size(); ++j) {
+                // Column headings after a wide space begin the next table.
+                const float step = lines[j].cy() - lines[j - 1].cy();
+                valued += numbers(lines[j - 1]) >= 1;
+                if (valued >= 3 && step > 1.6f * median(pitch, h) && numbers(lines[j - 1]) >= 1 && lines[j].segs.size() >= 2 && numbers(lines[j]) == 0) break;
+                pitch.push_back(step);
                 if (lines[j].y0 - lines[j - 1].y1 > 2.2f * h || stops(lines[j], &lines[e])) break;
                 if (cells(lines[j]) >= 2) { e = j; single = 0; }
                 else if (++single > 2) break;
