@@ -1132,6 +1132,8 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
             size_t marks = 0;  // items of a list in the cell
             for (const char* b : {"\xE2\x80\xA2", "\xE2\x96\xAA", "\xE2\x97\x8F", "+ ", "\xE2\x80\x93 "})
                 for (size_t at = x.find(b); at != std::string::npos; at = x.find(b, at + 1)) marks += at == 0 || x[at - 1] == ' ';
+            // A mark in a column of its own, with words beside it. A dash beside a number is an empty value.
+            if (x.size() <= 3 && !std::isalnum(static_cast<unsigned char>(x[0])) && c + 1 < R[r].size() && R[r][c + 1].size() > 3 && std::isalpha(static_cast<unsigned char>(R[r][c + 1][0]))) marks += 1;
             lists += marks >= 1;
             wordsn += static_cast<size_t>(k);
             nums += k <= 3 && std::any_of(x.begin(), x.end(), [](unsigned char ch) { return std::isdigit(ch); });
