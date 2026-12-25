@@ -369,6 +369,7 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
             for (const Line* l : use) if (l->segs.size() * 2 >= med) k.push_back(l);
             if (k.size() >= 3) use = k;
         }
+        std::vector<const Line*> heads;  // all lines, if only some of them count
         // Headings between the rows hang over the gaps of the numbers: with enough rows of numbers only those count.
         {
             std::vector<const Line*> k;
@@ -377,7 +378,7 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
                 for (const auto& s : l->segs) { std::string t; for (int w : s.w) append_text(t, words[static_cast<size_t>(w)].text); nums += numeric(t) || t == "-" || t == "\xE2\x80\x94"; }
                 if (nums * 2 >= l->segs.size()) k.push_back(l);
             }
-            if (k.size() >= 6 && k.size() * 10 >= use.size() * 6) use = k;
+            if (k.size() >= 6 && k.size() * 10 >= use.size() * 6 && k.size() < use.size()) heads = use, use = k;
         }
         const int nb = std::max(1, static_cast<int>(std::ceil(b - a)));
         std::vector<int> cov(static_cast<size_t>(nb), 0);
@@ -396,7 +397,17 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
             while (i < nb && cov[static_cast<size_t>(i)] > thr) ++i;
             const int s = i;
             while (i < nb && cov[static_cast<size_t>(i)] <= thr) ++i;
-            if (i < nb && static_cast<float>(i - s) >= gmin) res.push_back(a + 0.5f * static_cast<float>(s + i));
+            if (i >= nb || static_cast<float>(i - s) < gmin) continue;
+            float at = 0.5f * static_cast<float>(s + i);
+            if (!heads.empty()) {  // inside the gap, where the headings leave room too
+                std::vector<int> over(static_cast<size_t>(i - s) + 1, 0);
+                for (const Line* l : heads) for (const auto& g : l->segs) for (int q = std::max(s, static_cast<int>(g.x0 - a)); q <= std::min(i, static_cast<int>(g.x1 - a)); ++q) ++over[static_cast<size_t>(q - s)];
+                const int low = *std::min_element(over.begin(), over.end());
+                float best = 1e9f;
+                const float mid = at;
+                for (int q = s; q <= i; ++q) if (over[static_cast<size_t>(q - s)] == low && std::abs(static_cast<float>(q) - mid) < best) best = std::abs(static_cast<float>(q) - mid), at = static_cast<float>(q);
+            }
+            res.push_back(a + at);
         }
         return res;
     };
