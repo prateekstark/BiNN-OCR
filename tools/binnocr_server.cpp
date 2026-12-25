@@ -1423,7 +1423,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         for (auto& t : build_aligned_tables(twords, trules, bp.width, built)) built.push_back(std::move(t));
                         // On a scan, a line between two text columns looks like a table grid.
                         if (whole) std::erase_if(built, [](const BuiltTable& t) { return prose_like(t.block.table_rows); });
-                        std::erase_if(built, [](const BuiltTable& t) { return newspaper_columns(t.block.table_rows) || sentence_cells(t.block.table_rows) || (!t.drawn && flowing_cells(t.block.table_rows)); });
+                        std::erase_if(built, [](const BuiltTable& t) { return (newspaper_columns(t.block.table_rows) && !(t.drawn && t.cuts.size() >= 4)) || sentence_cells(t.block.table_rows) || (!t.drawn && flowing_cells(t.block.table_rows)); });
                         // The labels of a bar chart line up like a table.
                         {
                             std::vector<PdfRule> wr;
