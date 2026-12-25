@@ -1,0 +1,529 @@
+#include "structure/chart_read.h"
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <optional>
+#include <set>
+
+namespace binnocr {
+namespace {
+
+// All geometry is done for upright bars. Horizontal bars are turned: x' = y, y' = -x, so that values grow upwards.
+struct Box { float x0, y0, x1, y1; float cx() const { return 0.5f * (x0 + x1); } float cy() const { return 0.5f * (y0 + y1); } };
+struct Seg { Box b; uint32_t rgb; std::optional<double> value; bool printed = false; };
+struct Column { float x0, x1; std::vector<Seg> segs; };
+struct Number { double v; std::string pre, post; int decimals; };
+
+float mid(std::vector<float> v) {
+    if (v.empty()) return 0.f;
+    std::nth_element(v.begin(), v.begin() + static_cast<long>(v.size() / 2), v.end());
+    return v[v.size() / 2];
+}
+
+// "1,250", "-3.5%", "$4.2bn", "(12)", "−0.75"
+std::optional<Number> number(std::string s) {
+    for (const char* minus : {"\xE2\x88\x92", "\xE2\x80\x93", "\xE2\x80\x90", "\xE2\x80\x91"})
+        if (s.rfind(minus, 0) == 0) s = "-" + s.substr(std::strlen(minus));
+    Number n{0, "", "", 0};
+    bool neg = false;
+    size_t i = 0;
+    if (!s.empty() && s[0] == '(' && s.back() == ')') neg = true, s = s.substr(1, s.size() - 2);
+    if (i < s.size() && (s[i] == '-' || s[i] == '+')) neg = neg || s[i] == '-', ++i;
+    for (const char* c : {"US$", "$", "\xE2\x82\xAC", "\xC2\xA3", "\xC2\xA5", "\xE2\x82\xB9"})
+        if (s.compare(i, std::strlen(c), c) == 0) { n.pre = c; i += std::strlen(c); break; }
+    if (i < s.size() && s[i] == '-') neg = true, ++i;
+    std::string d;
+    bool dot = false;
+    const size_t start = i;
+    for (; i < s.size(); ++i) {
+        if (std::isdigit(static_cast<unsigned char>(s[i]))) { d += s[i]; n.decimals += dot; }
+        else if (s[i] == '.' && !dot && i + 1 < s.size()) dot = true, d += '.';
+        else if (s[i] == ',' && i > start && i + 3 < s.size() + 1 && std::isdigit(static_cast<unsigned char>(s[std::min(i + 1, s.size() - 1)])) && (s.size() - i == 4 || i + 4 <= s.size())) continue;
+        else break;
+    }
+    if (d.empty() || d == ".") return std::nullopt;
+    n.post = s.substr(i);
+    static const std::set<std::string> units = {"", "%", "k", "K", "m", "M", "mn", "bn", "B", "b", "tn", "T", "x", "X", "pp", "bps", "GW", "MW", "Mt", "Gt"};
+    if (!units.count(n.post)) return std::nullopt;
+    n.v = std::strtod(d.c_str(), nullptr) * (neg ? -1 : 1);
+    return n;
+}
+
+std::string print(double v, int decimals, const std::string& pre, const std::string& post) {
+    char b[64];
+    std::snprintf(b, sizeof b, "%.*f", decimals, std::abs(v) < 0.5 * std::pow(10.0, -decimals) ? 0.0 : v);
+    std::string s = b;
+    const bool neg = s[0] == '-';
+    return (neg ? "-" : "") + pre + s.substr(neg) + post;
+}
+
+struct Axis { double a = 0, b = 0; double step = 0; std::string pre, post; int decimals = 0; std::vector<int> words; bool ok = false; float x = 0, y0 = 0, y1 = 0; };  // value = a + b * y
+
+class Reader {
+public:
+    Reader(const std::vector<ChartFill>& f, const std::vector<TWord>& w, bool flat) : words_(w), flat_(flat) {
+        for (const auto& q : w) box_.push_back(turn({q.x0, q.y0, q.x1, q.y1}));
+        for (const auto& q : w) num_.push_back(number(q.text));
+        for (const auto& q : f) fills_.push_back({turn({q.x0, q.y0, q.x1, q.y1}), q.rgb, q.box});
+    }
+
+    std::vector<ReadChart> run(float page_len) {
+        std::vector<ReadChart> out;
+        std::vector<Seg> bars;
+        for (const auto& f : fills_) {
+            const float t = f.b.x1 - f.b.x0, len = f.b.y1 - f.b.y0;
+            if (!f.box || t < 1.2f || t > 90.f || len > 0.8f * page_len) continue;
+            if (((f.rgb >> 16) & 255) > 250 && ((f.rgb >> 8) & 255) > 250 && (f.rgb & 255) > 250) continue;
+            bool again = false;  // drawn twice, or filled anew
+            for (size_t k = bars.size(); k-- > 0 && bars.size() - k < 400;) {
+                Seg& o = bars[k];
+                if (std::abs(o.b.x0 - f.b.x0) < 0.3f && std::abs(o.b.x1 - f.b.x1) < 0.3f && std::abs(o.b.y0 - f.b.y0) < 0.3f && std::abs(o.b.y1 - f.b.y1) < 0.3f) { o.rgb = f.rgb; again = true; break; }
+            }
+            if (!again) bars.push_back({f.b, f.rgb, {}, false});
+        }
+        if (bars.size() < 3 || bars.size() > 5000) return out;
+        std::sort(bars.begin(), bars.end(), [](const Seg& a, const Seg& b) { return a.b.x1 - a.b.x0 < b.b.x1 - b.b.x0; });
+        for (size_t i = 0; i < bars.size();) {
+            size_t j = i + 1;
+            while (j < bars.size() && (bars[j].b.x1 - bars[j].b.x0) - (bars[j - 1].b.x1 - bars[j - 1].b.x0) < 0.12f && (bars[j].b.x1 - bars[j].b.x0) < 1.06f * (bars[i].b.x1 - bars[i].b.x0) + 0.2f) ++j;
+            std::vector<Seg> same(bars.begin() + static_cast<long>(i), bars.begin() + static_cast<long>(j));
+            i = j;
+            while (same.size() >= 3) {
+                auto cols = columns(same);
+                if (cols.size() < 3) break;
+                for (auto& p : panels(cols)) if (auto c = chart(p)) out.push_back(std::move(*c));
+            }
+        }
+        return out;
+    }
+
+private:
+    struct Fill { Box b; uint32_t rgb; bool box; };
+    const std::vector<TWord>& words_;
+    bool flat_;
+    std::vector<Box> box_;
+    std::vector<std::optional<Number>> num_;
+    std::vector<Fill> fills_;
+    float base_ = 0;
+    std::vector<Axis> known_;  // axes of earlier panels, for panels that share one
+
+    Box turn(const Box& b) const { return flat_ ? Box{b.y0, -b.x1, b.y1, -b.x0} : b; }
+    Box back(const Box& b) const { return flat_ ? Box{-b.y1, b.x0, -b.y0, b.x1} : b; }
+
+    // Takes the columns that stand on the most frequent edge out of `s`. Boxes that touch are parts of a stack.
+    std::vector<Column> columns(std::vector<Seg>& s) {
+        std::vector<Column> out;
+        std::vector<std::pair<float, float>> e;  // edge, x
+        for (const auto& q : s) e.push_back({q.b.y1, q.b.x0}), e.push_back({q.b.y0, q.b.x0});
+        std::sort(e.begin(), e.end());
+        size_t best = 0;
+        for (size_t i = 0; i < e.size(); ++i) {
+            std::vector<float> xs;
+            for (size_t j = i; j < e.size() && e[j].first - e[i].first < 0.7f; ++j) xs.push_back(e[j].second);
+            std::sort(xs.begin(), xs.end());
+            size_t n = !xs.empty();
+            for (size_t k = 1; k < xs.size(); ++k) n += xs[k] - xs[k - 1] > 0.8f;
+            if (n > best || (n == best && n > 0 && e[i].first > base_)) best = n, base_ = e[i].first + 0.35f;
+        }
+        if (best < 3) { s.clear(); return out; }
+        std::vector<char> gone(s.size(), 0);
+        for (size_t i = 0; i < s.size(); ++i) {
+            if (gone[i] || (std::abs(s[i].b.y1 - base_) > 0.8f && std::abs(s[i].b.y0 - base_) > 0.8f)) continue;
+            Column c{s[i].b.x0, s[i].b.x1, {s[i]}};
+            gone[i] = 1;
+            float top = s[i].b.y0, bottom = s[i].b.y1;
+            for (bool more = true; more;) {
+                more = false;
+                for (size_t j = 0; j < s.size(); ++j) {
+                    if (gone[j] || std::abs(s[j].b.x0 - c.x0) > 0.7f) continue;
+                    if (std::abs(s[j].b.y1 - top) < 1.3f) top = s[j].b.y0;
+                    else if (std::abs(s[j].b.y0 - bottom) < 1.3f) bottom = s[j].b.y1;
+                    else continue;
+                    c.segs.push_back(s[j]);
+                    gone[j] = 1;
+                    more = true;
+                }
+            }
+            out.push_back(std::move(c));
+        }
+        std::vector<Seg> rest;
+        for (size_t i = 0; i < s.size(); ++i) if (!gone[i]) rest.push_back(s[i]);
+        s = std::move(rest);
+        std::sort(out.begin(), out.end(), [](const Column& a, const Column& b) { return a.x0 < b.x0; });
+        // Overlapping columns are not bars of one chart.
+        size_t over = 0;
+        for (size_t k = 1; k < out.size(); ++k) over += out[k].x0 < out[k - 1].x1 - 0.35f * (out[k].x1 - out[k].x0);
+        if (over * 5 > out.size()) out.clear();
+        return out;
+    }
+
+    // Charts side by side on one line: an axis or a wide gap stands between them.
+    std::vector<std::vector<Column>> panels(const std::vector<Column>& c) {
+        std::vector<float> gap;
+        for (size_t k = 1; k < c.size(); ++k) gap.push_back(c[k].x0 - c[k - 1].x1);
+        const float typ = mid(gap), t = c[0].x1 - c[0].x0;
+        std::vector<float> wide = gap;
+        std::sort(wide.begin(), wide.end());
+        const float usual = std::max({typ, wide[wide.size() * 8 / 10], 0.5f * t});
+        std::vector<std::vector<Column>> out(1);
+        for (size_t k = 0; k < c.size(); ++k) {
+            if (k > 0) {
+                size_t ticks = 0;
+                float lo = 1e9f, hi = -1e9f;
+                for (const auto& q : c) for (const auto& s : q.segs) lo = std::min(lo, s.b.y0), hi = std::max(hi, s.b.y1);
+                for (size_t w = 0; w < box_.size(); ++w)
+                    ticks += num_[w] && box_[w].x0 > c[k - 1].x1 - 1 && box_[w].x1 < c[k].x0 + 1 && box_[w].cy() > lo - 30 && box_[w].cy() < hi + 6;
+                if (ticks >= 3 || gap[k - 1] > 2.6f * usual + 6.f) out.emplace_back();
+            }
+            out.back().push_back(c[k]);
+        }
+        return out;
+    }
+
+    // Numbers in a line beside the plot whose positions and values fit one scale.
+    Axis axis(const std::vector<Column>& c, float lo, float hi) {
+        Axis best;
+        const float left = c.front().x0, right = c.back().x1, reach = flat_ ? 60.f : 130.f;
+        std::vector<int> in;
+        for (size_t w = 0; w < box_.size(); ++w) {
+            const Box& b = box_[w];
+            if (!num_[w] || b.cy() < lo - 0.8f * (hi - lo) - 25 || b.cy() > hi + 0.5f * (hi - lo) + 12) continue;
+            if ((b.x1 < left + 3 && b.x1 > left - reach) || (b.x0 > right - 3 && b.x0 < right + reach)) in.push_back(static_cast<int>(w));
+        }
+        for (int side = 0; side < 3; ++side) {
+            auto at = [&](int w) { const Box& b = box_[static_cast<size_t>(w)]; return side == 0 ? b.x1 : side == 1 ? b.x0 : b.cx(); };
+            std::sort(in.begin(), in.end(), [&](int a, int b) { return at(a) < at(b); });
+            for (size_t i = 0; i < in.size();) {
+                size_t j = i + 1;
+                while (j < in.size() && at(in[j]) - at(in[j - 1]) < 0.9f && at(in[j]) - at(in[i]) < 3.f) ++j;
+                std::vector<int> g(in.begin() + static_cast<long>(i), in.begin() + static_cast<long>(j));
+                i = j;
+                if (g.size() < 3) continue;
+                std::sort(g.begin(), g.end(), [&](int a, int b) { return box_[static_cast<size_t>(a)].cy() < box_[static_cast<size_t>(b)].cy(); });
+                if (Axis a = fit(g); a.ok) {
+                    const float d = std::min(std::abs(a.x - left), std::abs(a.x - right)), bd = std::min(std::abs(best.x - left), std::abs(best.x - right));
+                    if (!best.ok || a.words.size() > best.words.size() + 1 || (a.words.size() + 1 >= best.words.size() && d < bd)) best = a;
+                }
+            }
+        }
+        if (best.ok) { known_.push_back(best); return best; }
+        for (const auto& k : known_) if (k.y0 < lo + 0.3f * (hi - lo) + 10 && k.y1 > base_ - 12) { best = k; best.words.clear(); }
+        return best;
+    }
+
+    Axis fit(const std::vector<int>& all) const {
+        // The longest run of evenly spaced numbers.
+        Axis best;
+        for (size_t s = 0; s + 2 < all.size(); ++s) {
+            std::vector<int> g = {all[s]};
+            const auto Y = [&](int w) { return static_cast<double>(box_[static_cast<size_t>(w)].cy()); };
+            const auto V = [&](int w) { return num_[static_cast<size_t>(w)]->v; };
+            const double dy = Y(all[s + 1]) - Y(all[s]), dv = V(all[s + 1]) - V(all[s]);
+            if (dy < 5 || dv >= 0) continue;
+            const double b = dv / dy;
+            for (size_t k = s + 1; k < all.size(); ++k) if (std::abs(V(all[s]) + b * (Y(all[k]) - Y(all[s])) - V(all[k])) < 0.09 * std::abs(dv)) g.push_back(all[k]);
+            if (g.size() < 3 || g.size() <= best.words.size()) continue;
+            double sy = 0, sv = 0, syy = 0, syv = 0;
+            const double n = static_cast<double>(g.size());
+            for (int w : g) sy += Y(w), sv += V(w), syy += Y(w) * Y(w), syv += Y(w) * V(w);
+            Axis a;
+            a.b = (n * syv - sy * sv) / (n * syy - sy * sy);
+            a.a = (sv - a.b * sy) / n;
+            a.step = std::abs(dv);
+            a.words = g;
+            a.ok = true;
+            a.y0 = box_[static_cast<size_t>(g.front())].cy(), a.y1 = box_[static_cast<size_t>(g.back())].cy(), a.x = box_[static_cast<size_t>(g[0])].cx();
+            for (int w : g) {
+                const auto& q = *num_[static_cast<size_t>(w)];
+                if (!q.pre.empty()) a.pre = q.pre;
+                if (!q.post.empty()) a.post = q.post;
+                a.decimals = std::max(a.decimals, q.decimals);
+            }
+            best = a;
+        }
+        return best;
+    }
+
+    // Values printed in or at the end of the bars.
+    size_t printed(std::vector<Column>& c, std::vector<int>& used, std::string& pre, std::string& post, int& decimals, const Axis& ax) {
+        struct Hit { float d; int w; Seg* s; };
+        std::vector<Hit> hits;
+        const std::set<int> ticks(ax.words.begin(), ax.words.end());
+        for (auto& col : c) {
+            float top = 1e9f, bottom = -1e9f;
+            for (const auto& s : col.segs) top = std::min(top, s.b.y0), bottom = std::max(bottom, s.b.y1);
+            for (size_t w = 0; w < box_.size(); ++w) {
+                const Box& b = box_[w];
+                const float half = 0.5f * (b.x1 - b.x0), hw = b.y1 - b.y0;
+                if (!num_[w] || ticks.count(static_cast<int>(w)) || std::abs(b.cx() - 0.5f * (col.x0 + col.x1)) > std::max(0.45f * (col.x1 - col.x0) + 1.f, flat_ ? 0.f : 0.3f * half)) continue;
+                for (auto& s : col.segs) {
+                    const bool in = b.cy() > s.b.y0 - 0.5f && b.cy() < s.b.y1 + 0.5f;
+                    if (in) hits.push_back({0.1f * std::abs(b.cy() - s.b.cy()), static_cast<int>(w), &s});
+                    else if (col.segs.size() == 1 || (s.b.y1 - s.b.y0 < hw)) {
+                        const float d = s.b.y1 <= base_ + 1 ? std::min(std::abs(s.b.y0 - b.y1), 1e9f) : std::abs(b.y0 - s.b.y1);
+                        if (d < std::max(10.f, 0.9f * std::min(hw, 12.f)) && (b.y1 < top + 3 || b.y0 > bottom - 3)) hits.push_back({20 + d, static_cast<int>(w), &s});
+                    }
+                }
+            }
+        }
+        std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.d < b.d; });
+        std::set<int> taken;
+        std::vector<std::pair<Seg*, int>> got;
+        for (const auto& h : hits) {
+            if (h.s->printed || taken.count(h.w)) continue;
+            h.s->printed = true;
+            h.s->value = num_[static_cast<size_t>(h.w)]->v;
+            taken.insert(h.w);
+            got.push_back({h.s, h.w});
+        }
+        // Real values grow with the bars.
+        std::vector<float> r;
+        for (const auto& [s, w] : got) if (s->b.y1 - s->b.y0 > 4 && std::abs(*s->value) > 0) r.push_back(static_cast<float>(std::abs(*s->value)) / (s->b.y1 - s->b.y0));
+        const float typ = mid(r);
+        size_t good = 0;
+        for (float q : r) good += std::abs(q - typ) < 0.15f * typ + 1e-9f;
+        size_t segs = 0;
+        for (const auto& col : c) segs += col.segs.size();
+        const bool fits = r.size() >= 2 && good * 10 >= r.size() * 7;
+        for (const auto& [s, w] : got) {
+            const float len = s->b.y1 - s->b.y0;
+            if (!fits || (std::abs(static_cast<float>(std::abs(*s->value)) - typ * len) > 0.25f * typ * len + 2.5f * typ)) { s->printed = false; s->value.reset(); continue; }
+            const auto& q = *num_[static_cast<size_t>(w)];
+            used.push_back(w);
+            if (!q.pre.empty()) pre = q.pre;
+            if (!q.post.empty()) post = q.post;
+            decimals = std::max(decimals, q.decimals);
+            if (s->b.y0 >= base_ - 0.8f && s->b.y1 > base_ + 0.8f && *s->value > 0) *s->value = -*s->value;  // hangs down
+        }
+        if (!fits) return 0;
+        size_t n = 0;
+        for (auto& col : c) for (auto& s : col.segs) n += s.printed;
+        if (n * 2 >= segs)
+            for (auto& col : c)
+                for (auto& s : col.segs) if (!s.printed) s.value = (s.b.y1 > base_ + 0.8f && s.b.y0 >= base_ - 0.8f ? -1.0 : 1.0) * typ * (s.b.y1 - s.b.y0);
+        return n * 2 >= segs ? n : 0;
+    }
+
+    // Reading order of the words of one label.
+    std::string label(std::vector<int> w) const {
+        size_t tall = 0;
+        for (int k : w) { const auto& q = words_[static_cast<size_t>(k)]; tall += q.text.size() >= 3 && q.y1 - q.y0 > 1.4f * (q.x1 - q.x0); }
+        const bool up = tall * 2 > w.size() || (tall > 0 && !flat_);  // turned text runs upwards
+        std::sort(w.begin(), w.end(), [&](int a, int b) {
+            const auto &p = words_[static_cast<size_t>(a)], &q = words_[static_cast<size_t>(b)];
+            if (up) return std::abs(p.x0 - q.x0) > 0.6f * std::min(p.x1 - p.x0, q.x1 - q.x0) ? p.x0 < q.x0 : p.y0 > q.y0;
+            const float ov = std::min(p.y1, q.y1) - std::max(p.y0, q.y0);
+            return ov > 0.5f * std::min(p.y1 - p.y0, q.y1 - q.y0) ? p.x0 < q.x0 : p.y0 < q.y0;
+        });
+        std::string t;
+        for (int k : w) t += (t.empty() ? "" : " ") + words_[static_cast<size_t>(k)].text;
+        return t;
+    }
+
+    std::optional<ReadChart> chart(std::vector<Column>& c) {
+        if (c.size() < 3) return std::nullopt;
+        float lo = 1e9f, hi = -1e9f, longest = 0;
+        std::set<int> lens;
+        std::map<uint32_t, size_t> colours;
+        size_t segs = 0;
+        for (const auto& q : c)
+            for (const auto& s : q.segs) {
+                lo = std::min(lo, s.b.y0), hi = std::max(hi, s.b.y1), longest = std::max(longest, s.b.y1 - s.b.y0);
+                lens.insert(static_cast<int>(std::lround((s.b.y1 - s.b.y0) * 1.2f)));
+                ++colours[s.rgb], ++segs;
+            }
+        if (lens.size() < 3 || longest < 12.f || hi - lo < 15.f) return std::nullopt;  // cells of a table, or marks
+
+        ReadChart out;
+        std::string pre, post;
+        int decimals = 0;
+        const Axis ax = axis(c, lo, hi);
+        const size_t labelled = printed(c, out.used, pre, post, decimals, ax);
+        if (!labelled) {
+            if (!ax.ok) return std::nullopt;
+            pre = ax.pre, post = ax.post;
+            // A pixel is about a two-hundredth of a tick: more digits than that say nothing.
+            decimals = std::clamp(static_cast<int>(std::ceil(-std::log10(ax.step * 0.02))), 0, 6);
+            const double zero = ax.a + ax.b * base_;
+            const double from = std::abs(zero) < 0.12 * ax.step ? zero : 0.0;  // small offset between the label and its grid line
+            for (auto& q : c)
+                for (auto& s : q.segs) {
+                    if (q.segs.size() == 1) s.value = s.b.y1 > base_ + 0.8f && s.b.y0 >= base_ - 0.8f ? ax.a + ax.b * s.b.y1 - from : ax.a + ax.b * s.b.y0 - from;
+                    else s.value = -ax.b * (s.b.y1 - s.b.y0) * (s.b.y1 > base_ + 0.8f && s.b.y0 >= base_ - 0.8f ? -1 : 1);
+                }
+        }
+        out.used.insert(out.used.end(), ax.words.begin(), ax.words.end());
+
+        // --- groups of columns that share a category
+        const bool stacked = std::any_of(c.begin(), c.end(), [](const Column& q) { return q.segs.size() > 1; });
+        std::vector<std::vector<size_t>> groups;
+        std::vector<uint32_t> order;  // colours of the series
+        if (!stacked && colours.size() > 1) {
+            std::set<uint32_t> in;
+            for (size_t k = 0; k < c.size(); ++k) {
+                const uint32_t q = c[k].segs[0].rgb;
+                const float gap = k ? c[k].x0 - c[k - 1].x1 : 0.f, t = c[k].x1 - c[k].x0;
+                if (k == 0 || in.count(q) || gap > 1.3f * t + 1) groups.emplace_back(), in.clear();
+                groups.back().push_back(k);
+                in.insert(q);
+            }
+            size_t widest = 0;
+            for (const auto& g : groups) widest = std::max(widest, g.size());
+            size_t rare = c.size();
+            for (const auto& [q, n] : colours) rare = std::min(rare, n);
+            // One highlighted bar does not make a second series.
+            if (widest < 2 || groups.size() < 2 || rare * 4 < groups.size()) groups.clear();
+        }
+        const bool multi = !groups.empty();
+        if (!multi) for (size_t k = 0; k < c.size(); ++k) groups.push_back({k});
+        if (groups.size() < 2) return std::nullopt;
+        if (multi || stacked) {
+            for (const auto& g : groups)
+                for (size_t k : g) {
+                    auto s = c[k].segs;
+                    std::sort(s.begin(), s.end(), [](const Seg& a, const Seg& b) { return a.b.y0 > b.b.y0; });
+                    for (const auto& q : s) if (std::find(order.begin(), order.end(), q.rgb) == order.end()) order.push_back(q.rgb);
+                }
+            if (order.size() > 12) return std::nullopt;
+        }
+
+        // --- category labels: the first words below the plot, or left of flat bars
+        std::vector<float> at, edge;
+        for (const auto& g : groups) at.push_back(0.5f * (c[g.front()].x0 + c[g.back()].x1));
+        for (size_t k = 0; k + 1 < at.size(); ++k) edge.push_back(0.5f * (at[k] + at[k + 1]));
+        const float slot = at.size() > 1 ? mid([&] { std::vector<float> d; for (size_t k = 1; k < at.size(); ++k) d.push_back(at[k] - at[k - 1]); return d; }()) : 30.f;
+        const std::set<int> busy(out.used.begin(), out.used.end());
+        std::vector<std::vector<int>> cat(groups.size());
+        auto slot_of = [&](float x) { return static_cast<size_t>(std::upper_bound(edge.begin(), edge.end(), x) - edge.begin()); };
+        std::vector<int> band;
+        for (size_t w = 0; w < box_.size(); ++w) {
+            const Box& b = box_[w];
+            if (busy.count(static_cast<int>(w)) || b.cx() < at.front() - 0.6f * slot || b.cx() > at.back() + 0.6f * slot) continue;
+            if (b.y0 > base_ - 2.f - 0.3f * (b.y1 - b.y0) && b.y0 < hi + (flat_ ? 260.f : 70.f)) band.push_back(static_cast<int>(w));
+        }
+        for (float from : {hi - 1.5f, base_ - 1.5f}) {  // under the lowest bar; else at the base line
+            for (auto& q : cat) q.clear();
+            std::vector<int> b2;
+            for (int w : band) if (box_[static_cast<size_t>(w)].cy() > from) b2.push_back(w);
+            std::sort(b2.begin(), b2.end(), [&](int a, int b) { return box_[static_cast<size_t>(a)].y0 < box_[static_cast<size_t>(b)].y0; });
+            std::vector<float> end(groups.size(), -1e9f);
+            float first = b2.empty() ? 0 : box_[static_cast<size_t>(b2[0])].y0;
+            const float far = flat_ ? 30.f : 16.f;
+            for (int w : b2) {
+                const Box& b = box_[static_cast<size_t>(w)];
+                const size_t s = slot_of(b.cx());
+                const float hw = std::min(b.y1 - b.y0, 14.f);
+                if (cat[s].empty() ? b.y0 > first + far : b.y0 > end[s] + (flat_ ? 0.9f * std::min(b.x1 - b.x0, 14.f) : 0.45f * hw)) continue;
+                cat[s].push_back(w);
+                end[s] = std::max(end[s], b.y1);
+            }
+            size_t have = 0;
+            for (const auto& q : cat) have += !q.empty();
+            if (have * 10 >= groups.size() * 7) break;
+        }
+        std::vector<std::string> names(groups.size());
+        size_t have = 0;
+        for (size_t k = 0; k < cat.size(); ++k) names[k] = label(cat[k]), have += !names[k].empty();
+        if (have * 10 < groups.size() * 7 || have < 2) return std::nullopt;
+
+        // --- legend
+        std::vector<std::string> series(std::max<size_t>(1, order.size()));
+        if (!order.empty()) {
+            for (size_t k = 0; k < order.size(); ++k) {
+                float best = 1e9f;
+                std::vector<int> bw;
+                for (const auto& f : fills_) {
+                    const Box r = back(f.b);
+                    const float w = r.x1 - r.x0, h = r.y1 - r.y0;
+                    if (f.rgb != order[k] || w > 34 || h > 16 || w < 1.5f || h < 0.8f) continue;
+                    if (f.box && std::any_of(c.begin(), c.end(), [&](const Column& q) { return std::any_of(q.segs.begin(), q.segs.end(), [&](const Seg& s) { return std::abs(s.b.x0 - f.b.x0) < 0.4f && std::abs(s.b.y0 - f.b.y0) < 0.4f; }); })) continue;
+                    std::vector<int> ws = right_of(r);
+                    if (ws.empty()) continue;
+                    const Box p = back({c.front().x0, lo, c.back().x1, hi});
+                    const float d = std::max({0.f, p.x0 - r.x1, r.x0 - p.x1}) + std::max({0.f, p.y0 - r.y1, r.y0 - p.y1});
+                    if (d < best && d < 170) best = d, bw = ws;
+                }
+                if (bw.empty()) continue;
+                for (int w : bw) series[k] += (series[k].empty() ? "" : " ") + words_[static_cast<size_t>(w)].text;
+                out.used.insert(out.used.end(), bw.begin(), bw.end());
+            }
+        }
+        for (const auto& q : cat) out.used.insert(out.used.end(), q.begin(), q.end());
+
+        // --- the table
+        out.rows.push_back({""});
+        for (size_t k = 0; k < series.size(); ++k) out.rows[0].push_back(series[k].empty() ? (series.size() == 1 ? "Value" : "Series " + std::to_string(k + 1)) : series[k]);
+        for (size_t g = 0; g < groups.size(); ++g) {
+            if (names[g].empty()) continue;
+            std::vector<std::string> row(1 + series.size());
+            row[0] = names[g];
+            for (size_t k : groups[g])
+                for (const auto& s : c[k].segs) {
+                    const size_t at_col = order.empty() ? 0 : static_cast<size_t>(std::find(order.begin(), order.end(), s.rgb) - order.begin());
+                    if (s.value) row[1 + at_col] = print(*s.value, decimals, pre, post);
+                }
+            out.rows.push_back(std::move(row));
+        }
+        Box r{c.front().x0, lo, c.back().x1, hi};
+        for (int w : out.used) { const Box& b = box_[static_cast<size_t>(w)]; r = {std::min(r.x0, b.x0), std::min(r.y0, b.y0), std::max(r.x1, b.x1), std::max(r.y1, b.y1)}; }
+        r = back(r);
+        out.x0 = r.x0, out.y0 = r.y0, out.x1 = r.x1, out.y1 = r.y1;
+        return out;
+    }
+
+    // Words of a legend entry on the right of its colour patch, in page coordinates.
+    std::vector<int> right_of(const Box& r) const {
+        std::vector<int> in;
+        for (size_t w = 0; w < words_.size(); ++w) {
+            const auto& q = words_[w];
+            const float cy = 0.5f * (q.y0 + q.y1);
+            if (q.x0 > r.x1 - 1 && q.x0 < r.x1 + 220 && std::abs(cy - r.cy()) < 0.45f * (q.y1 - q.y0)) in.push_back(static_cast<int>(w));
+        }
+        std::sort(in.begin(), in.end(), [&](int a, int b) { return words_[static_cast<size_t>(a)].x0 < words_[static_cast<size_t>(b)].x0; });
+        std::vector<int> out;
+        float end = r.x1;
+        for (int w : in) {
+            const auto& q = words_[static_cast<size_t>(w)];
+            const float h = q.y1 - q.y0;
+            if (q.x0 - end > (out.empty() ? std::max(14.f, 1.3f * h) : 0.55f * h)) break;
+            bool patch = false;  // the next entry begins
+            for (const auto& f : fills_) {
+                const Box b = back(f.b);
+                patch = patch || (!out.empty() && b.x1 - b.x0 < 34 && b.y1 - b.y0 < 16 && b.x0 > end - 1 && b.x1 < q.x0 + 1 && std::abs(b.cy() - r.cy()) < 0.5f * h);
+            }
+            if (patch) break;
+            out.push_back(w);
+            end = q.x1;
+        }
+        return out;
+    }
+};
+
+}  // namespace
+
+std::vector<ReadChart> read_bar_charts(const std::vector<ChartFill>& fills, const std::vector<TWord>& words, float page_w, float page_h) {
+    if (fills.size() < 3 || fills.size() > 20000 || words.size() > 6000) return {};
+    auto out = Reader(fills, words, false).run(page_h);
+    auto flat = Reader(fills, words, true).run(page_w);
+    // The same boxes can look like a chart both ways: the one with more numbers in it is right.
+    for (auto& f : flat) {
+        bool keep = true;
+        for (size_t k = 0; k < out.size();) {
+            const auto& o = out[k];
+            const float in = std::max(0.f, std::min(o.x1, f.x1) - std::max(o.x0, f.x0)) * std::max(0.f, std::min(o.y1, f.y1) - std::max(o.y0, f.y0));
+            if (in < 0.4f * std::min((o.x1 - o.x0) * (o.y1 - o.y0), (f.x1 - f.x0) * (f.y1 - f.y0))) { ++k; continue; }
+            if (o.rows.size() * o.rows[0].size() >= f.rows.size() * f.rows[0].size()) { keep = false; break; }
+            out.erase(out.begin() + static_cast<long>(k));
+        }
+        if (keep) out.push_back(std::move(f));
+    }
+    std::sort(out.begin(), out.end(), [](const ReadChart& a, const ReadChart& b) { return a.y0 != b.y0 ? a.y0 < b.y0 : a.x0 < b.x0; });
+    return out;
+}
+
+}  // namespace binnocr

@@ -1218,6 +1218,9 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& d) {
         } else if (f[0] == "V" && f.size() >= 6 && !pages.empty()) {
             PdfRule r{std::strtof(f[1].c_str(), nullptr), std::strtof(f[2].c_str(), nullptr), std::strtof(f[3].c_str(), nullptr), std::strtof(f[4].c_str(), nullptr)};
             (f[5] == "b" ? pages.back().boxes : pages.back().shapes).push_back(r);
+        } else if (f[0] == "B" && f.size() >= 7 && !pages.empty()) {
+            pages.back().fills.push_back({std::strtof(f[1].c_str(), nullptr), std::strtof(f[2].c_str(), nullptr), std::strtof(f[3].c_str(), nullptr), std::strtof(f[4].c_str(), nullptr),
+                                          static_cast<uint32_t>(std::strtoul(f[5].c_str(), nullptr, 16)), f[6] == "b"});
         } else if (f[0] == "C" && f.size() >= 11 && !pages.empty()) {
             PdfGlyph g;
             g.x = std::strtof(f[1].c_str(), nullptr); g.base = std::strtof(f[2].c_str(), nullptr);

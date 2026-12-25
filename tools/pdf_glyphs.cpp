@@ -11,6 +11,7 @@
 //   R <x0> <y0> <x1> <y1>      horizontal or vertical rule (thin filled box or stroked segment)
 //   I <x0> <y0> <x1> <y1>      raster image
 //   V <x0> <y0> <x1> <y1> <k>  visible part of a drawn shape; k = c with curves, d with slanted lines, b filled box
+//   B <x0> <y0> <x1> <y1> <rrggbb> <k>  the same with its colour, for filled shapes of any size: bars and legends of charts
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -127,6 +128,11 @@ private:
         }
         if (!curve && !slant && stroked) return;  // frames and rules are reported by rule()
         clip(st, x0, y0, x1, y1);
+        if (!stroked && x1 - x0 > 0.3 && y1 - y0 > 0.05) {
+            GfxRGB c;
+            st->getFillRGB(&c);
+            std::printf("B\t%.2f\t%.2f\t%.2f\t%.2f\t%02x%02x%02x\t%c\n", x0, y0, x1, y1, colToByte(c.r), colToByte(c.g), colToByte(c.b), curve ? 'c' : slant ? 'd' : 'b');
+        }
         if (x1 - x0 < 1.0 || y1 - y0 < 1.0 || (!curve && !slant && (x1 - x0 < 3.0 || y1 - y0 < 3.0))) return;
         std::printf("V\t%.2f\t%.2f\t%.2f\t%.2f\t%c\n", x0, y0, x1, y1, curve ? 'c' : slant ? 'd' : 'b');
     }
