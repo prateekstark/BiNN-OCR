@@ -1652,8 +1652,17 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     const GlyphPage* gp = nullptr;
                     for (const auto& g : glyph_pages) if (g.page_idx == bp.page_idx) gp = &g;
                     if (gp) {
-                        for (const auto& w : bp.words) {
-                            // Dot leaders guide the eye from a label to its number and are not part of either.
+                        // Dot leaders guide the eye from a label to its number and are not part of either. Some are single dots with spaces.
+                        std::vector<char> leader(bp.words.size(), 0);
+                        for (size_t i = 0; i < bp.words.size();) {
+                            size_t j = i;
+                            while (j < bp.words.size() && bp.words[j].text == "." && (j == i || (std::abs(bp.words[j].y1 - bp.words[i].y1) < 1.f && bp.words[j].x0 > bp.words[j - 1].x0 && bp.words[j].x0 - bp.words[j - 1].x1 < 12.f))) ++j;
+                            if (j >= i + 3) std::fill(leader.begin() + static_cast<long>(i), leader.begin() + static_cast<long>(j), 1);
+                            i = std::max(j, i + 1);
+                        }
+                        for (size_t wi = 0; wi < bp.words.size(); ++wi) {
+                            const auto& w = bp.words[wi];
+                            if (leader[wi]) continue;
                             const size_t n = w.text.find_last_not_of('.') + 1, dots = w.text.size() - n;
                             if (dots >= 4 || (n == 0 && dots >= 3)) {
                                 if (n) twords.push_back({w.x0, w.y0, w.x0 + (w.x1 - w.x0) * static_cast<float>(n) / (static_cast<float>(n) + 0.5f * static_cast<float>(dots)), w.y1, w.text.substr(0, n)});

@@ -1165,7 +1165,7 @@ void correct_pi_fonts(std::vector<GlyphPage>& pages) {
     // Picture fonts without a Unicode table: check marks, boxes and dots come out as letters.
     static const std::unordered_map<uint32_t, uint32_t> kZapf = {{'3', 0x2713}, {'4', 0x2714}, {'5', 0x2715}, {'6', 0x2716}, {'7', 0x2717}, {'8', 0x2718}, {'l', 0x25CF}, {'n', 0x25A0}, {'o', 0x274F}, {'q', 0x2751}, {'s', 0x25B2}, {'t', 0x25BC}, {'u', 0x25C6}},
         kWing = {{'l', 0x25CF}, {'n', 0x25A0}, {'o', 0x25A1}, {'q', 0x2751}, {'u', 0x25C6}, {0xA1, 0x25CB}, {0xA8, 0x25FB}, {0xFB, 0x2717}, {0xFC, 0x2713}, {0xFD, 0x2612}, {0xFE, 0x2611}},
-        kWing2 = {{'O', 0x2717}, {'P', 0x2713}, {'Q', 0x2612}, {'R', 0x2611}, {'S', 0x2612}, {'T', 0x2612}, {0xA3, 0x2610}}, kWeb = {{'a', 0x2714}, {'c', 0x2610}, {'g', 0x25A0}, {'n', 0x25CF}, {'r', 0x2716}};
+        kWing2 = {{'O', 0x2717}, {'P', 0x2713}, {'Q', 0x2612}, {'R', 0x2611}, {'S', 0x2612}, {'T', 0x2612}, {'U', 0x2297}, {0xA3, 0x2610}}, kWeb = {{'a', 0x2714}, {'c', 0x2610}, {'g', 0x25A0}, {'n', 0x25CF}, {'r', 0x2716}};
     for (auto& pg : pages) {
         std::vector<char> small;
         std::vector<const std::unordered_map<uint32_t, uint32_t>*> pictures;

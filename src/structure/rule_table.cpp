@@ -498,7 +498,7 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
         }
         if (both == 0 && a >= 2 && b >= 2) cuts.erase(cuts.begin());
     }
-    if (cuts.empty() || cuts.size() > 40) return false;
+    if (cuts.empty() || cuts.size() > 80) return false;
     const size_t nc = cuts.size() + 1;
     auto col_of = [&](float x) { return static_cast<size_t>(std::upper_bound(cuts.begin(), cuts.end(), x) - cuts.begin()); };
     auto col_x0 = [&](size_t c) { return c == 0 ? X0 : cuts[c - 1]; };
@@ -925,6 +925,17 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
             }
     }
 
+    // Names of single columns below a heading that spans several of them are headings too.
+    if (nh + 1 < nr) {
+        size_t names = 0, nums = 0, below = 0;
+        bool spans = false;
+        for (size_t c = 0; c < nc; ++c) {
+            spans = spans || (g[nh - 1][c].cs > 1 && static_cast<size_t>(g[nh - 1][c].cs) < nc && !g[nh - 1][c].text.empty());
+            names += !g[nh][c].text.empty() && g[nh][c].cs == 1, nums += numeric(g[nh][c].text), below += numeric(g[nh + 1][c].text);
+        }
+        if (spans && names >= 2 && nums == 0 && below >= 2) ++nh;
+    }
+
     size_t full = 0, multi = 0;
     for (size_t r = 0; r < nr; ++r) {
         size_t k = 0;
@@ -1022,7 +1033,8 @@ void take_in_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>&
                 ok = ok && a == b && wn <= 5;
             }
             for (size_t c = 0; c < nc; ++c) ok = ok && (add[c].empty() || (!numeric(add[c]) && !head[c].text.empty()));
-            if (!ok || over < 2 || over * 3 < named) break;
+            // In a table of three columns one heading of two lines is enough, if the lines stand close together.
+            if (!ok || (over < 2 && !(over == 1 && nc == 3 && top - l.y1 < 0.3f * h)) || over * 3 < named) break;
             for (size_t c = 0; c < nc; ++c) {
                 if (add[c].empty()) continue;
                 append_text(add[c], head[c].text);
@@ -1101,7 +1113,15 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
     const int full_h = drawn_through(true), full_v = drawn_through(false);
     const int drawn = (full_h >= 3) + (full_h >= 3 && full_v >= 3);
     if (ruled) return drawn + 1 + (num >= 0.3f) + (rows >= 0.75f) + (fill >= 0.75f) - text - mixed - (fill < 0.5f) - (rows < 0.35f) - (per > 4.5f);
-    return (lines >= 3) + (num >= 0.25f) + (num >= 0.45f) + (fill >= 0.9f && rows >= 0.9f) - text - mixed - (per > 3.5f) - (fill < 0.6f);
+    // The same entry again and again in one column ("The Nasdaq Stock Market LLC"): prose does not do that.
+    size_t again = 0;
+    if (cols >= 3)
+        for (size_t c = 1; c < cols; ++c)
+            for (size_t r = 1, n = 1; r < R.size(); ++r) {
+                n = c < R[r].size() && c < R[r - 1].size() && !R[r][c].empty() && R[r][c] == R[r - 1][c] ? n + 1 : 1;
+                again = std::max(again, n);
+            }
+    return (again >= 4) + (lines >= 3) + (num >= 0.25f) + (num >= 0.45f) + (fill >= 0.9f && rows >= 0.9f) - text - mixed - (per > 3.5f) - (fill < 0.6f);
 }
 
 std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, const std::vector<TRule>& rules, float page_w, const std::vector<BuiltTable>& taken) {
@@ -1371,7 +1391,7 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             if (!build_table_region(words, rules, t.x0, a.y0 - 1, t.x1, t.y1, u)) break;
             size_t un = 0;
             for (const auto& r : u.block.table_rows) un = std::max(un, r.size());
-            if (un != nc || u.block.table_rows.size() <= t.block.table_rows.size()) break;
+            if ((un != nc && un + 1 != nc) || u.block.table_rows.size() <= t.block.table_rows.size()) break;
             t = std::move(u);
         }
     // Totals often stand below the last rule.
@@ -1395,12 +1415,42 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             if (!build_table_region(words, rules, t.x0, t.y0, t.x1, a.y1 + 1, u)) break;
             size_t un = 0;
             for (const auto& r : u.block.table_rows) un = std::max(un, r.size());
-            if (un != nc || u.block.table_rows.size() <= t.block.table_rows.size()) break;
+            if ((un != nc && un + 1 != nc) || u.block.table_rows.size() <= t.block.table_rows.size()) break;
             t = std::move(u);
         }
     std::sort(out.begin(), out.end(), [](const BuiltTable& a, const BuiltTable& b) { return a.y0 < b.y0; });
     std::erase_if(out, [&](const BuiltTable& t) { return table_evidence(t, words, rules, true) < 1; });
     take_in_headings(out, words);
+    // A table inside of another one. With the same columns it is a part of it; a drawn one with columns of its own shows that
+    // the larger one took in too much.
+    std::vector<char> gone(out.size(), 0);
+    // A frame around a stack of tables that hold nearly all of its words.
+    for (size_t k = 0; k < out.size(); ++k) {
+        size_t parts = 0, all = 0, in = 0;
+        std::vector<const BuiltTable*> sub;
+        for (const auto& t : out) if (&t != &out[k] && t.drawn && t.x0 > out[k].x0 - 2 && t.x1 < out[k].x1 + 2 && t.y0 > out[k].y0 - 2 && t.y1 < out[k].y1 + 2) sub.push_back(&t), ++parts;
+        if (parts < 2) continue;
+        for (const auto& w : words) {
+            const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
+            if (cx < out[k].x0 || cx > out[k].x1 || cy < out[k].y0 || cy > out[k].y1) continue;
+            ++all;
+            in += std::any_of(sub.begin(), sub.end(), [&](const BuiltTable* t) { return cx > t->x0 - 1 && cx < t->x1 + 1 && cy > t->y0 - 1 && cy < t->y1 + 1; });
+        }
+        if (in * 10 > all * 7) gone[k] = 1;
+    }
+    for (size_t i = 0; i < out.size(); ++i)
+        for (size_t k = 0; k < out.size(); ++k) {
+            const BuiltTable &t = out[i], &o = out[k];
+            const float at = (t.x1 - t.x0) * (t.y1 - t.y0), ao = (o.x1 - o.x0) * (o.y1 - o.y0);
+            const float in = std::max(0.f, std::min(t.x1, o.x1) - std::max(t.x0, o.x0)) * std::max(0.f, std::min(t.y1, o.y1) - std::max(t.y0, o.y0));
+            if (i == k || gone[i] || gone[k] || ao < 1.05f * at || in < 0.9f * at) continue;
+            float near = 30.f;  // a cut lies anywhere between two columns
+            for (size_t c = 1; c < o.cuts.size(); ++c) near = std::min(near, std::max(6.f, 0.4f * (o.cuts[c] - o.cuts[c - 1])));
+            const auto same = static_cast<size_t>(std::count_if(t.cuts.begin(), t.cuts.end(), [&](float x) { return std::any_of(o.cuts.begin(), o.cuts.end(), [&](float y) { return std::abs(x - y) < near; }); }));
+            if (same * 10 >= t.cuts.size() * 7) gone[i] = 1;
+            else if (t.drawn && at > 0.05f * ao) gone[k] = 1;
+        }
+    for (size_t i = out.size(); i-- > 0;) if (gone[i]) out.erase(out.begin() + static_cast<long>(i));
     // Two tables below each other that share one frame: the heading of the label column comes again.
     for (size_t i = 0; i < out.size() && out.size() < 60; ++i) {
         std::vector<int> ids;
@@ -1428,6 +1478,9 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             if (b < ls.size() && values(b)) continue;
             if (b + 2 >= ls.size() || ls[b].segs.front().x0 - ls[a].segs.front().x0 > h) continue;
             const float y = 0.5f * (ls[b - a - 1].y1 + ls[b - a].y0);
+            std::vector<float> gaps;
+            for (size_t k = 1; k < ls.size(); ++k) gaps.push_back(ls[k].cy() - ls[k - 1].cy());
+            if (ls[b - a].cy() - ls[b - a - 1].cy() < 1.3f * median(gaps, h)) continue;  // no space between them
             BuiltTable u, v;
             if (!build_table_region(words, rules, out[i].x0, out[i].y0, out[i].x1, y, u) || !build_table_region(words, rules, out[i].x0, y, out[i].x1, out[i].y1, v)) break;
             out[i] = std::move(u);
@@ -1435,20 +1488,6 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             break;
         }
     }
-    // A table inside of another one. With the same columns it is a part of it; a drawn one with columns of its own shows that
-    // the larger one took in too much.
-    std::vector<char> gone(out.size(), 0);
-    for (size_t i = 0; i < out.size(); ++i)
-        for (size_t k = 0; k < out.size(); ++k) {
-            const BuiltTable &t = out[i], &o = out[k];
-            const float at = (t.x1 - t.x0) * (t.y1 - t.y0), ao = (o.x1 - o.x0) * (o.y1 - o.y0);
-            const float in = std::max(0.f, std::min(t.x1, o.x1) - std::max(t.x0, o.x0)) * std::max(0.f, std::min(t.y1, o.y1) - std::max(t.y0, o.y0));
-            if (i == k || gone[i] || gone[k] || ao < 1.05f * at || in < 0.9f * at) continue;
-            const auto same = static_cast<size_t>(std::count_if(t.cuts.begin(), t.cuts.end(), [&](float x) { return std::any_of(o.cuts.begin(), o.cuts.end(), [&](float y) { return std::abs(x - y) < 6.f; }); }));
-            if (same * 10 >= t.cuts.size() * 7) gone[i] = 1;
-            else if (t.drawn && at > 0.05f * ao) gone[k] = 1;
-        }
-    for (size_t i = out.size(); i-- > 0;) if (gone[i]) out.erase(out.begin() + static_cast<long>(i));
     return out;
 }
 
