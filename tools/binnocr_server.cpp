@@ -1228,11 +1228,12 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         all += n;
                         if (reading[i].confidence >= 0.8f && n >= 8) ++good, sure += n, latin += reading[i].lang == "en" ? n : 0;
                     }
-                    if (good >= 8 && sure * 10 >= all * 8)
+                    if (good >= 8 && sure * 10 >= all * 7)
                         for (size_t i = 0; i < nl; ++i) {
                             const auto cps = decode_utf8(reading[i].text);
-                            if (cps.size() > 5 || neural_table[i]) continue;
+                            if (cps.size() > 5) continue;
                             const bool digit = std::any_of(cps.begin(), cps.end(), [](char32_t c) { return c >= U'0' && c <= U'9'; });
+                            if (digit && neural_table[i]) continue;
                             const bool foreign = latin * 10 >= sure * 9 && std::all_of(cps.begin(), cps.end(), [](char32_t c) { return c >= 0x900 && c < 0xE00; });
                             if (reading[i].confidence < (digit ? 0.5f : 0.72f) || foreign) speck[i] = 1;
                         }
