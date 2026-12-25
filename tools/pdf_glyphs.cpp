@@ -7,7 +7,8 @@
 //   P <page> <width> <height>
 //   F <id> <font name>
 //   C <x origin> <baseline y> <advance> <size> <font id> <dirx> <diry> <flags> <glyph name|-> <unicode hex,hex|->
-//       flags: 1 = invisible text (OCR layer)
+//       flags: 1 = invisible text (OCR layer). Letters of composite fonts are followed by their character code: several
+//       codes that all mean a space are letters with a wrong character table.
 //   R <x0> <y0> <x1> <y1>      horizontal or vertical rule (thin filled box or stroked segment)
 //   I <x0> <y0> <x1> <y1>      raster image
 //   V <x0> <y0> <x1> <y1> <k>  visible part of a drawn shape; k = c with curves, d with slanted lines, b filled box
@@ -54,6 +55,7 @@ public:
                     (st->getRender() & 3) == 3 ? 1 : 0, name.c_str());
         if (ulen <= 0) std::printf("-");
         for (int i = 0; i < ulen; ++i) std::printf("%s%x", i ? "," : "", static_cast<unsigned>(u[i]));
+        if (ulen == 1 && font->isCIDFont()) std::printf("\t%x", static_cast<unsigned>(code));
         std::printf("\n");
     }
 

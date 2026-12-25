@@ -66,7 +66,7 @@ struct Axis { double a = 0, b = 0; double step = 0; std::string pre, post; int d
 
 class Reader {
 public:
-    Reader(const std::vector<ChartFill>& f, const std::vector<ChartLine>& lines, const std::vector<TWord>& w, bool flat) : words_(w), flat_(flat) {
+    Reader(const std::vector<ChartFill>& f, const std::vector<ChartLine>& lines, const std::vector<TWord>& w, bool flat, const std::vector<ChartLabel>& slanted) : words_(w), slanted_(slanted), flat_(flat) {
         // Grid lines and tick marks: level strokes, also when drawn as thin boxes.
         auto level = [&](const Box& b) { if (b.y1 - b.y0 < 1.3f && b.x1 - b.x0 > 1.8f && b.x1 - b.x0 > 3 * (b.y1 - b.y0)) grid_.push_back({b.x0, b.cy(), b.x1, b.cy()}); };
         for (const auto& l : lines) {
@@ -90,7 +90,7 @@ public:
             bool again = false;  // drawn twice, or filled anew
             for (size_t k = bars.size(); k-- > 0 && bars.size() - k < 400;) {
                 Seg& o = bars[k];
-                if (std::abs(o.b.x0 - f.b.x0) < 0.3f && std::abs(o.b.x1 - f.b.x1) < 0.3f && std::abs(o.b.y0 - f.b.y0) < 0.3f && std::abs(o.b.y1 - f.b.y1) < 0.3f) { o.rgb = f.rgb; again = true; break; }
+                if (std::abs(o.b.x0 - f.b.x0) < 0.6f && std::abs(o.b.x1 - f.b.x1) < 0.6f && std::abs(o.b.y0 - f.b.y0) < 0.3f && std::abs(o.b.y1 - f.b.y1) < 0.3f) { o.rgb = f.rgb; again = true; break; }
             }
             if (!again) bars.push_back({f.b, f.rgb, {}, false});
         }
@@ -98,7 +98,7 @@ public:
         std::sort(bars.begin(), bars.end(), [](const Seg& a, const Seg& b) { return a.b.x1 - a.b.x0 < b.b.x1 - b.b.x0; });
         for (size_t i = 0; i < bars.size();) {
             size_t j = i + 1;
-            while (j < bars.size() && (bars[j].b.x1 - bars[j].b.x0) - (bars[j - 1].b.x1 - bars[j - 1].b.x0) < 0.12f && (bars[j].b.x1 - bars[j].b.x0) < 1.06f * (bars[i].b.x1 - bars[i].b.x0) + 0.2f) ++j;
+            while (j < bars.size() && (bars[j].b.x1 - bars[j].b.x0) - (bars[j - 1].b.x1 - bars[j - 1].b.x0) < std::max(0.12f, 0.15f * (bars[i].b.x1 - bars[i].b.x0)) && (bars[j].b.x1 - bars[j].b.x0) < 1.16f * (bars[i].b.x1 - bars[i].b.x0) + 0.2f) ++j;
             std::vector<Seg> same(bars.begin() + static_cast<long>(i), bars.begin() + static_cast<long>(j));
             i = j;
             while (same.size() >= 3) {
@@ -116,6 +116,7 @@ public:
 private:
     struct Fill { Box b; uint32_t rgb; bool box; };
     const std::vector<TWord>& words_;
+    const std::vector<ChartLabel>& slanted_;
     bool flat_;
     std::vector<Box> box_;
     std::vector<std::optional<Number>> num_;
@@ -127,6 +128,33 @@ private:
 
     Box turn(const Box& b) const { return flat_ ? Box{b.y0, -b.x1, b.y1, -b.x0} : b; }
     Box back(const Box& b) const { return flat_ ? Box{-b.y1, b.x0, -b.y0, b.x1} : b; }
+
+    // Names at an angle that end below `y`, one for each place in `at`; empty when they do not fit. They may all end a little
+    // beside their places.
+    std::vector<int> slanted_names(const std::vector<float>& at, float slot, float y0, float y1) const {
+        std::vector<int> in, best;
+        if (flat_ || at.size() < 2) return best;
+        for (size_t k = 0; k < slanted_.size(); ++k) {
+            const auto& q = slanted_[k];
+            if (q.x > at.front() - 1.1f * slot && q.x < at.back() + 1.1f * slot && q.y > y0 && q.y < y1) in.push_back(static_cast<int>(k));
+        }
+        if (in.size() * 10 < at.size() * 7) return best;
+        size_t most = 0;
+        float least = 1e9f;
+        for (float shift : {0.f, -0.2f, 0.2f, -0.4f, 0.4f}) {
+            std::vector<int> got(at.size(), -1);
+            std::vector<float> off(at.size(), 0.3f * slot + 0.5f);
+            for (int k : in)
+                for (size_t g = 0; g < at.size(); ++g)
+                    if (const float d = std::abs(slanted_[static_cast<size_t>(k)].x + shift * slot - at[g]); d < off[g]) off[g] = d, got[g] = k;
+            size_t n = 0;
+            float sum = 0;
+            for (size_t g = 0; g < at.size(); ++g) if (got[g] >= 0) ++n, sum += off[g];
+            if (n > most || (n == most && sum < least)) most = n, least = sum, best = got;
+        }
+        if (most * 10 < at.size() * 7) best.clear();
+        return best;
+    }
 
     // Takes the columns that stand on the most frequent edge out of `s`. Boxes that touch are parts of a stack.
     std::vector<Column> columns(std::vector<Seg>& s) {
@@ -470,7 +498,8 @@ private:
             if (busy.count(static_cast<int>(w)) || b.cx() < at.front() - 0.6f * slot || b.cx() > at.back() + 0.6f * slot) continue;
             if (b.y0 > base_ - 2.f - 0.3f * (b.y1 - b.y0) && b.y0 < hi + (flat_ ? 260.f : 70.f)) band.push_back(static_cast<int>(w));
         }
-        for (float from : {hi - 1.5f, base_ - 1.5f}) {  // under the lowest bar; else at the base line
+        const auto tilted = slanted_names(at, slot, std::min(base_, hi) - 4.f, hi + 70.f);
+        if (tilted.empty()) for (float from : {hi - 1.5f, base_ - 1.5f}) {  // under the lowest bar; else at the base line
             for (auto& q : cat) q.clear();
             std::vector<int> b2;
             for (int w : band) if (box_[static_cast<size_t>(w)].cy() > from) b2.push_back(w);
@@ -492,7 +521,11 @@ private:
         }
         std::vector<std::string> names(groups.size());
         size_t have = 0;
-        for (size_t k = 0; k < cat.size(); ++k) names[k] = label(cat[k]), have += !names[k].empty();
+        for (size_t k = 0; k < cat.size(); ++k) {
+            if (tilted.empty()) names[k] = label(cat[k]);
+            else if (tilted[k] >= 0) names[k] = slanted_[static_cast<size_t>(tilted[k])].text, cat[k] = slanted_[static_cast<size_t>(tilted[k])].words;
+            have += !names[k].empty();
+        }
         if (have * 10 < groups.size() * 7 || have < 2) {  // panels in a row share the labels of the first one
             have = 0;
             for (size_t k = 0; k < names.size(); ++k) {
@@ -736,7 +769,13 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
             row.push_back(static_cast<int>(w));
             tall += b.y1 - b.y0 > 1.3f * (b.x1 - b.x0) && words_[w].text.size() >= 3;
         }
-        if (row.size() < 3) continue;
+        std::vector<int> tilted;
+        if (!flat_)
+            for (size_t k = 0; k < slanted_.size(); ++k)
+                if (const auto& q = slanted_[k]; q.x > u.x0 - 14 && q.x < u.x1 + 14 && q.y > from - 4 && q.y < from + 30) tilted.push_back(static_cast<int>(k));
+        std::sort(tilted.begin(), tilted.end(), [&](int a, int b) { return slanted_[static_cast<size_t>(a)].x < slanted_[static_cast<size_t>(b)].x; });
+        if (tilted.size() < 3) tilted.clear(); else row.clear();
+        if (row.size() < 3 && tilted.empty()) continue;
         std::sort(row.begin(), row.end(), [&](int a, int b) { return box_[static_cast<size_t>(a)].x0 < box_[static_cast<size_t>(b)].x0; });
         struct Tick { std::vector<int> w; Box b; };
         std::vector<Tick> tk;
@@ -747,8 +786,9 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
             if (!tk.empty() && (turned ? b.x0 < tk.back().b.x1 - 0.5f * (b.x1 - b.x0) : b.x0 - tk.back().b.x1 < 0.32f * h)) { tk.back().w.push_back(w); tk.back().b = {tk.back().b.x0, std::min(tk.back().b.y0, b.y0), std::max(tk.back().b.x1, b.x1), std::max(tk.back().b.y1, b.y1)}; }
             else tk.push_back({{w}, b});
         }
+        for (int k : tilted) { const auto& q = slanted_[static_cast<size_t>(k)]; tk.push_back({q.words, {q.x - 1, q.y - 1, q.x + 1, q.y + 1}}); }
         if (tk.size() < 3) continue;
-        for (size_t w = 0; w < box_.size(); ++w) {  // further words of the same labels
+        if (tilted.empty()) for (size_t w = 0; w < box_.size(); ++w) {  // further words of the same labels
             const Box& b = box_[w];
             for (auto& q : tk)
                 if (std::find(q.w.begin(), q.w.end(), static_cast<int>(w)) == q.w.end() && b.x0 > q.b.x0 - 5 && b.x1 < q.b.x1 + 5 && b.y0 >= q.b.y1 - 1.5f && b.y0 < q.b.y1 + (turned ? 5.f : 2.5f)) { q.w.push_back(static_cast<int>(w)); q.b.y1 = b.y1; break; }
@@ -756,7 +796,7 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
         std::vector<std::pair<std::string, float>> cat;
         std::vector<double> year;
         for (const auto& q : tk) {
-            cat.push_back({label(q.w), q.b.cx()});
+            cat.push_back({tilted.empty() ? label(q.w) : slanted_[static_cast<size_t>(tilted[cat.size()])].text, q.b.cx()});
             const std::string& s = cat.back().first;
             if (s.size() == 4 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); }) && s[0] >= '1' && s[0] <= '2') year.push_back(std::atof(s.c_str()));
         }
@@ -798,11 +838,11 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
 
 }  // namespace
 
-std::vector<ReadChart> read_charts(const std::vector<ChartFill>& fills, const std::vector<ChartLine>& lines, const std::vector<TWord>& words, float page_w, float page_h) {
+std::vector<ReadChart> read_charts(const std::vector<ChartFill>& fills, const std::vector<ChartLine>& lines, const std::vector<TWord>& words, float page_w, float page_h, const std::vector<ChartLabel>& slanted) {
     if (fills.size() > 20000 || lines.size() > 20000 || words.size() > 6000 || words.size() < 6) return {};
-    Reader upright(fills, lines, words, false);
+    Reader upright(fills, lines, words, false, slanted);
     auto out = upright.run(page_h);
-    auto flat = Reader(fills, lines, words, true).run(page_w);
+    auto flat = Reader(fills, lines, words, true, slanted).run(page_w);
     // The same boxes can look like a chart both ways: the one with more numbers in it is right.
     for (auto& f : flat) {
         bool keep = true;

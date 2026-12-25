@@ -1808,6 +1808,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             auto glyph_pages = parse_glyph_dump(extract_pdf_glyphs(upload_path.string(), max_pages));
             const bool has_glyphs = !glyph_pages.empty();
             if (has_glyphs) correct_page_frames(xml, glyph_pages);
+            if (has_glyphs) restore_lost_letters(xml, glyph_pages);
+            if (has_glyphs) join_split_words(xml, glyph_pages);
             if (has_glyphs) rotate_sideways_pages(xml, glyph_pages);
             if (has_glyphs) xml = splice_glyph_math(xml, glyph_pages);
             auto bpages = parse_pdftotext_bbox(xml, !has_glyphs);
@@ -1865,7 +1867,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         all += '\n';
                     }
                     const bool drawn = gp->shapes.size() > 300;  // text drawn as outlines
-                    const bool stamp = ((pic > 0.5f * bp.width * bp.height && gp->hidden < 20) || drawn) && chars < 260;  // a scan with a printed-on case number
+                    const bool stamp = ((pic > 0.5f * bp.width * bp.height) || drawn) && chars < 260;  // a scan with a printed-on case number, or with hardly any text behind it
                     size_t letters = 0, signs = 0;
                     for (char32_t c : decode_utf8(all)) (c > 0xBF || std::isalnum(static_cast<int>(c)) ? letters : signs) += c > 32;
                     const bool noise = signs > 20 && signs * 2 > letters && !stamp && std::count(all.begin(), all.end(), '.') * 3 < static_cast<long>(signs);  // not dot leaders
@@ -1875,7 +1877,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     const bool odd = !stamp && !noise && !silent && doubtful_text(all);
                     // A scan with somebody else's reading behind it: ours replaces it if it has clearly more real words.
                     const float theirs = english_ratio(all);
-                    const bool weak = !stamp && !noise && !silent && !odd && is_scanned_page(*gp) && theirs < 0.85f && letters > 400;
+                    const bool weak = !stamp && !noise && !silent && !odd && is_scanned_page(*gp) && theirs < 0.85f && letters > 150;
                     // The hidden text of a scan never holds usable formulas: a page with several of them is read from its image.
                     const auto formulas = std::count_if(bp.lines.begin(), bp.lines.end(), [](const DocLine& l) { return formula_like(l.text) && !running_text(l.text); });
                     const bool mathy = !stamp && !noise && !silent && !odd && gp->hidden > 100 && is_scanned_page(*gp) && formulas >= 3 && math_rec && math_rec->loaded();
@@ -1909,7 +1911,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             std::string a, b;
                             for (size_t k = 0; k < pick.size(); ++k) a += pick[k]->text + "\n", b += ours[k] + "\n";
                             const float ra = english_ratio(a), rb = english_ratio(b);
-                            if (rb < ra + 0.10f) return false;
+                            // In a language that the word list does not know, whole words speak for a reading.
+                            if (rb < ra + 0.10f && word_share(b) < word_share(a) + 0.15f) return false;
                         } else if (std::count(differs.begin(), differs.end(), 1) * 2 <= static_cast<long>(pick.size())) return false;
                     }
                     process_page_image(static_cast<int>(bi), img, n_threads);
@@ -2038,7 +2041,14 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             std::vector<ChartLine> strokes;
                             for (const auto& q : gp->fills) fills.push_back({q.x0, q.y0, q.x1, q.y1, q.rgb, q.box});
                             for (const auto& q : gp->lines) strokes.push_back({q.rgb, q.width, q.p});
-                            drawn_charts = read_charts(fills, strokes, twords, bp.width, bp.height);
+                            std::vector<ChartLabel> slanted;
+                            for (const auto& q : slanted_text(*gp, false, gp->lost > 0)) {
+                                ChartLabel l{q.x, q.y, q.text, {}};
+                                for (size_t w = 0; w < twords.size(); ++w)
+                                    if (std::any_of(q.at.begin(), q.at.end(), [&](const auto& c) { return c.first > twords[w].x0 && c.first < twords[w].x1 && c.second > twords[w].y0 && c.second < twords[w].y1; })) l.words.push_back(static_cast<int>(w));
+                                slanted.push_back(std::move(l));
+                            }
+                            drawn_charts = read_charts(fills, strokes, twords, bp.width, bp.height, slanted);
                         }
                         auto on_chart = [&](const BuiltTable& t) {
                             return std::any_of(drawn_charts.begin(), drawn_charts.end(), [&](const ReadChart& c) {

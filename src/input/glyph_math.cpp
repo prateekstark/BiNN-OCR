@@ -1206,6 +1206,9 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& d) {
     std::vector<GlyphPage> pages;
     std::map<int, std::string> fonts;
     size_t pos = 0;
+    // Composite fonts with several "spaces": all but the narrowest are letters whose names are wrong.
+    std::map<std::string, std::map<std::string, float>> blanks;  // font, code, width
+    std::map<int, std::pair<int, int>> shifted;                  // letters whose code is their number in ASCII less 29, the glyph order of most TrueType fonts; all letters
     while (pos < d.size()) {
         size_t nl = d.find('\n', pos);
         if (nl == std::string::npos) nl = d.size();
@@ -1266,14 +1269,66 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& d) {
                 }
             }
             if (g.size < 1.f) continue;
+            if (f.size() >= 12 && g.uni > 0x20 && g.uni < 0x7F) {
+                auto& [same, all] = shifted[g.font];
+                ++all, same += static_cast<uint32_t>(std::strtoul(f[11].c_str(), nullptr, 16)) + 29 == g.uni;
+            }
+            if (f.size() >= 12 && g.uni == 0x20) {
+                auto& b = blanks[f[5]];
+                const float w = g.adv / g.size;
+                if (auto it = b.find(f[11]); it == b.end()) b[f[11]] = w; else it->second = std::min(it->second, w);
+                g.flags |= 4;
+                g.name = f[11];
+            }
             if (dx < 0.98f) {
                 if (dx < 0.9f && !g.text.empty()) pages.back().rotated.push_back(std::move(g));
                 continue;
             }
+            {
+                auto& pg = pages.back();
+                if ((g.uni == 0x20 || g.uni == 0xA0 || g.name == "space") && !(g.flags & 4)) { ++pg.spaces; if (!pg.seats.empty()) pg.seats.back().space = true; }
+                else pg.seats.push_back({g.x, g.x + g.adv, g.base, g.size, false}), pg.seat_code.push_back(g.flags & 4 ? f[5] + " " + g.name : std::string());
+            }
             if (g.flags & 1) { ++pages.back().hidden; continue; }
-            if ((g.uni == 0x20 || g.uni == 0xA0 || g.name == "space") && g.name != "suppress") continue;
+            if ((g.uni == 0x20 || g.uni == 0xA0 || g.name == "space") && g.name != "suppress" && !(g.flags & 4)) continue;
             pages.back().glyphs.push_back(std::move(g));
         }
+    }
+    for (auto& p : pages) {
+        auto settle = [&](std::vector<PdfGlyph>& v, bool keep) {
+            std::erase_if(v, [&](PdfGlyph& g) {
+                if (!(g.flags & 4)) return false;
+                const auto& b = blanks[std::to_string(g.font)];
+                const auto narrow = std::min_element(b.begin(), b.end(), [](const auto& x, const auto& y) { return x.second < y.second; });
+                const bool letter = b.size() > 1 && g.name != narrow->first && b.at(g.name) > 1.15f * narrow->second;
+                const uint32_t code = static_cast<uint32_t>(std::strtoul(g.name.c_str(), nullptr, 16)) + 29;
+                g.name.clear();
+                if (letter) {
+                    const auto [same, all] = shifted[g.font];
+                    const bool known = all >= 5 && same * 10 >= all * 9 && code > 0x20 && code < 0x7F;
+                    g.uni = known ? code : 0xFFFD, g.text = utf8(g.uni), ++p.lost;
+                    return false;
+                }
+                g.flags &= ~4;
+                return !keep;
+            });
+        };
+        settle(p.glyphs, false);
+        settle(p.rotated, true);
+        // Of the letters in writing order, the real spaces leave.
+        std::vector<GlyphPage::Seat> seats;
+        for (size_t k = 0; k < p.seats.size(); ++k) {
+            const std::string& c = p.seat_code[k];
+            if (!c.empty()) {
+                const auto& b = blanks[c.substr(0, c.find(' '))];
+                const std::string code = c.substr(c.find(' ') + 1);
+                const auto narrow = std::min_element(b.begin(), b.end(), [](const auto& x, const auto& y) { return x.second < y.second; });
+                if (b.size() < 2 || code == narrow->first || b.at(code) <= 1.15f * narrow->second) { ++p.spaces; if (!seats.empty()) seats.back().space = true; continue; }
+            }
+            seats.push_back(p.seats[k]);
+        }
+        p.seats = std::move(seats);
+        p.seat_code.clear();
     }
     const int nf = fonts.empty() ? 0 : fonts.rbegin()->first + 1;
     for (auto& p : pages) {
@@ -1773,6 +1828,131 @@ void correct_page_frames(std::string& xml, const std::vector<GlyphPage>& pages) 
     xml = std::move(out);
 }
 
+void restore_lost_letters(std::string& xml, const std::vector<GlyphPage>& pages) {
+    size_t pos = 0;
+    for (const auto& pg : pages) {
+        const size_t ps = xml.find("<page ", pos);
+        if (ps == std::string::npos) return;
+        size_t pe = xml.find("</page>", ps);
+        if (pe == std::string::npos) pe = xml.size();
+        pos = pe;
+        if (!pg.lost) continue;
+        struct Word { size_t a, b; float x0, y0, x1, y1; std::string text; bool changed; };
+        std::vector<Word> v;
+        for (size_t cur = ps;;) {
+            const size_t ws = xml.find("<word ", cur);
+            if (ws == std::string::npos || ws >= pe) break;
+            const size_t te = xml.find('>', ws), we = xml.find("</word>", te);
+            if (we == std::string::npos) break;
+            v.push_back({ws, we + 7, xml_attr(xml, ws, te, "xMin"), xml_attr(xml, ws, te, "yMin"), xml_attr(xml, ws, te, "xMax"), xml_attr(xml, ws, te, "yMax"), xml.substr(te + 1, we - te - 1), false});
+            cur = we + 7;
+        }
+        for (const auto& g : pg.glyphs) {
+            if (!(g.flags & 4) || g.uni == 0xFFFD) continue;
+            Word* best = nullptr;
+            float near = 0.12f * g.size;
+            bool before = false;
+            for (auto& w : v) {
+                if (g.base < w.y0 || g.base > w.y1 + 0.1f * g.size) continue;
+                if (const float d = std::abs(g.x - w.x1); d < near) near = d, best = &w, before = false;
+                if (const float d = std::abs(g.x + g.adv - w.x0); d < near) near = d, best = &w, before = true;
+            }
+            if (!best) continue;
+            const std::string t = g.uni == '<' ? "&lt;" : g.uni == '>' ? "&gt;" : g.uni == '&' ? "&amp;" : g.text;
+            if (before) best->text = t + best->text, best->x0 = g.x; else best->text += t, best->x1 = g.x + g.adv;
+            best->changed = true;
+        }
+        std::string out;
+        size_t cur = ps;
+        for (const auto& w : v) {
+            if (!w.changed) continue;
+            char buf[160];
+            std::snprintf(buf, sizeof buf, "<word xMin=\"%.3f\" yMin=\"%.3f\" xMax=\"%.3f\" yMax=\"%.3f\">", w.x0, w.y0, w.x1, w.y1);
+            out.append(xml, cur, w.a - cur);
+            out += buf + w.text + "</word>";
+            cur = w.b;
+        }
+        if (cur == ps) continue;
+        out.append(xml, cur, pe - cur);
+        xml.replace(ps, pe - ps, out);
+        pos = ps + out.size();
+    }
+}
+
+void join_split_words(std::string& xml, const std::vector<GlyphPage>& pages) {
+    std::string out;
+    size_t pos = 0;
+    for (const auto& pg : pages) {
+        const size_t ps = xml.find("<page ", pos);
+        if (ps == std::string::npos) break;
+        size_t pe = xml.find("</page>", ps);
+        if (pe == std::string::npos) pe = xml.size();
+        out.append(xml, pos, ps - pos);
+        pos = pe;
+        // Many files have no typed spaces at all, or only some.
+        if (pg.spaces * 12 < pg.seats.size() || pg.seats.size() > 20000) { out.append(xml, ps, pe - ps); continue; }
+        // The layer of a scan is trusted only when its typed spaces leave no overlong words.
+        bool complete = pg.hidden > 100;
+        if (complete) {
+            size_t run = 0, in_long = 0;
+            for (size_t i = 0; i < pg.seats.size(); ++i) {
+                ++run;
+                if (pg.seats[i].space || i + 1 == pg.seats.size() || std::abs(pg.seats[i + 1].base - pg.seats[i].base) > 0.5f * pg.seats[i].size) in_long += run > 18 ? run : 0, run = 0;
+            }
+            complete = in_long * 25 < pg.seats.size();
+        }
+        std::vector<size_t> order(pg.seats.size());
+        std::iota(order.begin(), order.end(), size_t{0});
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b) { return pg.seats[a].base < pg.seats[b].base; });
+        size_t singles = 0;  // letters of a spaced-out word joined so far
+        size_t cur = ps, last = pg.seats.size(), open = 0;  // last: final letter of the word before; open: where its closing tag begins in `out`
+        size_t tag = 0;                                       // where its opening tag begins in `out`
+        while (true) {
+            const size_t ws = xml.find("<word ", cur);
+            if (ws == std::string::npos || ws >= pe) break;
+            const size_t te = xml.find('>', ws), we = xml.find("</word>", te);
+            if (we == std::string::npos) break;
+            const float x0 = xml_attr(xml, ws, te, "xMin"), x1 = xml_attr(xml, ws, te, "xMax"), y0 = xml_attr(xml, ws, te, "yMin"), y1 = xml_attr(xml, ws, te, "yMax");
+            size_t a = pg.seats.size(), b = 0;
+            for (auto it = std::lower_bound(order.begin(), order.end(), y0, [&](size_t k, float y) { return pg.seats[k].base < y; }); it != order.end() && pg.seats[*it].base < y1 + 1.f; ++it) {
+                const auto& q = pg.seats[*it];
+                const float cx = 0.5f * (q.x0 + q.x1);
+                if (cx > x0 - 0.1f && cx < x1 + 0.1f) a = std::min(a, *it), b = std::max(b, *it);
+            }
+            const bool between = xml.compare(cur, ws - cur, std::string(ws - cur, ' ')) != 0 && xml.substr(cur, ws - cur).find('<') != std::string::npos;
+            bool join = last < pg.seats.size() && a < pg.seats.size() && a == last + 1 && !between;
+            if (join) {
+                const auto &p = pg.seats[last], &q = pg.seats[a];
+                const float gap = q.x0 - p.x1;
+                const size_t n = b - a + 1;
+                const bool spaced = singles >= (n == 1 ? 1u : 3u) && n <= 2;
+                join = !p.space && std::min(p.size, q.size) > (complete ? 0.f : n == 1 ? 0.8f : 0.6f) * std::max(p.size, q.size) && std::abs(p.base - q.base) < 0.2f * p.size && gap > -0.8f * p.size && gap < (complete ? 0.9f : spaced ? 0.35f : 0.1f) * p.size;
+                singles = join ? singles + n : 0;
+            }
+            if (join) {
+                const std::string text = out.substr(out.find('>', tag) + 1, open - out.find('>', tag) - 1) + xml.substr(te + 1, we - te - 1);
+                const float px0 = xml_attr(out, tag, open, "xMin"), py0 = xml_attr(out, tag, open, "yMin"), py1 = xml_attr(out, tag, open, "yMax");
+                char buf[160];
+                std::snprintf(buf, sizeof buf, "<word xMin=\"%.3f\" yMin=\"%.3f\" xMax=\"%.3f\" yMax=\"%.3f\">", std::min(px0, x0), std::min(py0, y0), x1, std::max(py1, y1));
+                out.resize(tag);
+                out += buf + text;
+            } else {
+                out.append(xml, cur, ws - cur);
+                tag = out.size();
+                out.append(xml, ws, we - ws);
+            }
+            open = out.size();
+            out += "</word>";
+            cur = we + 7;
+            last = a < pg.seats.size() ? b : pg.seats.size();
+            if (!join) singles = a < pg.seats.size() && a == b && std::isalnum(static_cast<unsigned char>(xml[te + 1])) ? 1 : 0;
+        }
+        out.append(xml, cur, pe - cur);
+    }
+    out.append(xml, pos, std::string::npos);
+    xml = std::move(out);
+}
+
 void rotate_sideways_pages(std::string& xml, std::vector<GlyphPage>& pages) {
     size_t pos = 0;
     for (auto& pg : pages) {
@@ -1825,6 +2005,39 @@ void rotate_sideways_pages(std::string& xml, std::vector<GlyphPage>& pages) {
         pg.glyphs = std::move(pg.rotated);
         pg.rotated.clear();
     }
+}
+
+std::vector<SlantedText> slanted_text(const GlyphPage& pg, bool upright, bool sideways) {
+    struct Run { std::string text; float x, y, dx, dy, size, px, py; std::vector<std::pair<float, float>> at; bool lost; };  // start; direction; pen
+    std::vector<Run> runs;
+    auto add = [&](const PdfGlyph& g) {
+        if (g.text.empty()) return;
+        const bool blank = g.text == " " || g.text == "\xC2\xA0";
+        const float mx = g.x + g.dir_x * 0.5f * g.adv + g.dir_y * 0.35f * g.size, my = g.base + g.dir_y * 0.5f * g.adv - g.dir_x * 0.35f * g.size;
+        bool on = false;
+        for (size_t k = runs.size(); k-- > 0 && runs.size() - k < 4 && !on;) {
+            Run& r = runs[k];
+            if (std::abs(r.dx - g.dir_x) > 0.02f || std::abs(r.dy - g.dir_y) > 0.02f) continue;
+            const float ex = g.x - r.px, ey = g.base - r.py, along = ex * g.dir_x + ey * g.dir_y, off = std::abs(ex * g.dir_y - ey * g.dir_x);
+            if (off > 0.45f * g.size || along < -0.6f * g.size || along > 0.9f * g.size) continue;
+            if (blank || along > 0.18f * g.size) { if (r.text.back() != ' ') r.text += ' '; }
+            if (!blank) r.text += g.text, r.at.push_back({mx, my}), r.lost = r.lost || (g.flags & 4);
+            r.px = g.x + g.dir_x * g.adv, r.py = g.base + g.dir_y * g.adv;
+            on = true;
+        }
+        if (!on && !blank) runs.push_back({g.text, g.x, g.base, g.dir_x, g.dir_y, g.size, g.x + g.dir_x * g.adv, g.base + g.dir_y * g.adv, {{mx, my}}, (g.flags & 4) != 0});
+    };
+    for (const auto& g : pg.rotated) if (g.dir_x > 0.15f || (sideways && g.dir_x > -0.15f)) if (std::abs(g.dir_y) > 0.15f) add(g);
+    if (upright) for (const auto& g : pg.glyphs) add(g);
+    std::vector<SlantedText> out;
+    for (auto& r : runs) {
+        while (!r.text.empty() && r.text.back() == ' ') r.text.pop_back();
+        const bool up = r.dy < 0;  // rises to the right: its last letter is at the axis
+        const float ex = up ? r.px : r.x, ey = up ? r.py : r.y;
+        // From the baseline to the middle of the letters.
+        out.push_back({ex + 0.35f * r.size * r.dy, ey - 0.35f * r.size * r.dx, std::move(r.text), std::move(r.at), r.dx, r.dy, r.size, r.lost});
+    }
+    return out;
 }
 
 MarginNotice margin_notice(const GlyphPage& pg) {

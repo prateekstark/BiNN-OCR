@@ -13,6 +13,8 @@ namespace binnocr {
 struct ChartFill { float x0, y0, x1, y1; uint32_t rgb; bool box; };  // filled shape; box: an upright rectangle
 struct ChartLine { uint32_t rgb; float width; std::vector<std::pair<float, float>> p; };
 
+struct ChartLabel { float x, y; std::string text; std::vector<int> words; };  // name at an angle, by its end at the axis; words: what is under it
+
 struct ReadChart {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;        // bars with their labels
     std::vector<std::vector<std::string>> rows;  // heading row, then one row per category
@@ -23,6 +25,6 @@ struct ReadChart {
 };
 
 std::vector<ReadChart> read_charts(const std::vector<ChartFill>& fills, const std::vector<ChartLine>& lines, const std::vector<TWord>& words,
-                                   float page_w, float page_h);
+                                   float page_w, float page_h, const std::vector<ChartLabel>& slanted = {});
 
 }  // namespace binnocr
