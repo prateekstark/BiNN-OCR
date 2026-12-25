@@ -1977,17 +1977,22 @@ std::vector<PdfRule> find_figures(const GlyphPage& pg, const std::vector<PdfRule
         }
         return n;
     };
+    // A coloured or textured background of text. It must not tie the pictures that lie on it together.
+    auto background = [&](const PdfRule& r) { return static_cast<float>(words_on(r)) > 12.f + (r.x1 - r.x0) * (r.y1 - r.y0) / 1200.f; };
+    std::vector<PdfRule> photos;
     for (auto r : pg.images) {
         r = {std::max(r.x0, 0.f), std::max(r.y0, 0.f), std::min(r.x1, W), std::min(r.y1, H)};
         const float w = r.x1 - r.x0, h = r.y1 - r.y0;
         if (w < 4 || h < 4 || w * h > 0.85f * W * H) continue;
+        if (w * h > 0.03f * W * H && background(r)) continue;
         p.push_back({r, true, 1});
+        if (std::min(w, h) >= 24.f) photos.push_back(r);
     }
     if (pg.shapes.size() < 60000)
         for (auto r : pg.shapes) {
             r = {std::max(r.x0, 0.f), std::max(r.y0, 0.f), std::min(r.x1, W), std::min(r.y1, H)};
             const float w = r.x1 - r.x0, h = r.y1 - r.y0;
-            if (w <= 0 || h <= 0 || w * h > 0.5f * W * H) continue;
+            if (w <= 0 || h <= 0 || w * h > 0.5f * W * H || (w * h > 0.03f * W * H && background(r))) continue;
             p.push_back({r, false, 1});
         }
     // Merge what touches: image tiles, and the strokes of one drawing. Strokes are first joined on a grid of 6 points,
@@ -2040,9 +2045,15 @@ std::vector<PdfRule> find_figures(const GlyphPage& pg, const std::vector<PdfRule
         const float w = q.r.x1 - q.r.x0, h = q.r.y1 - q.r.y0;
         if (std::min(w, h) < 12.f || std::max(w, h) < 18.f || w * h > 0.85f * W * H) continue;
         if (!q.image && (q.n < 3 || std::min(w, h) < 16.f)) continue;
-        const int n = words_on(q.r);
-        if (static_cast<float>(n) > 12.f + w * h / 1200.f) continue;  // a coloured or textured background of text
+        if (background(q.r)) continue;
         out.push_back(q.r);
+    }
+    // Photos that were lost with a rejected group stand for themselves.
+    {
+        auto inside = [](const PdfRule& a, const PdfRule& b) { return std::max(0.f, std::min(a.x1, b.x1) - std::max(a.x0, b.x0)) * std::max(0.f, std::min(a.y1, b.y1) - std::max(a.y0, b.y0)) / ((a.x1 - a.x0) * (a.y1 - a.y0)); };
+        std::sort(photos.begin(), photos.end(), [](const PdfRule& a, const PdfRule& b) { return (a.x1 - a.x0) * (a.y1 - a.y0) > (b.x1 - b.x0) * (b.y1 - b.y0); });
+        for (const auto& r : photos)
+            if (std::none_of(out.begin(), out.end(), [&](const PdfRule& o) { return inside(r, o) > 0.5f; })) out.push_back(r);
     }
     for (const auto& r : find_bar_charts(pg.boxes, words, W, H)) {
         const bool known = std::any_of(out.begin(), out.end(), [&](const PdfRule& o) { return std::min(o.x1, r.x1) - std::max(o.x0, r.x0) > 0.5f * (r.x1 - r.x0) && std::min(o.y1, r.y1) - std::max(o.y0, r.y0) > 0.5f * (r.y1 - r.y0); });

@@ -1119,7 +1119,7 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
     const float m = median(hs, 10.f);
     const auto odd = std::count_if(hs.begin(), hs.end(), [&](float h) { return h > 1.25f * m || h < 0.8f * m; });
     const auto& R = t.block.table_rows;
-    size_t cols = 0, cells = 0, full = 0, wordsn = 0, nums = 0, dense = 0, pairs = 0, runs_on = 0, lines = 0;
+    size_t cols = 0, cells = 0, full = 0, wordsn = 0, nums = 0, dense = 0, pairs = 0, runs_on = 0, lines = 0, lists = 0;
     for (const auto& r : R) cols = std::max(cols, r.size());
     for (size_t r = 0; r < R.size(); ++r) {
         size_t n = 0;
@@ -1129,6 +1129,10 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
             if (x.empty()) continue;
             ++n;
             const int k = word_count(x);
+            size_t marks = 0;  // items of a list in the cell
+            for (const char* b : {"\xE2\x80\xA2", "\xE2\x96\xAA", "\xE2\x97\x8F", "+ ", "\xE2\x80\x93 "})
+                for (size_t at = x.find(b); at != std::string::npos; at = x.find(b, at + 1)) marks += at == 0 || x[at - 1] == ' ';
+            lists += marks >= 1;
             wordsn += static_cast<size_t>(k);
             nums += k <= 3 && std::any_of(x.begin(), x.end(), [](unsigned char ch) { return std::isdigit(ch); });
             if (r && c < R[r - 1].size() && !R[r - 1][c].empty()) {
@@ -1169,9 +1173,10 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
         }
         return n;
     };
+    const int bulleted = lists >= 5 && lists * 3 >= full ? 2 : 0;
     const int full_h = drawn_through(true), full_v = drawn_through(false);
     const int drawn = (full_h >= 3) + (full_h >= 3 && full_v >= 3);
-    if (ruled) return drawn + 1 + (num >= 0.3f) + (rows >= 0.75f) + (fill >= 0.75f) - text - mixed - (fill < 0.5f) - (rows < 0.35f) - (per > 4.5f);
+    if (ruled) return drawn + 1 + (num >= 0.3f) + (rows >= 0.75f) + (fill >= 0.75f) - text - mixed - (fill < 0.5f) - (rows < 0.35f) - (per > 4.5f) - bulleted;
     // The same entry again and again in one column ("The Nasdaq Stock Market LLC"): prose does not do that.
     size_t again = 0;
     if (cols >= 3)
@@ -1180,7 +1185,7 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
                 n = c < R[r].size() && c < R[r - 1].size() && !R[r][c].empty() && R[r][c] == R[r - 1][c] ? n + 1 : 1;
                 again = std::max(again, n);
             }
-    return (again >= 4) + (lines >= 3) + (num >= 0.25f) + (num >= 0.45f) + (fill >= 0.9f && rows >= 0.9f) - text - mixed - (per > 3.5f) - (fill < 0.6f);
+    return (again >= 4) + (lines >= 3) + (num >= 0.25f) + (num >= 0.45f) + (fill >= 0.9f && rows >= 0.9f) - text - mixed - (per > 3.5f) - (fill < 0.6f) - bulleted;
 }
 
 std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, const std::vector<TRule>& rules, float page_w, const std::vector<BuiltTable>& taken) {
