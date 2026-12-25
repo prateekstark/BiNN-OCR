@@ -1474,11 +1474,13 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             if (cx < t.x1 + 2 && cy > t.y1) ids.push_back(static_cast<int>(k));
         }
         float y = t.y1, x0 = t.x0;
-        size_t rows = 0, labels = 0;  // labels: rows that begin on the left of the headings
+        size_t rows = 0, labels = 0, beside = 0;  // labels: rows that begin on the left of the headings
         for (const auto& l : text_lines(words, ids, h)) {
             size_t nums = 0, left = 0;
-            for (const auto& g : l.segs) left += g.x1 < t.x0;
+            size_t wn = 0;
+            for (const auto& g : l.segs) if (g.x1 < t.x0) ++left, wn += g.w.size();
             if (left > 2) break;
+            beside += wn > 6;  // running text next to the table
             for (const auto& g : l.segs) nums += numeric(words[static_cast<size_t>(g.w.back())].text);
             if (l.y0 - y > 1.7f * h || l.segs.size() < 2 || nums * 10 < l.segs.size() * 7 || l.segs.front().x0 > t.x0 + 0.3f * (t.x1 - t.x0)) break;
             if (std::any_of(out.begin(), out.end(), [&](const BuiltTable& o) { return &o != &t && l.cy() > o.y0 && l.cy() < o.y1 && t.x0 < o.x1 && t.x1 > o.x0; })) break;
@@ -1488,7 +1490,7 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
         size_t nc = 0, un = 0;
         for (const auto& r : t.block.table_rows) nc = std::max(nc, r.size());
         BuiltTable u;
-        if (rows < 3 || nc < 3 || !build_table_region(words, rules, labels * 10 >= rows * 6 ? x0 : t.x0, t.y0, t.x1, y + 0.5f, u)) continue;
+        if (rows < 3 || nc < 3 || !build_table_region(words, rules, labels * 10 >= rows * 6 && beside * 4 <= rows ? x0 : t.x0, t.y0, t.x1, y + 0.5f, u)) continue;
         for (const auto& r : u.block.table_rows) un = std::max(un, r.size());
         if (un + 2 >= nc && u.block.table_rows.size() * 10 >= (t.block.table_rows.size() + rows) * 8) t = std::move(u);  // more rows show the columns better
     }
