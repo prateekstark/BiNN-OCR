@@ -718,7 +718,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     for (size_t i = 0; i < c.size(); i += step) samples.push_back({set, c[i], {}});
                     parallel_for(static_cast<int>(samples.size()), line_workers, [&](int k) {
                         GrayImage cr = crop_line(img, samples[k].box, 3);
-                        samples[k].read = rec->recognize_twice(cr.px.data(), cr.w, cr.h, "", formula_like);
+                        samples[k].read = rec->recognize(cr.px.data(), cr.w, cr.h);
                     });
                     for (auto& s : samples) {
                         const float n = static_cast<float>(std::min<size_t>(s.read.text.size(), 60));
@@ -1135,7 +1135,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     r = it->second;
                 } else {
                     GrayImage crop = crop_line(img, b, 3);
-                    r = rec->recognize_twice(crop.px.data(), crop.w, crop.h, "", formula_like);
+                    r = rec->recognize(crop.px.data(), crop.w, crop.h);
                 }
                 collapse_spaces(r.text);
             };
@@ -1202,6 +1202,14 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::iota(line_order.begin(), line_order.end(), 0);
             std::stable_sort(line_order.begin(), line_order.end(), [&](int a, int b) { return boxes[a].x1 - boxes[a].x0 > boxes[b].x1 - boxes[b].x0; });
             parallel_for(static_cast<int>(nl), line_workers, [&](int k) { read_line(static_cast<size_t>(line_order[k])); });
+            // Lines that the recognizer doubts get a second look, except on pages of formulas: those are read by the formula model.
+            if (std::count_if(reading.begin(), reading.end(), [](const RecResult& q) { return formula_like(q.text); }) < 3)
+                parallel_for(static_cast<int>(nl), line_workers, [&](int k) {
+                    const auto i = static_cast<size_t>(line_order[k]);
+                    if (reading[i].confidence >= Recognizer::kSure || reading[i].text.size() < 3 || formula_like(reading[i].text)) return;
+                    const GrayImage crop = crop_line(img, boxes[i], 3);
+                    if (rec->second_look(crop.px.data(), crop.w, crop.h, reading[i])) collapse_spaces(reading[i].text);
+                });
             // Black scanner borders and page edges read as "!", "|" or "I" between the lines of the text.
             {
                 std::vector<float> left, right;

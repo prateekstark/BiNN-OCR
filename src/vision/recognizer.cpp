@@ -932,10 +932,14 @@ bool char_allowed_for_lang(char32_t cp, const std::string& lang) {
     return true;
 }
 
-RecResult Recognizer::recognize_twice(const uint8_t* gray, int w, int h, const std::string& force_lang, bool (*skip)(const std::string&)) const {
-    constexpr float kSure = 0.96f;
-    RecResult a = recognize(gray, w, h, force_lang);
-    if (a.confidence >= kSure || a.text.size() < 3 || w < 8 || h < 6 || (skip && skip(a.text))) return a;
+RecResult Recognizer::recognize_twice(const uint8_t* gray, int w, int h, const std::string& force_lang) const {
+    RecResult r = recognize(gray, w, h, force_lang);
+    if (r.confidence < kSure && r.text.size() >= 3) second_look(gray, w, h, r, force_lang);
+    return r;
+}
+
+bool Recognizer::second_look(const uint8_t* gray, int w, int h, RecResult& first, const std::string& force_lang) const {
+    if (w < 8 || h < 6) return false;
     const int W = static_cast<int>(static_cast<float>(w) * 1.12f + 0.5f);
     std::vector<uint8_t> wide(static_cast<size_t>(W) * static_cast<size_t>(h));
     const float step = static_cast<float>(w) / static_cast<float>(W);
@@ -949,7 +953,9 @@ RecResult Recognizer::recognize_twice(const uint8_t* gray, int w, int h, const s
         }
     }
     RecResult b = recognize(wide.data(), W, h, force_lang);
-    return b.confidence > a.confidence + 0.005f ? b : a;
+    if (b.confidence <= first.confidence + 0.005f) return false;
+    first = std::move(b);
+    return true;
 }
 
 RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::string& force_lang) const {
