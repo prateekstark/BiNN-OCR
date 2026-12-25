@@ -1221,11 +1221,11 @@ std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, co
             std::vector<float> pitch;
             size_t valued = 0;  // rows with numbers so far
             for (size_t j = i + 1; j < lines.size(); ++j) {
-                // The same column headings again after a wide space begin the next table.
+                // Column headings after a wide space begin the next table: the same ones again, or ones that leave the label column empty.
                 const float step = lines[j].cy() - lines[j - 1].cy();
                 valued += numbers(lines[j - 1]) >= 1;
                 if (valued >= 3 && step > 1.6f * median(pitch, h) && numbers(lines[j - 1]) >= 1 && lines[j].segs.size() >= 2 && numbers(lines[j]) == 0 &&
-                    (whole(lines[j]) == whole(lines[i]) || whole(lines[j]) == whole(lines[i + 1]))) break;
+                    (lines[j].segs.front().x0 > lines[j - 1].segs.front().x0 + 3 * h || whole(lines[j]) == whole(lines[i]) || whole(lines[j]) == whole(lines[i + 1]))) break;
                 pitch.push_back(step);
                 if (lines[j].y0 - lines[j - 1].y1 > 2.2f * h || stops(lines[j], &lines[e])) break;
                 if (cells(lines[j]) >= 2) { e = j; single = 0; }
