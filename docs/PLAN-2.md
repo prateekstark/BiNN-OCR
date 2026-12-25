@@ -251,7 +251,33 @@ checked on the other half; both halves gained alike (layout +6.1 and +3.7).
 - PDF pages are now read in one frame, the visible (cropped, rotated) page. Before, formulas and text could be shifted against each
   other on cropped pages, and text outside the visible page was included.
 
-## 11. Next: a small table-structure model (requested 25 December, starts after the handwriting round)
+## 11. Goals added on 25 December
+
+Order of the layout work: box check, page network, table-structure model. The others have no fixed order. The 100-unit Colab cap holds.
+
+| # | Work | Gate or stop rule |
+|---|---|---|
+| 1 | Box tightness: compare our block boxes with the reference per class and side | Correct only offsets that make geometric sense; confirm on the check half |
+| 2 | Page network marks pictures, text blocks and tables on digital pages too | Small test first; stop if it does not beat the rules. No DocLayNet page of ParseBench-2 in training. Watch speed |
+| 3 | Table-structure model (section 12) | Section 12 |
+| 4 | About 200 real documents: invoices, statements, forms, Indian-language scans, phone photos, old court judgments | Fix the bugs found |
+| 5 | Confidence per block and per table cell | Calibrated against measured error rates |
+| 6 | Small character language model per script, for words of low confidence only, never for digits | Fewer errors on every validation set |
+| 7 | Line finding on handwriting: some crops hold two lines | old_scans on dev |
+| 8 | Vector charts: 483 of the 568 ParseBench-2 chart pages are vector drawings | Done for bars and lines, see section 13 |
+| 9 | Recognizer under 15 ms per line, measured on an idle machine | `eval/gate.py` |
+| 10 | More Latin-script languages with generated text | No loss on the present languages |
+| 11 | `pip install`, browser demo, one comparison page | Built locally; published only with the owner's explicit approval |
+
+**Release rules**
+1. Overall score above OCRia on olmOCR-bench and on ParseBench-2 (OCRia 59.2), confirmed by a full run with the final build and models.
+   Single categories may stay behind.
+2. No ParseBench-2 part (text, formatting, tables, charts, layout, forms) falls by more than 0.5 against `eval/parsebench2_official.json`.
+3. The speed rule of `eval/gate.py` (at most 25 % slower per page) stays as it is.
+
+Set aside for later: one shared page backbone with several heads, and JEPA pretraining.
+
+## 12. A small table-structure model
 
 Learn the grid of digital tables from word boxes instead of adding more hand-tuned rules.
 

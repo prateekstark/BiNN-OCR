@@ -675,6 +675,18 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::vector<bool> neural_table;
             if (page_net && page_net->loaded() && page_net->num_channels() >= 8 && !boxes.empty()) {
                 PageMasks pm = page_net->predict_masks(img, line_workers);
+                // Columns of a line that hold ink; kept, because neighbouring lines ask for them again.
+                std::map<std::array<float, 7>, std::vector<char>> ink_cache;
+                auto ink_of = [&](const LineBox& b) -> const std::vector<char>& {
+                    auto [it, fresh] = ink_cache.try_emplace(crop_key(b));
+                    if (fresh) {
+                        const GrayImage line = crop_line(img, b, 0);
+                        it->second.assign(static_cast<size_t>(line.w), 0);
+                        for (int x = 0; x < line.w; ++x)
+                            for (int y = line.h / 8; y < line.h - line.h / 8; ++y) if (line.px[static_cast<size_t>(y) * line.w + x] < 140) { it->second[static_cast<size_t>(x)] = 1; break; }
+                    }
+                    return it->second;
+                };
                 auto split_by_mask_cols = [&](const LineBox& b, int ch, float min_vfrac, int min_gap_px) -> std::vector<LineBox> {
                     const int W1 = pm.w, H1 = pm.h;
                     const int mx0 = std::clamp(static_cast<int>(std::floor(b.x0 * W1 / img.w)), 0, W1 - 1);
@@ -698,6 +710,44 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             }
                             run_start = -1;
                         }
+                    }
+                    // Only at a gap in the ink of this line, and only where the rows above and below leave the same gap:
+                    // otherwise it is a word space, or even the inside of a word.
+                    {
+                        const float bh = b.y1 - b.y0;
+                        const std::vector<char> ink = ink_of(b);
+                        const int lx0 = std::clamp(static_cast<int>(std::floor(b.x0)), 0, img.w - 1), n = static_cast<int>(ink.size());
+                        std::vector<float> ok;
+                        for (float sx : splits_x) {
+                            float best = 1e9f, at = 0.f, a0 = 0.f, a1 = 0.f;
+                            for (int x = 0; x < n;) {
+                                if (ink[static_cast<size_t>(x)]) { ++x; continue; }
+                                const int s = x;
+                                while (x < n && !ink[static_cast<size_t>(x)]) ++x;
+                                if (s == 0 || x == n || static_cast<float>(x - s) < 0.3f * bh) continue;
+                                const float g0 = static_cast<float>(lx0 + s), g1 = static_cast<float>(lx0 + x), d = sx < g0 ? g0 - sx : sx > g1 ? sx - g1 : 0.f;
+                                if (d < best) best = d, a0 = g0, a1 = g1, at = d > 0.f || g1 - g0 < 2.f * bh ? 0.5f * (g0 + g1) : sx;
+                            }
+                            if (best > 0.8f * bh || (!ok.empty() && at <= ok.back() + 1.f)) continue;
+                            int text = 0, gap = 0;
+                            for (const auto& o : boxes) {
+                                const float dy = std::abs(0.5f * (o.y0 + o.y1 - b.y0 - b.y1));
+                                if (dy < 0.6f * bh || dy > 7.f * bh || o.x0 > a0 - 0.5f * bh || o.x1 < a1 + 0.5f * bh) continue;
+                                const std::vector<char> other = ink_of(o);
+                                const int ox = std::clamp(static_cast<int>(std::floor(o.x0)), 0, img.w - 1);
+                                // Is there one free stripe that both lines share?
+                                int run = 0, longest = 0;
+                                for (int x = static_cast<int>(a0); x < static_cast<int>(a1); ++x) {
+                                    const int k = x - ox;
+                                    run = k >= 0 && k < static_cast<int>(other.size()) && !other[static_cast<size_t>(k)] ? run + 1 : 0;
+                                    longest = std::max(longest, run);
+                                }
+                                ++(static_cast<float>(longest) >= 0.25f * bh ? gap : text);
+                            }
+                            if (text >= 2 && gap < 3 * text) continue;
+                            ok.push_back(at);
+                        }
+                        splits_x = std::move(ok);
                     }
                     if (splits_x.empty()) return {b};
                     std::vector<LineBox> out;
@@ -778,6 +828,26 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     int multi_rows = 0;
                     for (const auto& rb : rbands) if (rb.second >= 2) ++multi_rows;
                     if (multi_rows < 2) continue;
+                    // In a table the gaps between the cells line up. In justified prose the next rows have text there.
+                    {
+                        int crossed = 0, free = 0;
+                        for (const auto& l : split_cells)
+                            for (const auto& r : split_cells) {
+                                const float ly = 0.5f * (l.y0 + l.y1), h = l.y1 - l.y0;
+                                if (r.x0 <= l.x1 || std::abs(0.5f * (r.y0 + r.y1) - ly) > 0.4f * h) continue;
+                                if (std::any_of(split_cells.begin(), split_cells.end(), [&](const LineBox& m) { return m.x0 > l.x1 && m.x1 < r.x0 && std::abs(0.5f * (m.y0 + m.y1) - ly) <= 0.4f * h; })) continue;
+                                const float xm = 0.5f * (l.x1 + r.x0);
+                                bool near = false, over = false;
+                                for (const auto& m : split_cells) {
+                                    const float d = std::abs(0.5f * (m.y0 + m.y1) - ly);
+                                    if (d < 0.6f * h || d > 2.6f * h) continue;
+                                    near = true;
+                                    over = over || (m.x0 < xm - 0.2f * h && m.x1 > xm + 0.2f * h);
+                                }
+                                if (near) ++(over ? crossed : free);
+                            }
+                        if (crossed >= 4 && crossed > free) continue;
+                    }
 
                     for (size_t i = 0; i < boxes.size(); ++i) {
                         const float cx = 0.5f * (boxes[i].x0 + boxes[i].x1);

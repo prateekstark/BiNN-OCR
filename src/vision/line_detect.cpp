@@ -1017,6 +1017,55 @@ std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, co
             lines.push_back(std::move(frag[i]));
         }
     }
+    // Justified lines have wide word spaces. Unlike a gutter between columns, such a gap is not repeated by the rows
+    // above and below.
+    {
+        std::vector<char> dead(lines.size(), 0);
+        auto by_x = [](const Ln& a, const Ln& b) { return a.x0 < b.x0; };
+        std::sort(lines.begin(), lines.end(), by_x);
+        auto is_word_space = [&](const Ln& A, const Ln& B) {
+            const float xm = 0.5f * (A.x1 + B.x0), y0 = A.at(A.x1);
+            std::vector<std::pair<float, int>> rows;  // distance, 1 = text at the gap, 0 = text on both sides only
+            for (size_t k = 0; k < lines.size(); ++k) {
+                const Ln& l = lines[k];
+                if (dead[k] || &l == &A || &l == &B || l.x1 - l.x0 < 3.f * l.sz) continue;
+                const float y = l.at(std::clamp(xm, l.x0, l.x1)) - y0;
+                if (std::abs(y) < 0.8f * A.sz || std::abs(y) > 14.f * A.sz) continue;
+                const int side = l.x0 < A.x1 && l.x1 > B.x0 ? 3 : l.x1 <= B.x0 ? 1 : 2;
+                bool found = false;
+                for (auto& [d, s] : rows) if (std::abs(d - y) < 0.6f * A.sz) { s |= side == 3 ? 7 : side; found = true; break; }
+                if (!found) rows.push_back({y, side == 3 ? 7 : side});
+            }
+            int text = 0, gap = 0;
+            for (const auto& [d, s] : rows) text += s == 7, gap += s == 3;
+            return text >= 2 && text >= 3 * gap;
+        };
+        for (size_t i = 0; i < lines.size(); ++i) {
+            if (dead[i]) continue;
+            for (bool more = true; more;) {
+                more = false;
+                size_t next = lines.size();
+                for (size_t j = 0; j < lines.size(); ++j) {
+                    if (j == i || dead[j] || lines[j].sz != lines[i].sz) continue;
+                    const Ln &A = lines[i], &B = lines[j];
+                    const float gap = B.x0 - A.x1;
+                    if (gap < 0.f || gap > 5.f * A.sz || std::abs(B.at(B.x0) - A.at(A.x1)) > 0.4f * A.sz) continue;
+                    if (next == lines.size() || B.x0 < lines[next].x0) next = j;
+                }
+                if (next == lines.size() || !is_word_space(lines[i], lines[next])) continue;
+                Ln &A = lines[i], &B = lines[next];
+                // Keep the curve of the longer part, moved to the middle of the joined line.
+                if (B.x1 - B.x0 > A.x1 - A.x0) { std::swap(A.a, B.a); std::swap(A.b, B.b); std::swap(A.q, B.q); std::swap(A.xr, B.xr); }
+                A.c.insert(A.c.end(), B.c.begin(), B.c.end());
+                A.x0 = std::min(A.x0, B.x0), A.x1 = std::max(A.x1, B.x1);
+                dead[next] = 1;
+                more = true;
+            }
+        }
+        std::vector<Ln> keep;
+        for (size_t i = 0; i < lines.size(); ++i) if (!dead[i]) keep.push_back(std::move(lines[i]));
+        lines = std::move(keep);
+    }
     // Dots, commas, accents and dashes.
     for (size_t i = 0; i < comps.size(); ++i) {
         if (used[i]) continue;
