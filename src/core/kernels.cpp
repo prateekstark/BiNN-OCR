@@ -279,6 +279,62 @@ AVX2 void packed_w1_avx2(const PackedW1Panels& b, const uint8_t* x, size_t strid
     }
 }
 
+AVX2 void w1a8_lut_avx2(const BitPanels& b, const uint8_t* x, size_t stride, int positions, int32_t* y) {
+    const int g = up(b.n, 8), n_panels = up(b.m, 32);
+    // Tables of a group of 8 inputs: low and high bytes of the 16 sums of inputs 0-3, then the same of inputs 4-7.
+    thread_local std::vector<uint8_t> store;
+    if (store.size() < size_t(g) * 64 + 32) store.resize(size_t(g) * 64 + 32);
+    uint8_t* tab = store.data() + (32 - reinterpret_cast<uintptr_t>(store.data()) % 32) % 32;
+    const __m256i idx = _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
+    __m256i bit[4];
+    for (int j = 0; j < 4; ++j) bit[j] = _mm256_cmpeq_epi16(_mm256_and_si256(idx, _mm256_set1_epi16(int16_t(1 << j))), _mm256_set1_epi16(int16_t(1 << j)));
+    const __m256i low8 = _mm256_set1_epi16(255), low4 = _mm256_set1_epi8(15), zero = _mm256_setzero_si256();
+    for (int p = 0; p < positions; ++p) {
+        const uint8_t* q = x + size_t(p) * stride;
+        int32_t total = 0;
+        for (int i = 0; i < 2 * g; ++i) {
+            __m256i t = zero;
+            if (size_t(i) * 4 < stride)
+                for (int j = 0; j < 4; ++j) {
+                    const int v = q[i * 4 + j];
+                    total += v;
+                    t = _mm256_add_epi16(t, _mm256_and_si256(bit[j], _mm256_set1_epi16(int16_t(v))));
+                }
+            const __m256i two = _mm256_packus_epi16(_mm256_and_si256(t, low8), _mm256_srli_epi16(t, 8));
+            _mm256_store_si256((__m256i*)(tab + size_t(i) * 32), _mm256_permute4x64_epi64(two, 0xD8));
+        }
+        for (int ob = 0; ob < n_panels; ++ob) {
+            const uint8_t* w = b.w.data() + size_t(ob) * g * 32;
+            alignas(32) int32_t s[32] = {};
+            for (int i = 0; i < g;) {
+                const int end = std::min(g, i + 40);  // the high bytes are at most 3, twice per group: 40 * 6 <= 255
+                __m256i all = zero, odd = zero, high = zero;
+                for (; i < end; ++i) {
+                    const __m256i v = _mm256_loadu_si256((const __m256i*)(w + size_t(i) * 32));
+                    const __m256i a = _mm256_and_si256(v, low4), c = _mm256_and_si256(_mm256_srli_epi16(v, 4), low4);
+                    const __m128i* t = (const __m128i*)(tab + size_t(i) * 64);
+                    const __m256i l0 = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t)), a);
+                    const __m256i l1 = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t + 2)), c);
+                    high = _mm256_add_epi8(high, _mm256_add_epi8(_mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t + 1)), a),
+                                                                 _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t + 3)), c)));
+                    // Two sums of 16 bits hold the even and the odd bytes: `all` is even + 256 * odd, modulo 2^16.
+                    all = _mm256_add_epi16(all, _mm256_add_epi16(l0, l1));
+                    odd = _mm256_add_epi16(odd, _mm256_add_epi16(_mm256_srli_epi16(l0, 8), _mm256_srli_epi16(l1, 8)));
+                }
+                const __m256i even = _mm256_sub_epi16(all, _mm256_slli_epi16(odd, 8));
+                alignas(32) uint16_t e[16], o[16];
+                alignas(32) uint8_t hi[32];
+                _mm256_store_si256((__m256i*)e, even);
+                _mm256_store_si256((__m256i*)o, odd);
+                _mm256_store_si256((__m256i*)hi, high);
+                for (int k = 0; k < 16; ++k) s[2 * k] += e[k] + 256 * hi[2 * k], s[2 * k + 1] += o[k] + 256 * hi[2 * k + 1];
+            }
+            int32_t* out = y + size_t(p) * b.m + ob * 32;
+            for (int k = 0, m = std::min(32, b.m - ob * 32); k < m; ++k) out[k] = 2 * s[k] - total;
+        }
+    }
+}
+
 AVX2 void quantize_row_avx2(const float* x, int n, uint8_t* qx, float& xmin, float& scale) {
     int i = 0;
     float lo = x[0], hi = x[0];
@@ -333,6 +389,48 @@ AVX2 void quantize_row_avx2(const float* x, int n, uint8_t* qx, float& xmin, flo
     for (; i < n; ++i) {
         int q = static_cast<int>((x[i] - lo) * inv_s + 0.5f);
         qx[i] = static_cast<uint8_t>(std::clamp(q, 0, 255));
+    }
+}
+
+// The second half of quantize_row_avx2, with a known range.
+AVX2 void quantize_span_avx2(const float* x, int n, float lo, float inv_s, uint8_t* qx) {
+    const __m256 vlo = _mm256_set1_ps(lo), vinv = _mm256_set1_ps(inv_s), vhalf = _mm256_set1_ps(0.5f);
+    const __m256i perm = _mm256_setr_epi32(0, 4, 1, 5, 2, 6, 3, 7);
+    const auto q = [&](int i) __attribute__((target("avx2,fma"), always_inline)) { return _mm256_cvttps_epi32(_mm256_fmadd_ps(_mm256_sub_ps(_mm256_loadu_ps(x + i), vlo), vinv, vhalf)); };
+    int i = 0;
+    for (; i + 32 <= n; i += 32)
+        _mm256_storeu_si256((__m256i*)(qx + i), _mm256_permutevar8x32_epi32(_mm256_packus_epi16(_mm256_packus_epi32(q(i), q(i + 8)), _mm256_packus_epi32(q(i + 16), q(i + 24))), perm));
+    for (; i + 8 <= n; i += 8) {
+        const __m256i q0 = q(i);
+        const __m128i p16 = _mm_packus_epi32(_mm256_castsi256_si128(q0), _mm256_extracti128_si256(q0, 1));
+        _mm_storel_epi64((__m128i*)(qx + i), _mm_packus_epi16(p16, p16));
+    }
+    for (; i < n; ++i) qx[i] = static_cast<uint8_t>(std::clamp(static_cast<int>((x[i] - lo) * inv_s + 0.5f), 0, 255));
+}
+
+AVX2 int finish_w1a8_avx2(const int32_t* acc, float lo, float step, const float* w_sum, const float* scale, const float* bias, const float* shortcut,
+                          const float* slope, int n, float* y) {
+    const __m256 vlo = _mm256_set1_ps(lo), vst = _mm256_set1_ps(step);
+    int i = 0;
+    for (; i + 8 <= n; i += 8) {
+        const __m256 a = _mm256_cvtepi32_ps(_mm256_loadu_si256((const __m256i*)(acc + i)));
+        const __m256 u = _mm256_fmadd_ps(a, vst, _mm256_mul_ps(vlo, _mm256_loadu_ps(w_sum + i)));
+        const __m256 v = _mm256_add_ps(_mm256_fmadd_ps(u, _mm256_loadu_ps(scale + i), _mm256_loadu_ps(bias + i)), _mm256_loadu_ps(shortcut + i));
+        _mm256_storeu_ps(y + i, _mm256_blendv_ps(v, _mm256_mul_ps(v, _mm256_loadu_ps(slope + i)), v));  // the sign bit selects
+    }
+    return i;
+}
+
+AVX2 void pixel_ranges_avx2(const float* x, int count, int c, float* lo, float* hi) {
+    for (int p = 0; p < count; ++p, x += c) {
+        __m256 a = _mm256_loadu_ps(x), b = a;
+        for (int i = 8; i + 8 <= c; i += 8) {
+            const __m256 v = _mm256_loadu_ps(x + i);
+            a = _mm256_min_ps(a, v), b = _mm256_max_ps(b, v);
+        }
+        __m128 l = _mm_min_ps(_mm256_castps256_ps128(a), _mm256_extractf128_ps(a, 1)), h = _mm_max_ps(_mm256_castps256_ps128(b), _mm256_extractf128_ps(b, 1));
+        l = _mm_min_ps(l, _mm_movehl_ps(l, l)), h = _mm_max_ps(h, _mm_movehl_ps(h, h));
+        lo[p] = _mm_cvtss_f32(_mm_min_ss(l, _mm_shuffle_ps(l, l, 1))), hi[p] = _mm_cvtss_f32(_mm_max_ss(h, _mm_shuffle_ps(h, h, 1)));
     }
 }
 
@@ -725,6 +823,19 @@ void w1a8_packed(const PackedW1Panels& b, const uint8_t* x, size_t s, int p, int
     }
 }
 
+void w1a8_lut(const BitPanels& b, const uint8_t* x, size_t stride, int positions, int32_t* y) {
+#if defined(__x86_64__)
+    if (has_avx2) return w1a8_lut_avx2(b, x, stride, positions, y);
+#endif
+    const int g = up(b.n, 8);
+    for (int p = 0; p < positions; ++p)
+        for (int o = 0; o < b.m; ++o) {
+            int32_t acc = 0;
+            for (int i = 0; i < b.n; ++i) acc += (b.w[(size_t(o / 32) * g + i / 8) * 32 + o % 32] >> (i % 8) & 1 ? 1 : -1) * int32_t(x[size_t(p) * stride + i]);
+            y[size_t(p) * b.m + o] = acc;
+        }
+}
+
 void quantize_row_minmax_u8(const float* x, int n, uint8_t* qx, float& xmin, float& scale) {
 #if defined(__x86_64__)
     if (has_avx2) return quantize_row_avx2(x, n, qx, xmin, scale);
@@ -752,6 +863,55 @@ void quantize_minmax_u8(const float* x, int P, int n, size_t stride,
         uint8_t* qp = qx + size_t(p) * stride;
         quantize_row_minmax_u8(x + size_t(p) * n, n, qp, xmins[p], scales[p]);
         if (pad > 0) std::memset(qp + n, 0, pad);
+    }
+}
+
+void finish_w1a8(const int32_t* acc, float lo, float step, const float* w_sum, const float* scale, const float* bias, const float* shortcut,
+                 const float* slope, int n, float* y) {
+    int i = 0;
+#if defined(__x86_64__)
+    if (has_avx2) i = finish_w1a8_avx2(acc, lo, step, w_sum, scale, bias, shortcut, slope, n, y);
+#endif
+    for (; i < n; ++i) {
+        const float v = (lo * w_sum[i] + step * static_cast<float>(acc[i])) * scale[i] + bias[i] + shortcut[i];
+        y[i] = v >= 0.f ? v : v * slope[i];
+    }
+}
+
+void pixel_ranges(const float* x, int count, int c, float* lo, float* hi) {
+#if defined(__x86_64__)
+    if (has_avx2 && c >= 8 && c % 8 == 0) return pixel_ranges_avx2(x, count, c, lo, hi);
+#endif
+    for (int p = 0; p < count; ++p, x += c) {
+        const auto [a, b] = std::minmax_element(x, x + c);
+        lo[p] = *a, hi[p] = *b;
+    }
+}
+
+void quantize_patches3x3(const float* x, int H, int W, int c, const float* lo, const float* hi, int iy, int ix, int step, int n,
+                         uint8_t* qx, size_t stride, float* xmins, float* scales) {
+    const size_t K = static_cast<size_t>(c) * 9;
+    const auto span = [](const float* v, int len, float l, float inv, uint8_t* q) {
+#if defined(__x86_64__)
+        if (has_avx2) return quantize_span_avx2(v, len, l, inv, q);
+#endif
+        for (int i = 0; i < len; ++i) q[i] = static_cast<uint8_t>(std::clamp(static_cast<int>((v[i] - l) * inv + 0.5f), 0, 255));
+    };
+    for (int p = 0; p < n; ++p, ix += step, qx += stride) {
+        const int x0 = std::max(0, ix), x1 = std::min(W, ix + 3), y0 = std::max(0, iy), y1 = std::min(H, iy + 3);
+        const bool inside = x1 - x0 == 3 && y1 - y0 == 3;
+        float a = inside ? 1e30f : 0.f, b = inside ? -1e30f : 0.f;
+        for (int yy = y0; yy < y1; ++yy)
+            for (int xx = x0; xx < x1; ++xx) {
+                const size_t at = static_cast<size_t>(yy) * W + xx;
+                a = std::min(a, lo[at]), b = std::max(b, hi[at]);
+            }
+        const float rng = std::max(b - a, 1e-8f), inv = 255.0f / rng;
+        xmins[p] = a, scales[p] = rng / 255.0f;
+        if (!inside) std::memset(qx, std::clamp(static_cast<int>((0.f - a) * inv + 0.5f), 0, 255), K);
+        for (int yy = y0; yy < y1; ++yy)
+            span(x + (static_cast<size_t>(yy) * W + x0) * c, (x1 - x0) * c, a, inv, qx + static_cast<size_t>((yy - iy) * 3 + x0 - ix) * c);
+        if (stride > K) std::memset(qx + K, 0, stride - K);
     }
 }
 

@@ -340,34 +340,22 @@ struct Block2dW {
         const float inv_area = 1.0f / static_cast<float>(sh * sw);
         auto& sc = rec_scratch();
         y.resize(static_cast<size_t>(OH) * OW * out_c);
-        sc.qx.assign(static_cast<size_t>(OW) * stride, 0);
+        sc.qx.resize(static_cast<size_t>(std::min(OW, patch_tile(stride))) * stride);
         sc.xmins.resize(OW);
         sc.scales.resize(OW);
-        sc.patch.resize(K);
         sc.yi.resize(static_cast<size_t>(OW) * out_c);
         sc.tmp.resize(in_c);
         const float *ws = mat.w_sum.data(), *al = mat.scale.data(), *bi = mat.bias.data(), *pr = prelu.data();
+        const int tile = patch_tile(stride);
+        sc.patch.resize(2 * static_cast<size_t>(H) * W);  // smallest and largest value of every pixel
+        float *lo_px = sc.patch.data(), *hi_px = lo_px + static_cast<size_t>(H) * W;
+        pixel_ranges(x, H * W, in_c, lo_px, hi_px);
         for (int oh = 0; oh < OH; ++oh) {
-            const int ih0 = oh * sh - 1;
-            const bool y_in = ih0 >= 0 && ih0 + 2 < H;
-            for (int ow = 0; ow < OW; ++ow) {
-                const int iw0 = ow * sw - 1;
-                float* d = sc.patch.data();
-                if (y_in && iw0 >= 0 && iw0 + 2 < W) {
-                    const float* r = x + static_cast<size_t>(ih0) * row + static_cast<size_t>(iw0) * in_c;
-                    for (int kh = 0; kh < 3; ++kh) std::memcpy(d + kh * 3 * in_c, r + kh * row, 3 * in_c * sizeof(float));
-                } else {
-                    std::memset(d, 0, static_cast<size_t>(K) * sizeof(float));
-                    for (int kh = 0; kh < 3; ++kh)
-                        for (int kw = 0; kw < 3; ++kw) {
-                            const int ih = ih0 + kh, iw = iw0 + kw;
-                            if (ih >= 0 && ih < H && iw >= 0 && iw < W)
-                                std::memcpy(d + (kh * 3 + kw) * in_c, x + static_cast<size_t>(ih) * row + static_cast<size_t>(iw) * in_c, in_c * sizeof(float));
-                        }
-                }
-                quantize_row_minmax_u8(d, K, sc.qx.data() + static_cast<size_t>(ow) * stride, sc.xmins[ow], sc.scales[ow]);
+            for (int ow = 0; ow < OW; ow += tile) {
+                const int n = std::min(tile, OW - ow);
+                quantize_patches3x3(x, H, W, in_c, lo_px, hi_px, oh * sh - 1, ow * sw - 1, sw, n, sc.qx.data(), stride, sc.xmins.data() + ow, sc.scales.data() + ow);
+                w1a8(mat.bytes, sc.qx.data(), stride, n, sc.yi.data() + static_cast<size_t>(ow) * out_c);
             }
-            w1a8(mat.bytes, sc.qx.data(), stride, OW, sc.yi.data());
             for (int ow = 0; ow < OW; ++ow) {
                 const int32_t* __restrict yi = sc.yi.data() + static_cast<size_t>(ow) * out_c;
                 float* __restrict yo = y.data() + (static_cast<size_t>(oh) * OW + ow) * out_c;
@@ -385,14 +373,8 @@ struct Block2dW {
                     for (int c = 0; c < in_c; ++c) t[c] *= inv_area;
                     h = t;
                 }
-                for (int c0 = 0; c0 < out_c; c0 += in_c) {
-                    const int n = std::min(in_c, out_c - c0);
-                    for (int i = 0; i < n; ++i) {
-                        const int c = c0 + i;
-                        const float v = (lo * ws[c] + st * static_cast<float>(yi[c])) * al[c] + bi[c] + h[i];
-                        yo[c] = v >= 0.f ? v : v * pr[c];
-                    }
-                }
+                for (int c0 = 0; c0 < out_c; c0 += in_c)
+                    finish_w1a8(yi + c0, lo, st, ws + c0, al + c0, bi + c0, h, pr + c0, std::min(in_c, out_c - c0), yo + c0);
             }
         }
     }

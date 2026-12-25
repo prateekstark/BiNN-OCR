@@ -80,119 +80,53 @@ struct BiBlock2d {
         const int OH = H / stride, OW = W / stride;
         const int K = ic * 9;
         const size_t bstride = byte_stride(K);
-        const size_t pad_bytes = bstride - static_cast<size_t>(K);
         const size_t row_floats = static_cast<size_t>(W) * ic;
         const float inv_area = 1.0f / static_cast<float>(stride * stride);
 
         y.resize(static_cast<size_t>(OH) * OW * oc);
 
-        const int kTileW = std::min(OW, 64);
+        const int kTileW = std::min(OW, patch_tile(bstride));
         const float* ws_p = w_sum.data();
         const float* sc_p = scale.data();
         const float* bi_p = bias.data();
         const float* pr_p = prelu.data();
 
+        std::vector<float> lo_px(static_cast<size_t>(H) * W), hi_px(lo_px.size());
+        parallel_rows(H, threads, [&](int beg, int end) {
+            const size_t at = static_cast<size_t>(beg) * W;
+            pixel_ranges(x + at * ic, (end - beg) * W, ic, lo_px.data() + at, hi_px.data() + at);
+        });
         parallel_rows(OH, threads, [&](int oh_beg, int oh_end) {
             std::vector<uint8_t> qx(static_cast<size_t>(kTileW) * bstride, 0);
             std::vector<float> xmins(kTileW), scales(kTileW);
-            std::vector<float> patch(K);
             std::vector<int32_t> yi(static_cast<size_t>(kTileW) * oc);
+            std::vector<float> mean(ic);
 
             for (int oh = oh_beg; oh < oh_end; ++oh) {
                 const int ih0 = oh * stride - 1;
-                const bool y_inside = (ih0 >= 0 && ih0 + 2 < H);
                 for (int ow0 = 0; ow0 < OW; ow0 += kTileW) {
                     const int tw = std::min(kTileW, OW - ow0);
-                    for (int lp = 0; lp < tw; ++lp) {
-                        const int ow = ow0 + lp;
-                        const int iw0 = ow * stride - 1;
-                        if (y_inside && iw0 >= 0 && iw0 + 2 < W) {
-                            // 3 contiguous row copies of 3*ic floats!
-                            const float* r0 = x + static_cast<size_t>(ih0) * row_floats + static_cast<size_t>(iw0) * ic;
-                            const size_t nbytes = static_cast<size_t>(3 * ic) * sizeof(float);
-                            std::memcpy(patch.data(), r0, nbytes);
-                            std::memcpy(patch.data() + 3 * ic, r0 + row_floats, nbytes);
-                            std::memcpy(patch.data() + 6 * ic, r0 + 2 * row_floats, nbytes);
-                        } else {
-                            std::memset(patch.data(), 0, static_cast<size_t>(K) * sizeof(float));
-                            for (int kh = 0; kh < 3; ++kh) {
-                                const int ih = ih0 + kh;
-                                if (ih < 0 || ih >= H) continue;
-                                const float* xr = x + static_cast<size_t>(ih) * row_floats;
-                                for (int kw = 0; kw < 3; ++kw) {
-                                    const int iw = iw0 + kw;
-                                    if (iw >= 0 && iw < W) {
-                                        std::memcpy(patch.data() + static_cast<size_t>(kh * 3 + kw) * ic,
-                                                    xr + static_cast<size_t>(iw) * ic,
-                                                    static_cast<size_t>(ic) * sizeof(float));
-                                    }
-                                }
-                            }
-                        }
-                        uint8_t* qp = qx.data() + static_cast<size_t>(lp) * bstride;
-                        quantize_row_minmax_u8(patch.data(), K, qp, xmins[lp], scales[lp]);
-                        if (pad_bytes) std::memset(qp + K, 0, pad_bytes);
-                    }
-
+                    quantize_patches3x3(x, H, W, ic, lo_px.data(), hi_px.data(), ih0, ow0 * stride - 1, stride, tw, qx.data(), bstride, xmins.data(), scales.data());
                     w1a8(panels, qx.data(), bstride, tw, yi.data());
 
-                    // Contiguous NHWC dequant + shortcut + PReLU (auto-vectorizes to AVX2 FMA!)
+                    // Shortcut: average over the stride window, repeated when the block widens.
                     float* y_tile = y.data() + (static_cast<size_t>(oh) * OW + ow0) * oc;
-                    if (stride == 1) {
-                        const float* x_tile = x + (static_cast<size_t>(oh) * W + ow0) * ic;
-                        for (int lp = 0; lp < tw; ++lp) {
-                            const int32_t* yr = yi.data() + static_cast<size_t>(lp) * oc;
-                            float* yo = y_tile + static_cast<size_t>(lp) * oc;
-                            const float* xp = x_tile + static_cast<size_t>(lp) * ic;
-                            const float lo = xmins[lp], sc = scales[lp];
-                            if (oc == ic) {
-                                for (int c = 0; c < oc; ++c) {
-                                    float v = (lo * ws_p[c] + sc * static_cast<float>(yr[c])) * sc_p[c] + bi_p[c] + xp[c];
-                                    yo[c] = v >= 0.f ? v : v * pr_p[c];
+                    for (int lp = 0; lp < tw; ++lp) {
+                        const float* h = x + static_cast<size_t>(oh * stride) * row_floats + static_cast<size_t>((ow0 + lp) * stride) * ic;
+                        if (stride > 1) {
+                            float* __restrict t = mean.data();
+                            std::fill_n(t, ic, 0.f);
+                            for (int dh = 0; dh < stride; ++dh)
+                                for (int dw = 0; dw < stride; ++dw) {
+                                    const float* __restrict src = h + dh * row_floats + static_cast<size_t>(dw) * ic;
+                                    for (int c = 0; c < ic; ++c) t[c] += src[c];
                                 }
-                            } else {
-                                for (int c = 0; c < oc; ++c) {
-                                    float v = (lo * ws_p[c] + sc * static_cast<float>(yr[c])) * sc_p[c] + bi_p[c] + xp[c % ic];
-                                    yo[c] = v >= 0.f ? v : v * pr_p[c];
-                                }
-                            }
+                            for (int c = 0; c < ic; ++c) t[c] *= inv_area;
+                            h = t;
                         }
-                    } else {
-                        const float* xr0 = x + static_cast<size_t>(oh * stride) * row_floats;
-                        const float* xr1 = xr0 + row_floats;
-                        for (int lp = 0; lp < tw; ++lp) {
-                            const int32_t* yr = yi.data() + static_cast<size_t>(lp) * oc;
-                            float* yo = y_tile + static_cast<size_t>(lp) * oc;
-                            const int iw = (ow0 + lp) * stride;
-                            const float lo = xmins[lp], sc = scales[lp];
-                            if (stride == 2 && oc == 2 * ic) {
-                                const float* a0 = xr0 + static_cast<size_t>(iw) * ic;
-                                const float* a1 = a0 + ic;
-                                const float* b0 = xr1 + static_cast<size_t>(iw) * ic;
-                                const float* b1 = b0 + ic;
-                                for (int c = 0; c < ic; ++c) {
-                                    const float h = (a0[c] + a1[c] + b0[c] + b1[c]) * 0.25f;
-                                    float v0 = (lo * ws_p[c] + sc * static_cast<float>(yr[c])) * sc_p[c] + bi_p[c] + h;
-                                    yo[c] = v0 >= 0.f ? v0 : v0 * pr_p[c];
-                                    const int c2 = c + ic;
-                                    float v1 = (lo * ws_p[c2] + sc * static_cast<float>(yr[c2])) * sc_p[c2] + bi_p[c2] + h;
-                                    yo[c2] = v1 >= 0.f ? v1 : v1 * pr_p[c2];
-                                }
-                            } else {
-                                for (int c = 0; c < oc; ++c) {
-                                    const int sc_c = c % ic;
-                                    float h = 0.f;
-                                    for (int dh = 0; dh < stride; ++dh) {
-                                        const float* xr = x + static_cast<size_t>(oh * stride + dh) * row_floats;
-                                        for (int dw = 0; dw < stride; ++dw)
-                                            h += xr[static_cast<size_t>(iw + dw) * ic + sc_c];
-                                    }
-                                    h *= inv_area;
-                                    float v = (lo * ws_p[c] + sc * static_cast<float>(yr[c])) * sc_p[c] + bi_p[c] + h;
-                                    yo[c] = v >= 0.f ? v : v * pr_p[c];
-                                }
-                            }
-                        }
+                        for (int c0 = 0; c0 < oc; c0 += ic)
+                            finish_w1a8(yi.data() + static_cast<size_t>(lp) * oc + c0, xmins[lp], scales[lp], ws_p + c0, sc_p + c0, bi_p + c0, h, pr_p + c0,
+                                        std::min(ic, oc - c0), y_tile + static_cast<size_t>(lp) * oc + c0);
                     }
                 }
             }

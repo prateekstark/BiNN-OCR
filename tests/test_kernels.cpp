@@ -30,10 +30,12 @@ int main() {
         auto B = pack_bits(wb.data(), m, n);
         auto W = pack_bytes(wb.data(), m, n), I = pack_bytes(wi.data(), m, n);
         auto WP = pack_w1(wb.data(), m, n);
+        std::vector<int32_t> l(size_t(P) * m);
         std::vector<int32_t> a(size_t(P) * m), b(a), c(a), d(a), e(a), f(a), g(a);
         w1a1(B, xb.data(), sb, P, a.data(), 4), w1a1_scalar(B, xb.data(), sb, P, b.data());
         w1a8(W, x8.data(), s8, P, c.data(), 4), bytes_scalar(W, x8.data(), s8, P, d.data());
         w1a8_packed(WP, x8.data(), s8, P, g.data(), 4);
+        w1a8_lut(B, x8.data(), s8, P, l.data());
         int8(I, x7.data(), s8, P, e.data(), 4), bytes_scalar(I, x7.data(), s8, P, f.data());
         for (int p = 0; p < P; p++)
             for (int o = 0; o < m; o++) {
@@ -44,7 +46,7 @@ int main() {
                     ri += wi[size_t(o) * n + i] * x7[p * s8 + i];
                 }
                 size_t k = size_t(p) * m + o;
-                if (a[k] != r1 || b[k] != r1 || c[k] != r8 || d[k] != r8 || g[k] != r8 || e[k] != ri || f[k] != ri) bad++;
+                if (a[k] != r1 || b[k] != r1 || c[k] != r8 || d[k] != r8 || g[k] != r8 || l[k] != r8 || e[k] != ri || f[k] != ri) bad++;
             }
     };
     for (int n : {1, 3, 4, 7, 8, 9, 31, 32, 33, 100, 247, 248, 249, 256, 257, 288, 864, 1000, 3200})

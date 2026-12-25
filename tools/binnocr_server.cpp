@@ -21,6 +21,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <future>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -653,33 +654,44 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
         auto process_page_image = [&](int pi, GrayImage& img, int line_workers) {
             orient_page(img, *rec);
             deskew_image(img, line_workers);
-            auto boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
+            // The page network waits for memory most of the time, so it runs beside the line finder and the first readings.
+            const bool use_net = page_net && page_net->loaded() && page_net->num_channels() >= 8;
+            std::future<PageMasks> masks;
+            if (use_net) masks = std::async(line_workers > 1 ? std::launch::async : std::launch::deferred, [&] { return page_net->predict_masks(img, line_workers); });
             // Readings by exact crop geometry: the recognizer is deterministic, so a line is never read twice.
             auto crop_key = [](const LineBox& b) { return std::array<float, 7>{b.x0, b.y0, b.x1, b.y1, b.xref, b.slope, b.curve}; };
             std::map<std::array<float, 7>, RecResult> already_read;
             // Two line finders; the recognizer decides which one crops this page better.
-            if (auto printed = detect_printed_lines(img, pi, "p" + std::to_string(pi)); printed.size() >= 4) {
-                // Sample both sets, read all samples in one parallel loop, and keep the readings for the page itself.
+            std::vector<LineBox> boxes;
+            auto printed = detect_printed_lines(img, pi, "p" + std::to_string(pi));
+            if (printed.size() < 4) {
+                boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
+            } else {
+                // Read samples of the printed set, which is kept unless the other one reads better: a few lines of that one are
+                // enough, and none when the printed set reads well. All readings are kept for the page itself.
                 struct Sample { int set; LineBox box; RecResult read; };
-                std::vector<Sample> samples;
-                auto sample = [&](std::vector<LineBox> c, int set) {
+                float conf[2] = {0.f, 0.f}, len[2] = {1e-3f, 1e-3f};
+                auto sample = [&](std::vector<LineBox> c, int set, size_t parts) {
                     std::sort(c.begin(), c.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
                     if (c.size() > 40) c.resize(std::max<size_t>(40, c.size() / 2));
-                    const size_t step = std::max<size_t>(1, c.size() / 14);
+                    const size_t step = std::max<size_t>(1, c.size() / parts);
+                    std::vector<Sample> samples;
                     for (size_t i = 0; i < c.size(); i += step) samples.push_back({set, c[i], {}});
+                    parallel_for(static_cast<int>(samples.size()), line_workers, [&](int k) {
+                        GrayImage cr = crop_line(img, samples[k].box, 3);
+                        samples[k].read = rec->recognize(cr.px.data(), cr.w, cr.h);
+                    });
+                    for (auto& s : samples) {
+                        const float n = static_cast<float>(std::min<size_t>(s.read.text.size(), 60));
+                        conf[s.set] += s.read.confidence * n;
+                        len[s.set] += n;
+                        already_read.emplace(crop_key(s.box), std::move(s.read));
+                    }
                 };
-                sample(boxes, 0);
-                sample(printed, 1);
-                parallel_for(static_cast<int>(samples.size()), line_workers, [&](int k) {
-                    GrayImage cr = crop_line(img, samples[k].box, 3);
-                    samples[k].read = rec->recognize(cr.px.data(), cr.w, cr.h);
-                });
-                float conf[2] = {0.f, 0.f}, len[2] = {1e-3f, 1e-3f};
-                for (auto& s : samples) {
-                    const float n = static_cast<float>(std::min<size_t>(s.read.text.size(), 60));
-                    conf[s.set] += s.read.confidence * n;
-                    len[s.set] += n;
-                    already_read.emplace(crop_key(s.box), std::move(s.read));
+                sample(printed, 1, 14);
+                if (conf[1] < 0.9f * len[1]) {
+                    boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
+                    sample(boxes, 0, 7);
                 }
                 const float q_old = boxes.empty() ? 0.f : conf[0] / len[0], q_new = conf[1] / len[1];
                 if (q_new > q_old - 0.015f) boxes = std::move(printed);  // it keeps margin notes and columns apart
@@ -691,8 +703,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             //   ch 6 (math), ch 3 (hf), ch 2 (head): semantic routing & tagging
             std::vector<bool> neural_math;
             std::vector<bool> neural_table;
-            if (page_net && page_net->loaded() && page_net->num_channels() >= 8 && !boxes.empty()) {
-                PageMasks pm = page_net->predict_masks(img, line_workers);
+            if (use_net && !boxes.empty()) {
+                PageMasks pm = masks.get();
                 // Columns of a line that hold ink; kept, because neighbouring lines ask for them again.
                 std::map<std::array<float, 7>, std::vector<char>> ink_cache;
                 auto ink_of = [&](const LineBox& b) -> const std::vector<char>& {
@@ -1025,10 +1037,10 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             // Read every line once before the formulas: how many lines look like formulas tells what kind of page this is.
             std::vector<char> formula(nl, 0);
             int formula_cnt = 0;
-            bool is_math_page = false, is_prose_page = false;
+            bool is_math_page = false, is_prose_page = false, has_formulas = false;
             auto settle_page_kind = [&] {
                 const auto neural_math_cnt = std::count(neural_math.begin(), neural_math.end(), true);
-                is_math_page = neural_math_cnt >= 2 || formula_cnt >= 3;
+                is_math_page = formula_cnt >= 3 || (formula_cnt > 0 && neural_math_cnt >= 2);
                 is_prose_page = neural_math_cnt == 0 && formula_cnt < 3 && nl >= 6;
             };
 
@@ -1091,7 +1103,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             auto do_line = [&](size_t i) {
                 const auto& b = boxes[i];
                 RecResult r = std::move(reading[i]);
-                const bool done = r.text.compare(0, 2, "$$") == 0;
+                const bool done = !has_formulas || r.text.compare(0, 2, "$$") == 0;
                 // Adaptive math gate on scanned pages:
                 // - On math book pages (>=2 neural math boxes), catch medium-height equations (>=1.15*med_h)
                 // - On plain prose/letter pages (0 neural math boxes), suppress spurious letterhead/signature triggers
@@ -1185,6 +1197,9 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 formula_cnt += formula[i];
             }
             settle_page_kind();
+            // Without a line that reads like a formula, tall lines are letterheads, signatures and large type: nothing for the
+            // formula model, whatever the page network marked.
+            has_formulas = formula_cnt > 0;
             // On pages with formulas the line finder cuts rows at the wide spaces around operators: join them again.
             if (is_math_page && math_rec && math_rec->loaded()) {
                 std::vector<char> prose(nl, 0), keep, grown;
@@ -1273,7 +1288,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 exercises.resize(w);
             }
             // Display formulas are cut into pieces by the line finder: find them again by their ink and read each as one.
-            if (math_rec && math_rec->loaded() && nl >= 3) {
+            if (has_formulas && math_rec && math_rec->loaded() && nl >= 3) {
                 std::vector<char> prose(nl, 0);
                 for (size_t i = 0; i < nl; ++i) prose[i] = running_text(reading[i].text);
                 auto found = find_display_formulas(img, boxes, prose, med_h);
@@ -1285,7 +1300,11 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         e.expr.y0 = std::min(e.expr.y0, q.y0), e.expr.y1 = std::max(e.expr.y1, q.y1), e.expr.x1 = std::max(e.expr.x1, q.x1);
                     }
                 std::vector<std::string> latex(found.size());
-                parallel_for(static_cast<int>(found.size()), line_workers, [&](int k) {
+                std::vector<int> longest(found.size());  // first, so that no worker starts a long formula when the others are done
+                std::iota(longest.begin(), longest.end(), 0);
+                std::sort(longest.begin(), longest.end(), [&](int a, int b) { return found[a].x1 - found[a].x0 > found[b].x1 - found[b].x0; });
+                parallel_for(static_cast<int>(found.size()), line_workers, [&](int i) {
+                    const int k = longest[static_cast<size_t>(i)];
                     const auto [mr, spam] = read_formula(found[static_cast<size_t>(k)], 1);
                     const std::string& t = mr.latex;
                     const bool sign = t.find('=') != std::string::npos || t.find('^') != std::string::npos || t.find('_') != std::string::npos || t.find("\\frac") != std::string::npos || t.find("\\int") != std::string::npos || t.find("\\sqrt") != std::string::npos || t.find("\\sum") != std::string::npos;
@@ -2347,6 +2366,11 @@ void handle_client(int fd, ServerState* st) {
 }  // namespace
 
 int main(int argc, char** argv) {
+#if defined(__GLIBC__)
+    // Keep freed memory for the next page: fetching the large feature maps from the system anew costs more than some layers.
+    mallopt(M_MMAP_THRESHOLD, 1 << 28);
+    mallopt(M_TRIM_THRESHOLD, 1 << 28);
+#endif
 #ifdef __GLIBC__
     mallopt(M_ARENA_MAX, 4);  // one heap per connection thread would keep the memory of large pages
 #endif

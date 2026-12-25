@@ -40,6 +40,10 @@ PackedW1Panels pack_w1(const int8_t* w, int m, int n);
 PackedW1Panels pack_w1_from_bit1(const uint8_t* bit1, int m, int n, std::vector<float>& w_sum);
 void w1a8_packed(const PackedW1Panels&, const uint8_t* x, size_t stride, int positions, int32_t* y, int threads = 1);
 
+// W1A8 by table lookup, for few positions and many outputs: the sums of every four inputs are looked up for 32 outputs at a time.
+// Reads the weights straight from their 1-bit form. n <= 65535.
+void w1a8_lut(const BitPanels&, const uint8_t* x, size_t stride, int positions, int32_t* y);
+
 // BiTorch standalone zero-dependency AVX2/Harley-Seal W1A1 BGEMM (row-major uint64_t packed).
 // Ideal for large-K (K >= 1024) and multi-threaded W1A1 layers (1.1x-2.7x faster than BitPanels).
 inline size_t bitorch_words_u64(int cols) { return (static_cast<size_t>(cols) + 63) / 64; }
@@ -53,6 +57,19 @@ void quantize_minmax_u8(const float* x, int P, int n, size_t stride,
                         uint8_t* qx, float* xmins, float* scales);
 // Single-row version (no heap allocation, for tiled/fused im2col).
 void quantize_row_minmax_u8(const float* x, int n, uint8_t* qx, float& xmin, float& scale);
+
+// Quantized 3x3 patches of a channels-last map x [H, W, c], for convolutions. Same result as copying each patch and calling
+// quantize_row_minmax_u8 (outside of the map is 0), but every value is searched for the range once instead of nine times.
+// pixel_ranges() fills lo and hi for `count` pixels. quantize_patches3x3() writes n rows of `stride` bytes for the patches whose
+// upper left pixels are (iy, ix), (iy, ix + step), ...
+void pixel_ranges(const float* x, int count, int c, float* lo, float* hi);
+void quantize_patches3x3(const float* x, int H, int W, int c, const float* lo, const float* hi, int iy, int ix, int step, int n,
+                         uint8_t* qx, size_t stride, float* xmins, float* scales);
+// Output of one pixel of a W1A8 convolution: y = prelu((lo * w_sum + step * acc) * scale + bias + shortcut).
+void finish_w1a8(const int32_t* acc, float lo, float step, const float* w_sum, const float* scale, const float* bias, const float* shortcut,
+                 const float* slope, int n, float* y);
+// Patches per call of w1a8 that keep one panel of weights and the patches in the first-level cache.
+inline int patch_tile(size_t stride) { return stride <= 256 ? 64 : stride <= 700 ? 24 : 12; }
 
 // Fast AVX2 int8-weight x float32-activation matrix multiply:
 // Y[p, o] = (sum_d W_i8[o, d] * X[p, d]) * scale[o] + bias[o]
