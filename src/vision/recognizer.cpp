@@ -954,6 +954,7 @@ bool Recognizer::second_look(const uint8_t* gray, int w, int h, RecResult& first
     }
     RecResult b = recognize(wide.data(), W, h, force_lang);
     if (b.confidence <= first.confidence + 0.005f) return false;
+    if (b.text.size() * 10 < first.text.size() * 7 || b.text.size() * 7 > first.text.size() * 10) return false;  // another length: one of them lost a part
     first = std::move(b);
     return true;
 }

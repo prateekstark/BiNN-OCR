@@ -467,16 +467,19 @@ bool running_text(const std::string& t) {
         if (run >= 3) ++words, in_words += run;
         run = 0;
     }
+    // Letters of a formula read as scraps ("y = dad t oyf + f"): next to an equals sign, words of three letters prove nothing.
+    if (t.find('=') != std::string::npos && in_words * 10 < words * 37) return false;
     return words >= 3 && in_words * 10 >= n * 5;
 }
 
 // A line that is a formula by its reading alone: hardly any words, and an equals sign, brackets or operators.
 bool formula_like(const std::string& t) {
     int words = 0, run = 0, ops = 0, eq = 0, digits = 0, letters = 0, n = 0;
+    const int word = t.find('=') != std::string::npos ? 4 : 3;
     for (char32_t c : decode_utf8(t + " ")) {
         const bool alpha = c < 128 ? std::isalpha(static_cast<int>(c)) != 0 : (c >= 0xC0 && c < 0x250) || (c >= 0x900 && c < 0x1200);
         if (alpha) { ++run; ++letters; ++n; continue; }
-        words += run >= 3;
+        words += run >= word;
         run = 0;
         if (c <= 32) continue;
         ++n;
