@@ -1744,8 +1744,26 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             }
                         }
                         if (!scan_path.empty()) { std::error_code ec; fs::remove(scan_path, ec); }
+                        // Charts drawn as shapes. They come first: a table around or across one is a mistake, and its other words stay text.
+                        std::vector<ReadChart> drawn_charts;
+                        if (!is_scanned_page(*gp) || gp->hidden < 20) {
+                            std::vector<ChartFill> fills;
+                            std::vector<ChartLine> strokes;
+                            for (const auto& q : gp->fills) fills.push_back({q.x0, q.y0, q.x1, q.y1, q.rgb, q.box});
+                            for (const auto& q : gp->lines) strokes.push_back({q.rgb, q.width, q.p});
+                            drawn_charts = read_charts(fills, strokes, twords, bp.width, bp.height);
+                        }
+                        auto on_chart = [&](const BuiltTable& t) {
+                            return std::any_of(drawn_charts.begin(), drawn_charts.end(), [&](const ReadChart& c) {
+                                const float in = std::max(0.f, std::min(t.x1, c.x1) - std::max(t.x0, c.x0)) * std::max(0.f, std::min(t.y1, c.y1) - std::max(t.y0, c.y0));
+                                return in > 0.4f * std::min((c.x1 - c.x0) * (c.y1 - c.y0), (t.x1 - t.x0) * (t.y1 - t.y0));
+                            });
+                        };
                         built = build_ruled_tables(twords, trules, bp.width, bp.height);
-                        for (auto& t : build_aligned_tables(twords, trules, bp.width, built)) built.push_back(std::move(t));
+                        std::erase_if(built, on_chart);
+                        auto occupied = built;
+                        for (const auto& c : drawn_charts) { occupied.emplace_back(); auto& t = occupied.back(); t.x0 = c.x0, t.y0 = c.y0, t.x1 = c.x1, t.y1 = c.y1; }
+                        for (auto& t : build_aligned_tables(twords, trules, bp.width, occupied)) if (!on_chart(t)) built.push_back(std::move(t));
                         // On a scan, a line between two text columns looks like a table grid.
                         if (whole) std::erase_if(built, [](const BuiltTable& t) { return prose_like(t.block.table_rows); });
                         std::erase_if(built, [](const BuiltTable& t) { return (newspaper_columns(t.block.table_rows) && !(t.drawn && t.cuts.size() >= 4)) || sentence_cells(t.block.table_rows) || (!t.drawn && flowing_cells(t.block.table_rows)); });
@@ -1772,18 +1790,10 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         std::erase_if(rest, inside);
                         std::erase_if(disp_math, inside);
                         for (auto& t : pic_tables) built.push_back(std::move(t));
-                        // Charts drawn as shapes become tables too; the words of their axes and legends go with them.
-                        if (!is_scanned_page(*gp) || gp->hidden < 20) {
-                            std::vector<ChartFill> fills;
-                            std::vector<ChartLine> strokes;
-                            for (const auto& q : gp->fills) fills.push_back({q.x0, q.y0, q.x1, q.y1, q.rgb, q.box});
-                            for (const auto& q : gp->lines) strokes.push_back({q.rgb, q.width, q.p});
-                            for (auto& c : read_charts(fills, strokes, twords, bp.width, bp.height)) {
-                                const float area = (c.x1 - c.x0) * (c.y1 - c.y0);
-                                std::erase_if(built, [&](const BuiltTable& t) {
-                                    const float in = std::max(0.f, std::min(t.x1, c.x1) - std::max(t.x0, c.x0)) * std::max(0.f, std::min(t.y1, c.y1) - std::max(t.y0, c.y0));
-                                    return !t.block.chart && in > 0.4f * std::min(area, (t.x1 - t.x0) * (t.y1 - t.y0));
-                                });
+                        // The words of the axes and legends go with the charts.
+                        {
+                            for (auto& c : drawn_charts) {
+                                std::erase_if(built, [&](const BuiltTable& t) { return !t.block.chart && on_chart(t); });
                                 std::vector<char> in_chart(twords.size(), 0);
                                 for (int w : c.used) in_chart[static_cast<size_t>(w)] = 1;
                                 std::erase_if(rest, [&](const DocLine& l) {

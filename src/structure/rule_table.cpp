@@ -1211,13 +1211,15 @@ std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, co
             if (cells(lines[i]) < 2) { ++i; continue; }
             size_t e = i, single = 0;
             auto numbers = [&](const Line& l) { return std::count_if(l.segs.begin(), l.segs.end(), [&](const Seg& s) { return numeric(words[static_cast<size_t>(s.w.back())].text); }); };
+            auto whole = [&](const Line& l) { std::string t; for (int w : l.w) append_text(t, words[static_cast<size_t>(w)].text); return t; };
             std::vector<float> pitch;
             size_t valued = 0;  // rows with numbers so far
             for (size_t j = i + 1; j < lines.size(); ++j) {
-                // Column headings after a wide space begin the next table.
+                // The same column headings again after a wide space begin the next table.
                 const float step = lines[j].cy() - lines[j - 1].cy();
                 valued += numbers(lines[j - 1]) >= 1;
-                if (valued >= 3 && step > 1.6f * median(pitch, h) && numbers(lines[j - 1]) >= 1 && lines[j].segs.size() >= 2 && numbers(lines[j]) == 0) break;
+                if (valued >= 3 && step > 1.6f * median(pitch, h) && numbers(lines[j - 1]) >= 1 && lines[j].segs.size() >= 2 && numbers(lines[j]) == 0 &&
+                    (whole(lines[j]) == whole(lines[i]) || whole(lines[j]) == whole(lines[i + 1]))) break;
                 pitch.push_back(step);
                 if (lines[j].y0 - lines[j - 1].y1 > 2.2f * h || stops(lines[j], &lines[e])) break;
                 if (cells(lines[j]) >= 2) { e = j; single = 0; }
@@ -1512,7 +1514,17 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             float near = 30.f;  // a cut lies anywhere between two columns
             for (size_t c = 1; c < o.cuts.size(); ++c) near = std::min(near, std::max(6.f, 0.4f * (o.cuts[c] - o.cuts[c - 1])));
             const auto same = static_cast<size_t>(std::count_if(t.cuts.begin(), t.cuts.end(), [&](float x) { return std::any_of(o.cuts.begin(), o.cuts.end(), [&](float y) { return std::abs(x - y) < near; }); }));
-            if (same * 10 >= t.cuts.size() * 7) gone[i] = 1;
+            if (same * 10 >= t.cuts.size() * 7) {
+                // Its lines outside of the smaller one are headings and rows, or just the running head of the page.
+                std::vector<int> rest;
+                for (size_t w = 0; w < words.size(); ++w) {
+                    const float cx = 0.5f * (words[w].x0 + words[w].x1), cy = 0.5f * (words[w].y0 + words[w].y1);
+                    if (cx > o.x0 && cx < o.x1 && cy > o.y0 && cy < o.y1 && !(cy > t.y0 && cy < t.y1)) rest.push_back(static_cast<int>(w));
+                }
+                const auto more = text_lines(words, rest, h);
+                const bool rows = std::any_of(more.begin(), more.end(), [&](const Line& l) { return l.segs.size() * 10 >= std::max<size_t>(30, (t.cuts.size() + 1) * 6); });
+                gone[rows || !t.drawn ? i : k] = 1;
+            }
             else if (t.drawn && at > 0.05f * ao) gone[k] = 1;
         }
     for (size_t i = out.size(); i-- > 0;) if (gone[i]) out.erase(out.begin() + static_cast<long>(i));
