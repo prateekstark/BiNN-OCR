@@ -2,9 +2,11 @@
 
     python eval/gate.py --tag NAME                          # olmOCR dev split, Mozhi, speed, size, ctest
     python eval/gate.py --tag NAME --split all --identical ~/.cache/binn-olmocr-bench/out/REF
-    python eval/gate.py --tag NAME --update                 # accept: rewrite eval/release.json
+    python eval/gate.py --tag NAME --split all --parsebench DIR --update   # accept: rewrite both release files
 
-Compares with eval/release.json and exits 1 when a limit is broken. Parsed Markdown goes to
+Compares with eval/release.json and eval/parsebench2_official.json, and exits 1 when a limit is broken. A release must also beat
+OCRia overall on both benchmarks. ParseBench-2 takes hours, so the gate only reads a finished run of parsebench_provider.py, which
+must come from the same programs and models. Parsed Markdown goes to
 ~/.cache/binn-olmocr-bench/out/NAME. The held-out split is scored only with --split all or heldout.
 """
 import argparse, concurrent.futures as cf, json, os, shutil, socket, statistics, subprocess, sys, tempfile, time
@@ -21,6 +23,9 @@ MODELS = ("best.binn", "math_1bit.binn", "pagenet_multi_1bit.binn")
 LANGS = ("hindi", "bengali", "tamil", "kannada", "telugu", "malayalam")
 # Largest accepted change against the release.
 MAX_DROP_CATEGORY, MAX_DROP_MOZHI, MAX_SLOWDOWN, MAX_MODEL_MB = 0.5, 0.3, 1.25, 5.0
+PARSEBENCH = os.path.join(HERE, "parsebench2_official.json")
+OCRIA_PARSEBENCH = 59.2    # published overall score
+MAX_DROP_PARSEBENCH = 0.5  # per part: text, formatting, tables, charts, layout, forms
 # PDFs per speed group, all from the development split; parsed one at a time.
 SPEED = dict(old_scans=10, old_scans_math=10, long_tiny_text=10, arxiv_math=20, tables=20)
 
@@ -64,6 +69,31 @@ def parse(rel):
     return bench_olmocr.parse_with_binnocr(open(path, "rb").read(), os.path.basename(rel), "best.binn")
 
 
+def parsebench(folder, build):
+    """Scores of a finished ParseBench-2 run, and why it cannot be used, if so."""
+    import hashlib
+    out, err = {}, []
+    try:
+        made = json.load(open(os.path.join(folder, "build.json")))
+        s = json.load(open(os.path.join(folder, "parsebench-2", "_score", "binnocr", "_next_score.json")))
+    except OSError as e:
+        return dict(errors=[f"ParseBench-2 result is missing: {e}"])
+    for name, h in made["files"].items():
+        f = os.path.join(build if name.startswith("binnocr") else os.path.join(ROOT, "models"), name)
+        if hashlib.sha256(open(f, "rb").read()).hexdigest() != h:
+            err.append(f"the ParseBench-2 result was made with another {name}")
+    need = {x["subset"] for d in s["dimensions"].values() for x in d["slots"]}
+    if "all" not in made["groups"] and need - set(made["groups"]):
+        err.append(f"ParseBench-2 subsets not parsed with this build: {sorted(need - set(made['groups']))}")
+    if s["missing_dimensions"]:
+        err.append(f"ParseBench-2 parts without a score: {s['missing_dimensions']}")
+    out["overall"] = 100 * (s["next_score"] or 0.0)
+    out["dimensions"] = {k: 100 * d["score"] for k, d in s["dimensions"].items() if d["score"] is not None}
+    out["subsets"] = {k: {x["subset"]: dict(metric=x["metric"], score=100 * x["score"], documents=x["documents"]) for x in d["slots"] if x["score"] is not None}
+                      for k, d in s["dimensions"].items()}
+    return dict(out, errors=err)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--tag", required=True)
@@ -72,8 +102,11 @@ def main():
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--identical", default="", help="also require byte-identical Markdown to this output directory")
     ap.add_argument("--only", default="", help="comma list out of tests,speed,olmocr,mozhi")
-    ap.add_argument("--update", action="store_true", help="write the result to eval/release.json")
+    ap.add_argument("--parsebench", default="", help="output folder of a finished eval/parsebench_provider.py run (all subsets) with this build")
+    ap.add_argument("--update", action="store_true", help="write the result to eval/release.json; needs --split all and --parsebench")
     a = ap.parse_args()
+    if a.update and not (a.parsebench and a.split == "all" and not a.only):
+        ap.error("--update needs the whole gate: --split all, --parsebench DIR and no --only")
     only = set(a.only.split(",")) if a.only else {"tests", "speed", "olmocr", "mozhi"}
     out_dir = os.path.join(score.S, "out", a.tag)
     os.makedirs(out_dir, exist_ok=True)
@@ -121,10 +154,13 @@ def main():
         now["olmocr"] = {}
         for split in dict.fromkeys([a.split, "dev" if a.split == "all" else a.split]):
             res = os.path.join(out_dir, f"score_{split}.json")
-            subprocess.run([sys.executable, os.path.join(HERE, "official", "score.py"), f"new={out_dir}", "--split", split,
-                            "--out", res], check=True)
+            subprocess.run([sys.executable, os.path.join(HERE, "official", "score.py"), f"new={out_dir}",
+                            "ocria=" + os.path.join(score.S, "cache", "ocria_markdown"), "--split", split, "--out", res], check=True)
             r = json.load(open(res))
             now["olmocr"][split] = {c: v["new"] for c, v in r["cats"].items()} | dict(overall=r["overall"]["new"])
+            now.setdefault("ocria", {})[split] = r["overall"]["ocria"]
+            if a.split == "all" and r["overall"]["new"] <= r["overall"]["ocria"]:
+                bad.append(f"olmOCR {split} overall {r['overall']['new']:.2f} is not above OCRia ({r['overall']['ocria']:.2f})")
         if a.identical:
             diff = [p for p in todo if score.read_md(out_dir, p) != score.read_md(a.identical, p)]
             now["changed_pages"] = len(diff)
@@ -153,6 +189,16 @@ def main():
         rows.append((f"ms/page {k}", v, prev, "%.0f"))
         if prev and v > prev * MAX_SLOWDOWN:
             bad.append(f"{k} slowed from {prev:.0f} to {v:.0f} ms per page")
+    if a.parsebench:
+        parse_new, official = parsebench(a.parsebench, a.build), json.load(open(PARSEBENCH))
+        bad += parse_new.pop("errors")
+        for k, v in dict(parse_new.get("dimensions", {}), overall=parse_new.get("overall", 0.0)).items():
+            prev = official["dimensions"].get(k) if k != "overall" else official["overall"]
+            rows.append((f"ParseBench-2 {k}", v, prev, "%.2f"))
+            if k != "overall" and prev is not None and v < prev - MAX_DROP_PARSEBENCH:
+                bad.append(f"ParseBench-2 {k} fell from {prev:.2f} to {v:.2f}")
+        if parse_new.get("overall", 0.0) <= OCRIA_PARSEBENCH:
+            bad.append(f"ParseBench-2 overall {parse_new.get('overall', 0.0):.2f} is not above OCRia ({OCRIA_PARSEBENCH})")
     print(f"\n{'':<30}{'release':>10}{'now':>10}")
     for k, v, prev, fmt in rows:
         print(f"{k:<30}{(fmt % prev) if prev is not None else '-':>10}{fmt % v:>10}")
@@ -164,7 +210,8 @@ def main():
         if "olmocr" in now:
             new["olmocr"] = dict(ref.get("olmocr", {}), **now["olmocr"])
         json.dump(new, open(RELEASE, "w"), indent=1)
-        print("eval/release.json updated")
+        json.dump(dict(official, **parse_new), open(PARSEBENCH, "w"), indent=1)
+        print("eval/release.json and eval/parsebench2_official.json updated")
     print("\nPASS" if not bad else "\nFAIL\n- " + "\n- ".join(bad))
     sys.exit(bool(bad))
 

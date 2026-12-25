@@ -47,6 +47,13 @@ register_pipeline(PipelineSpec(pipeline_name="binnocr", provider_name="binnocr",
                                config=dict(output_format="markdown")))
 
 
+def fingerprint(build, models):
+    """SHA-256 of the programs and models that make the output. gate.py compares it with the build under test."""
+    import hashlib
+    files = [Path(build) / n for n in ("binnocr-server", "binnocr-pdfglyphs")] + [Path(models) / n for n in ("best.binn", "math_1bit.binn", "pagenet_multi_1bit.binn")]
+    return {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
+
+
 def main():
     import socket, subprocess, tempfile, time
     from parse_bench.pipeline.cli import PipelineCLI
@@ -74,6 +81,12 @@ def main():
         server = subprocess.Popen([f"{a.build}/binnocr-server", "--port", os.environ["BINN_PORT"], "--models-dir", str(root / "models"),
                                    "--web-dir", str(root / "web")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         time.sleep(2)
+        # Results of all subsets must come from one build: parsing with another one starts the record anew.
+        rec = Path(a.out) / "build.json"
+        rec.parent.mkdir(parents=True, exist_ok=True)
+        mark, old = fingerprint(a.build, root / "models"), json.loads(rec.read_text()) if rec.exists() else {}
+        done = set(old.get("groups", [])) if old.get("files") == mark else set()
+        rec.write_text(json.dumps(dict(files=mark, groups=sorted(done | set(filter(None, a.groups.split(","))) or {"all"})), indent=1))
     try:
         return PipelineCLI().run(a.system, input_dir=a.data, output_dir=a.out, max_concurrent=a.jobs, force=a.force,
                                  group=a.groups or None, dataset="parsebench-2", open_report=False, skip_inference=a.score_only)
