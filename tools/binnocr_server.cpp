@@ -2069,7 +2069,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                         for (size_t a = 0; a < l.text.size();) {
                                             size_t b = l.text.find(' ', a);
                                             if (b == std::string::npos) b = l.text.size();
-                                            if (b > a) twords.push_back({l.x0 + per * static_cast<float>(a), l.y0, l.x0 + per * static_cast<float>(b), l.y1, l.text.substr(a, b - a)});
+                                            if (b > a) twords.push_back({l.x0 + per * static_cast<float>(a), l.y0, std::min(l.x1, l.x0 + per * (static_cast<float>(b) + 0.4f)), l.y1, l.text.substr(a, b - a)});
                                             a = b + 1;
                                         }
                                     }

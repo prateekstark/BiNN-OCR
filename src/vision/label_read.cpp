@@ -72,7 +72,7 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
             if (b.x0 > a.x0 + 14.f) break;
             if (a.rgb != b.rgb || size_of(b) < 2.4f) continue;
             const float dx = 0.5f * (b.x0 + b.x1 - a.x0 - a.x1), dy = 0.5f * (b.y0 + b.y1 - a.y0 - a.y1), d = std::hypot(dx, dy);
-            if (d < 0.35f * size_of(a) || d > 1.2f * std::max(size_of(a), size_of(b))) continue;
+            if (d < 0.35f * size_of(a) || d > 1.2f * std::max(size_of(a), size_of(b)) || (b.x1 < a.x1 + 0.1f && b.y0 > a.y0 - 0.1f && b.y1 < a.y1 + 0.1f)) continue;
             const float t = dx < 0 ? std::atan2(-dy, -dx) : std::atan2(dy, dx);  // -90..90 degrees
             if (d < near[static_cast<size_t>(by[i])]) near[static_cast<size_t>(by[i])] = d, way[static_cast<size_t>(by[i])] = t;
             if (d < near[static_cast<size_t>(by[j])]) near[static_cast<size_t>(by[j])] = d, way[static_cast<size_t>(by[j])] = t;
@@ -104,7 +104,7 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
     }
     const float tx = std::cos(tilt), ty = std::sin(tilt);
     std::vector<char> tilted(s.size(), 0);
-    std::vector<std::pair<int, int>> level_pairs;
+    std::vector<std::pair<int, int>> level_pairs, inner;
     for (size_t i = 0; i < by.size(); ++i)
         for (size_t j = i + 1; j < by.size(); ++j) {
             const auto &a = s[static_cast<size_t>(by[i])], &b = s[static_cast<size_t>(by[j])];
@@ -112,6 +112,7 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
             if (a.rgb != b.rgb) continue;
             const float S = std::max({size_of(a), size_of(b), 2.4f}), least = std::min(size_of(a), size_of(b));
             const float dx = 0.5f * (b.x0 + b.x1 - a.x0 - a.x1), dy = 0.5f * (b.y0 + b.y1 - a.y0 - a.y1);
+            if (b.x0 > a.x0 - 0.1f && b.x1 < a.x1 + 0.1f && b.y0 > a.y0 - 0.1f && b.y1 < a.y1 + 0.1f) { inner.push_back({by[i], by[j]}); continue; }  // the hole of an o
             if (tilt != 0.f && least > 0.45f * S) {
                 const float along = std::abs(dx * tx + dy * ty), off = std::abs(-dx * ty + dy * tx);
                 if (off < 0.26f * S && along < 1.25f * S && along > 0.2f * S) { tilted[static_cast<size_t>(by[i])] = tilted[static_cast<size_t>(by[j])] = 1; par[static_cast<size_t>(root(by[j]))] = root(by[i]); continue; }
@@ -119,6 +120,7 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
             const float over = std::min(a.y1, b.y1) - std::max(a.y0, b.y0), low = std::min(a.y1 - a.y0, b.y1 - b.y0);
             if (b.x0 - a.x1 < 0.22f * S + 0.15f && over > 0.72f * low) level_pairs.push_back({by[i], by[j]});
         }
+    for (const auto& [a, b] : inner) par[static_cast<size_t>(root(b))] = root(a);
     for (const auto& [a, b] : level_pairs) if (!tilted[static_cast<size_t>(a)] && !tilted[static_cast<size_t>(b)]) par[static_cast<size_t>(root(b))] = root(a);
     // Dots, accents, commas and the pieces of a letter go to the nearest word.
     for (size_t k = 0; k < s.size(); ++k) {
@@ -172,24 +174,30 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
     parallel_for(static_cast<int>(g.size()), threads, [&](int k) {
         const Group& q = g[static_cast<size_t>(k)];
         const bool level = std::abs(q.dy) < 0.1f;
-        const float pad = 0.18f * q.h + 0.4f, half = (level ? 0.5f : 0.68f) * q.h + pad;
-        const int w = std::max(8, static_cast<int>((q.a1 - q.a0 + 2 * pad) * scale)), h = std::max(8, static_cast<int>(2 * half * scale));
-        std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(h), 255);
-        for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x) {
-                const float al = q.a0 - pad + (static_cast<float>(x) + 0.5f) / scale, ac = -half + (static_cast<float>(y) + 0.5f) / scale;
-                const float ux = q.cx + al * q.dx - ac * q.dy, uy = q.cy + al * q.dy + ac * q.dx;
-                // Names under a chart stand so close that the next ones reach into the cut: only what lies in the boxes of these letters counts.
-                if (!level && (std::abs(ac) > 0.6f * q.h || std::none_of(q.s.begin(), q.s.end(), [&](int m) { const auto& b = s[static_cast<size_t>(m)]; return ux > b.x0 - 0.35f && ux < b.x1 + 0.35f && uy > b.y0 - 0.35f && uy < b.y1 + 0.35f; }))) continue;
-                const float ix = ux * scale - 0.5f, iy = uy * scale - 0.5f;
-                const int x0 = static_cast<int>(std::floor(ix)), y0 = static_cast<int>(std::floor(iy));
-                if (x0 < 0 || y0 < 0 || x0 + 1 >= img.w || y0 + 1 >= img.h) continue;
-                const float fx = ix - static_cast<float>(x0), fy = iy - static_cast<float>(y0);
-                const uint8_t* p = img.px.data() + static_cast<size_t>(y0) * static_cast<size_t>(img.w) + x0;
-                px[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] = static_cast<uint8_t>(
-                    (1 - fy) * ((1 - fx) * p[0] + fx * p[1]) + fy * ((1 - fx) * p[img.w] + fx * p[img.w + 1]) + 0.5f);
-            }
-        const auto r = rec.recognize(px.data(), w, h, "en");
+        // A narrow cut keeps the neighbours out, a wide one never clips a letter: the surer reading counts.
+        RecResult r;
+        for (float reach : {0.68f, 0.75f}) {
+            if (level && reach > 0.7f) break;
+            const float pad = 0.18f * q.h + 0.4f, half = (level ? 0.5f : reach) * q.h + pad;
+            const int w = std::max(8, static_cast<int>((q.a1 - q.a0 + 2 * pad) * scale)), h = std::max(8, static_cast<int>(2 * half * scale));
+            std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(h), 255);
+            for (int y = 0; y < h; ++y)
+                for (int x = 0; x < w; ++x) {
+                    const float al = q.a0 - pad + (static_cast<float>(x) + 0.5f) / scale, ac = -half + (static_cast<float>(y) + 0.5f) / scale;
+                    const float ux = q.cx + al * q.dx - ac * q.dy, uy = q.cy + al * q.dy + ac * q.dx;
+                    // Names under a chart stand so close that the next ones reach into the cut: only what lies in the boxes of these letters counts.
+                    if (!level && (std::abs(ac) > (reach + 0.05f) * q.h - (reach < 0.7f ? 0.1f * q.h : 0.f) || std::none_of(q.s.begin(), q.s.end(), [&](int m) { const auto& b = s[static_cast<size_t>(m)]; return ux > b.x0 - 0.35f && ux < b.x1 + 0.35f && uy > b.y0 - 0.35f && uy < b.y1 + 0.35f; }))) continue;
+                    const float ix = ux * scale - 0.5f, iy = uy * scale - 0.5f;
+                    const int x0 = static_cast<int>(std::floor(ix)), y0 = static_cast<int>(std::floor(iy));
+                    if (x0 < 0 || y0 < 0 || x0 + 1 >= img.w || y0 + 1 >= img.h) continue;
+                    const float fx = ix - static_cast<float>(x0), fy = iy - static_cast<float>(y0);
+                    const uint8_t* p = img.px.data() + static_cast<size_t>(y0) * static_cast<size_t>(img.w) + x0;
+                    px[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] = static_cast<uint8_t>(
+                        (1 - fy) * ((1 - fx) * p[0] + fx * p[1]) + fy * ((1 - fx) * p[img.w] + fx * p[img.w + 1]) + 0.5f);
+                }
+            auto t = rec.recognize(px.data(), w, h, "en");
+            if (reach < 0.7f || t.confidence > r.confidence + 0.01f) r = std::move(t);
+        }
         ReadLabel l{q.cx + q.a0, q.cy - 0.5f * q.h, q.cx + q.a1, q.cy + 0.5f * q.h, 0, 0, level, r.text, r.confidence};
         const float end = q.dy < 0 ? q.a1 : q.a0;
         l.x = q.cx + end * q.dx, l.y = q.cy + end * q.dy;

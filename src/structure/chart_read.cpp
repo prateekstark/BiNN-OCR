@@ -77,7 +77,27 @@ public:
         for (const auto& q : f) if (q.box) level(turn({q.x0, q.y0, q.x1, q.y1}));
         for (const auto& q : w) box_.push_back(turn({q.x0, q.y0, q.x1, q.y1}));
         for (const auto& q : w) num_.push_back(number(q.text));
+        for (size_t k = 0; k + 1 < w.size(); ++k) {  // "2 000": a space between the thousands
+            const auto &a = w[k], &b = w[k + 1];
+            const auto digits = [](const std::string& t) { return !t.empty() && std::all_of(t.begin(), t.end(), [](unsigned char c) { return std::isdigit(c); }); };
+            const float h = a.y1 - a.y0;
+            if (!digits(b.text) || b.text.size() != 3 || !digits(a.text[0] == '-' ? a.text.substr(1) : a.text) || a.text.size() > 4 || std::abs(a.y0 - b.y0) > 0.1f * h || b.x0 < a.x1 || b.x0 - a.x1 > 0.4f * h) continue;
+            num_[k] = number(a.text + b.text), num_[k + 1].reset();
+            box_[k] = turn({a.x0, a.y0, b.x1, a.y1});
+            ++k;
+        }
         for (const auto& q : f) fills_.push_back({turn({q.x0, q.y0, q.x1, q.y1}), q.rgb, q.box});
+        for (const auto& q : fills_) {
+            const float bw = q.b.x1 - q.b.x0, bh = q.b.y1 - q.b.y0;
+            if (std::min(bw, bh) > 1.4f && std::max(bw, bh) < 11.f && std::max(bw, bh) < 1.6f * std::min(bw, bh) && (!q.box || std::max(bw, bh) < 7.f)) marks_.push_back(q);
+        }
+        for (const auto& l : lines) {  // outlined marks
+            if (l.p.size() < 4 || l.p.size() > 60) continue;
+            Box b{1e9f, 1e9f, -1e9f, -1e9f};
+            for (const auto& [x, y] : l.p) b = {std::min(b.x0, x), std::min(b.y0, y), std::max(b.x1, x), std::max(b.y1, y)};
+            const float bw = b.x1 - b.x0, bh = b.y1 - b.y0;
+            if (std::min(bw, bh) > 1.4f && std::max(bw, bh) < 11.f && std::max(bw, bh) < 1.6f * std::min(bw, bh) && std::hypot(l.p.front().first - l.p.back().first, l.p.front().second - l.p.back().second) < 0.4f * bw) marks_.push_back({turn(b), l.rgb, false});
+        }
     }
 
     std::vector<ReadChart> run(float page_len) {
@@ -96,6 +116,7 @@ public:
         }
         if (bars.size() < 3 || bars.size() > 5000) return out;
         std::sort(bars.begin(), bars.end(), [](const Seg& a, const Seg& b) { return a.b.x1 - a.b.x0 < b.b.x1 - b.b.x0; });
+        std::vector<std::pair<float, std::vector<Column>>> failed;
         for (size_t i = 0; i < bars.size();) {
             size_t j = i + 1;
             while (j < bars.size() && (bars[j].b.x1 - bars[j].b.x0) - (bars[j - 1].b.x1 - bars[j - 1].b.x0) < std::max(0.12f, 0.15f * (bars[i].b.x1 - bars[i].b.x0)) && (bars[j].b.x1 - bars[j].b.x0) < 1.16f * (bars[i].b.x1 - bars[i].b.x0) + 0.2f) ++j;
@@ -104,9 +125,14 @@ public:
             while (same.size() >= 3) {
                 auto cols = columns(same);
                 if (cols.size() < 3) break;
-                for (auto& p : panels(cols)) if (auto c = chart(p)) out.push_back(std::move(*c));
+                for (auto& p : panels(cols)) {
+                    const float base = base_;
+                    if (auto c = chart(p)) out.push_back(std::move(*c)); else if (p.size() >= 4) failed.push_back({base, p});
+                }
             }
         }
+        // Panels that share the names of one that was read later.
+        if (!labels_.empty()) for (auto& [base, p] : failed) { base_ = base; if (auto c = chart(p)) out.push_back(std::move(*c)); }
         return out;
     }
 
@@ -120,7 +146,7 @@ private:
     bool flat_;
     std::vector<Box> box_;
     std::vector<std::optional<Number>> num_;
-    std::vector<Fill> fills_;
+    std::vector<Fill> fills_, marks_;
     float base_ = 0;
     std::vector<Box> grid_;
     std::vector<std::pair<float, std::string>> labels_;  // categories of earlier panels
@@ -496,7 +522,7 @@ private:
         for (size_t w = 0; w < box_.size(); ++w) {
             const Box& b = box_[w];
             if (busy.count(static_cast<int>(w)) || b.cx() < at.front() - 0.6f * slot || b.cx() > at.back() + 0.6f * slot) continue;
-            if (b.y0 > base_ - 2.f - 0.3f * (b.y1 - b.y0) && b.y0 < hi + (flat_ ? 260.f : 70.f)) band.push_back(static_cast<int>(w));
+            if (b.y0 > base_ - 2.f - 0.3f * (b.y1 - b.y0) && b.y0 < (flat_ ? hi + 260.f : std::max(hi + 70.f, ax.ok ? ax.y1 + 25.f : 0.f))) band.push_back(static_cast<int>(w));
         }
         const auto tilted = slanted_names(at, slot, std::min(base_, hi) - 4.f, hi + 70.f);
         if (tilted.empty()) for (float from : {hi - 1.5f, base_ - 1.5f}) {  // under the lowest bar; else at the base line
@@ -506,7 +532,7 @@ private:
             std::sort(b2.begin(), b2.end(), [&](int a, int b) { return box_[static_cast<size_t>(a)].y0 < box_[static_cast<size_t>(b)].y0; });
             std::vector<float> end(groups.size(), -1e9f);
             float first = b2.empty() ? 0 : box_[static_cast<size_t>(b2[0])].y0;
-            const float far = flat_ ? 30.f : 16.f;
+            const float far = flat_ ? 120.f : 16.f;  // names beside flat bars may all begin at the left
             for (int w : b2) {
                 const Box& b = box_[static_cast<size_t>(w)];
                 const size_t s = slot_of(b.cx());
@@ -525,6 +551,27 @@ private:
             if (tilted.empty()) names[k] = label(cat[k]);
             else if (tilted[k] >= 0) names[k] = slanted_[static_cast<size_t>(tilted[k])].text, cat[k] = slanted_[static_cast<size_t>(tilted[k])].words;
             have += !names[k].empty();
+        }
+        if (have * 10 < groups.size() * 7 && !flat_ && groups.size() >= 6) {  // only every second, third or fifth year has a label
+            std::vector<std::pair<double, double>> known;  // place in the row of bars, year
+            std::vector<int> years;
+            for (int w : band) {
+                const std::string& t = words_[static_cast<size_t>(w)].text;
+                if (t.size() != 4 || (t[0] != '1' && t[0] != '2') || !std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isdigit(ch); })) continue;
+                size_t near = 0;
+                for (size_t k = 1; k < at.size(); ++k) if (std::abs(at[k] - box_[static_cast<size_t>(w)].cx()) < std::abs(at[near] - box_[static_cast<size_t>(w)].cx())) near = k;
+                known.push_back({static_cast<double>(near), std::atof(t.c_str())}), years.push_back(w);
+            }
+            if (known.size() >= 3) {
+                std::sort(known.begin(), known.end());
+                const double per = (known.back().second - known.front().second) / std::max(1.0, known.back().first - known.front().first);
+                const bool fits = std::abs(per - 1) < 0.01 && std::all_of(known.begin(), known.end(), [&](const auto& q) { return std::abs(q.second - q.first - known[0].second + known[0].first) < 0.5; });
+                if (fits) {
+                    have = names.size();
+                    for (size_t k = 0; k < names.size(); ++k) names[k] = std::to_string(static_cast<int>(std::lround(known[0].second + static_cast<double>(k) - known[0].first))), cat[k].clear();
+                    cat[0] = years;
+                }
+            }
         }
         if (have * 10 < groups.size() * 7 || have < 2) {  // panels in a row share the labels of the first one
             have = 0;
@@ -550,7 +597,7 @@ private:
                     if (f.box && std::any_of(c.begin(), c.end(), [&](const Column& q) { return std::any_of(q.segs.begin(), q.segs.end(), [&](const Seg& s) { return std::abs(s.b.x0 - f.b.x0) < 0.4f && std::abs(s.b.y0 - f.b.y0) < 0.4f; }); })) continue;
                     std::vector<int> ws = right_of(r);
                     if (ws.empty()) continue;
-                    const Box p = back({c.front().x0, lo, c.back().x1, hi});
+                    const Box p = back({c.front().x0, ax.ok ? std::min(lo, ax.y0) : lo, c.back().x1, hi});
                     const float d = std::max({0.f, p.x0 - r.x1, r.x0 - p.x1}) + std::max({0.f, p.y0 - r.y1, r.y0 - p.y1});
                     if (d < best && d < 170) best = d, bw = ws;
                 }
@@ -579,11 +626,80 @@ private:
         for (int w : out.used) { const Box& b = box_[static_cast<size_t>(w)]; r = {std::min(r.x0, b.x0), std::min(r.y0, b.y0), std::max(r.x1, b.x1), std::max(r.y1, b.y1)}; }
         r = back(r);
         out.x0 = r.x0, out.y0 = r.y0, out.x1 = r.x1, out.y1 = r.y1;
-        if (!flat_) {
-            for (size_t g = 0; g < groups.size(); ++g) if (!names[g].empty()) out.at.push_back(at[g]);
-            out.base = base_, out.slot = slot;
-        }
+        for (size_t g = 0; g < groups.size(); ++g) if (!names[g].empty()) out.at.push_back(at[g]);
+        out.base = base_, out.slot = slot;
+        marks(out, {c.front().x0, lo, c.back().x1, hi}, colours);
+        if (flat_) out.at.clear();
         return out;
+    }
+
+    // Further series drawn as marks over the bars: diamonds, triangles, dots, one of each kind per category.
+    void marks(ReadChart& out, const Box& plot, const std::map<uint32_t, size_t>& bars) {
+        struct Kind { uint32_t rgb; float w, h; std::vector<Box> b; };
+        std::vector<Kind> kinds;
+        for (const auto& f : marks_) {
+            const float w = f.b.x1 - f.b.x0, h = f.b.y1 - f.b.y0;
+            auto it = std::find_if(kinds.begin(), kinds.end(), [&](const Kind& k) { return k.rgb == f.rgb && std::abs(k.w - w) < 0.45f && std::abs(k.h - h) < 0.45f; });
+            if (it == kinds.end()) kinds.push_back({f.rgb, w, h, {}}), it = kinds.end() - 1;
+            if (std::none_of(it->b.begin(), it->b.end(), [&](const Box& o) { return std::abs(o.cx() - f.b.cx()) < 0.5f && std::abs(o.cy() - f.b.cy()) < 0.5f; })) it->b.push_back(f.b);
+        }
+        std::vector<Box> known;  // an outline and its filling are one mark
+        const size_t n = out.at.size();
+        // Marks with an entry in the legend first: the outline of a mark often has a colour of its own.
+        auto entry = [&](const Kind& k, bool same_size, std::vector<int>& words) {
+            float bd = 200.f;
+            const Box p = back(plot), *found = nullptr;
+            for (const auto& f : marks_) {
+                const float w = f.b.x1 - f.b.x0, h = f.b.y1 - f.b.y0;
+                if (f.rgb != k.rgb || (same_size && (std::abs(k.w - w) > 0.45f || std::abs(k.h - h) > 0.45f))) continue;
+                const Box r = back(f.b);
+                const float d = std::max({0.f, p.x0 - r.x1, r.x0 - p.x1}) + std::max({0.f, p.y0 - r.y1, r.y0 - p.y1});
+                if (d >= bd) continue;
+                auto q = right_of(r);
+                if (q.empty() || num_[static_cast<size_t>(q[0])]) continue;
+                bd = d, words = std::move(q), found = &f.b;
+            }
+            return found;
+        };
+        std::stable_sort(kinds.begin(), kinds.end(), [&](const Kind& a, const Kind& b) {
+            std::vector<int> wa, wb;
+            const bool na = a.b.size() * 2 >= n && (entry(a, true, wa) || entry(a, false, wa)), nb = b.b.size() * 2 >= n && (entry(b, true, wb) || entry(b, false, wb));
+            return na > nb;
+        });
+        for (const auto& k : kinds) {
+            std::vector<float> y(n, 1e9f);
+            size_t got = 0, twice = 0, old = 0;
+            for (const auto& b : k.b) {
+                size_t best = n;
+                float d = std::min(0.3f * out.slot + 0.3f, 8.f);
+                for (size_t g = 0; g < n; ++g) if (std::abs(out.at[g] - b.cx()) < d) d = std::abs(out.at[g] - b.cx()), best = g;
+                if (best == n || b.cy() < plot.y0 - 0.8f * (plot.y1 - plot.y0) - 20 || b.cy() > plot.y1 + 0.5f * (plot.y1 - plot.y0) + 10) continue;
+                if (y[best] < 1e8f) { ++twice; continue; }
+                y[best] = b.cy(), ++got;
+                old += std::any_of(known.begin(), known.end(), [&](const Box& o) { return std::abs(o.cx() - b.cx()) < 0.8f && std::abs(o.cy() - b.cy()) < 0.8f; });
+            }
+            if (got < 3 || got * 10 < n * 6 || twice * 6 > got || old * 2 > got) continue;
+            std::set<int> levels;
+            for (float v : y) if (v < 1e8f) levels.insert(static_cast<int>(std::lround(v)));
+            if (levels.size() < 3) continue;
+            // Name: the same mark in the legend; a mark that touches the row of categories is taken for one of them.
+            std::string name;
+            std::vector<int> words;
+            const Box* patch = entry(k, true, words);
+            if (!patch) patch = entry(k, false, words);
+            if (patch) for (size_t g = 0; g < n; ++g) if (std::abs(y[g] - patch->cy()) < 0.1f && std::abs(out.at[g] - patch->cx()) < 0.3f * out.slot + 0.3f) y[g] = 1e9f;
+            for (int w : words) name += (name.empty() ? "" : " ") + words_[static_cast<size_t>(w)].text;
+            const bool far = !flat_ && (name.find("right") != std::string::npos || name.find("Right") != std::string::npos || name.find("RHS") != std::string::npos || name.find("rhs") != std::string::npos);
+            Axis ax = axis(plot.x0, plot.x1, plot.y0, plot.y1, far ? 40.f : 0.f, flat_ ? 0 : far ? 1 : -1);
+            if (!ax.ok && !flat_) ax = axis(plot.x0, plot.x1, plot.y0, plot.y1);
+            if (!ax.ok) continue;
+            if (name.empty() && bars.count(k.rgb)) continue;
+            const int dec = std::clamp(static_cast<int>(std::ceil(-std::log10(ax.step * 0.02))), 0, 6);
+            out.rows[0].push_back(name.empty() ? "Series " + std::to_string(out.rows[0].size()) : name);
+            for (size_t g = 0; g < n; ++g) out.rows[g + 1].push_back(y[g] > 1e8f ? "" : print(ax.a + ax.b * y[g], dec, ax.pre, ax.post));
+            out.used.insert(out.used.end(), words.begin(), words.end());
+            for (const auto& b : k.b) known.push_back(b);
+        }
     }
 
     // Words of a legend entry on the right of its colour patch, in page coordinates.
@@ -814,6 +930,20 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
                 if (all.size() >= cat.size()) cat = all, slot = static_cast<float>(per);
             }
         }
+        if (!tilted.empty()) {  // names at an angle end a little beside their points
+            std::vector<float> off;
+            for (const auto& [t, x] : cat) {
+                float best = 0.6f * slot;
+                for (const Item* q : g) for (const auto& pt : q->l->p) if (std::abs(pt.first - x) < std::abs(best)) best = pt.first - x;
+                if (std::abs(best) < 0.55f * slot) off.push_back(best);
+            }
+            size_t points = 0;
+            for (const Item* q : g) points = std::max(points, q->l->p.size());
+            if (off.size() * 10 >= cat.size() * 8 && points < 3 * cat.size()) {
+                const float m = mid(off);
+                if (static_cast<size_t>(std::count_if(off.begin(), off.end(), [&](float d) { return std::abs(d - m) < 0.1f * slot; })) * 10 >= off.size() * 8) for (auto& q : cat) q.second += m;
+            }
+        }
         const int dec = std::clamp(static_cast<int>(std::ceil(-std::log10(ax.step * 0.02))), 0, 6);
         out.rows.assign(cat.size() + 1, {});
         out.rows[0].push_back("");
@@ -838,7 +968,60 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
 
 }  // namespace
 
-std::vector<ReadChart> read_charts(const std::vector<ChartFill>& fills, const std::vector<ChartLine>& lines, const std::vector<TWord>& words, float page_w, float page_h, const std::vector<ChartLabel>& slanted) {
+std::vector<ReadChart> read_charts(const std::vector<ChartFill>& all, const std::vector<ChartLine>& lines, const std::vector<TWord>& words, float page_w, float page_h, const std::vector<ChartLabel>& slanted) {
+    // Shaded bars are drawn as hundreds of thin strips next to each other: one box each, in the colour of the middle.
+    std::vector<ChartFill> fills;
+    if (all.size() > 20000 && page_w * page_h < 4e6f) {
+        // Shading in tiles: painted on a grid of quarter points, connected areas of slowly changing colour are the shapes.
+        const int w = static_cast<int>(page_w * 4), h = static_cast<int>(page_h * 4);
+        std::vector<uint32_t> px(static_cast<size_t>(w) * static_cast<size_t>(h), 0xFFFFFF);
+        for (const auto& q : all) {
+            if ((q.x1 - q.x0) * (q.y1 - q.y0) > 0.2f * page_w * page_h) continue;
+            const int x0 = std::clamp(static_cast<int>(q.x0 * 4 + 0.5f), 0, w), x1 = std::clamp(static_cast<int>(q.x1 * 4 + 0.5f), 0, w), y0 = std::clamp(static_cast<int>(q.y0 * 4 + 0.5f), 0, h), y1 = std::clamp(static_cast<int>(q.y1 * 4 + 0.5f), 0, h);
+            for (int y = y0; y < y1; ++y) std::fill(px.begin() + static_cast<long>(y) * w + x0, px.begin() + static_cast<long>(y) * w + x1, q.rgb);
+        }
+        auto white = [](uint32_t c) { return ((c >> 16) & 255) > 244 && ((c >> 8) & 255) > 244 && (c & 255) > 244; };
+        auto near = [](uint32_t a, uint32_t b) { for (int s : {0, 8, 16}) if (std::abs(static_cast<int>((a >> s) & 255) - static_cast<int>((b >> s) & 255)) > 48) return false; return true; };
+        std::vector<char> seen(px.size(), 0);
+        std::vector<size_t> todo;
+        for (size_t k = 0; k < px.size(); ++k) {
+            if (seen[k] || white(px[k])) continue;
+            int x0 = w, y0 = h, x1 = 0, y1 = 0;
+            size_t n = 0;
+            seen[k] = 1, todo.assign(1, k);
+            while (!todo.empty()) {
+                const size_t q = todo.back();
+                todo.pop_back(), ++n;
+                const int x = static_cast<int>(q % static_cast<size_t>(w)), y = static_cast<int>(q / static_cast<size_t>(w));
+                x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
+                auto go = [&](size_t to) { if (!seen[to] && !white(px[to]) && near(px[q], px[to])) seen[to] = 1, todo.push_back(to); };
+                if (x > 0) go(q - 1);
+                if (x + 1 < w) go(q + 1);
+                if (y > 0) go(q - static_cast<size_t>(w));
+                if (y + 1 < h) go(q + static_cast<size_t>(w));
+            }
+            if (n < 6) continue;
+            const bool box = static_cast<float>(n) > 0.93f * static_cast<float>((x1 - x0) * (y1 - y0));
+            const uint32_t c = px[static_cast<size_t>((y0 + y1) / 2) * static_cast<size_t>(w) + static_cast<size_t>((x0 + x1) / 2)];
+            // Bars of one series are shaded alike: colours in coarse steps.
+            fills.push_back({static_cast<float>(x0) / 4, static_cast<float>(y0) / 4, static_cast<float>(x1) / 4, static_cast<float>(y1) / 4, (c & 0xE0E0E0) | 0x101010, box});
+        }
+    } else if (all.size() < 3000) fills = all;
+    else
+        for (size_t i = 0; i < all.size();) {
+            ChartFill u = all[i];
+            size_t j = i + 1;
+            for (; j < all.size(); ++j) {
+                const auto& q = all[j];
+                const bool stack = std::abs(q.x0 - u.x0) < 0.1f && std::abs(q.x1 - u.x1) < 0.1f && q.y0 < u.y1 + 0.2f && q.y1 > u.y0 - 0.2f;
+                const bool side = std::abs(q.y0 - u.y0) < 0.1f && std::abs(q.y1 - u.y1) < 0.1f && q.x0 < u.x1 + 0.2f && q.x1 > u.x0 - 0.2f;
+                if (!u.box || !q.box || (!stack && !side)) break;
+                u = {std::min(u.x0, q.x0), std::min(u.y0, q.y0), std::max(u.x1, q.x1), std::max(u.y1, q.y1), u.rgb, true};
+            }
+            u.rgb = all[(i + j) / 2].rgb;
+            fills.push_back(u);
+            i = j;
+        }
     if (fills.size() > 20000 || lines.size() > 20000 || words.size() > 6000 || words.size() < 6) return {};
     Reader upright(fills, lines, words, false, slanted);
     auto out = upright.run(page_h);
