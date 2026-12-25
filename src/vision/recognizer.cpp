@@ -1428,16 +1428,16 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
         while (pos < nw) {
             int end = nw;
             if (nw - pos > kMaxChunk) {
-                const int lo = pos + 240;
-                const int hi = pos + kMaxChunk;
-                int best_x = hi;
-                int best_ink = col_ink[hi];
-                // Prefer the widest/whitest inter-word gap using a 3-column window sum
-                for (int x = hi - 1; x >= lo; --x) {
-                    int w_ink = col_ink[x - 1] + col_ink[x] + col_ink[x + 1];
-                    if (w_ink < best_ink) { best_ink = w_ink; best_x = x; }
-                }
-                end = best_x;
+                // The middle of the whitest seven columns: as wide as a word space, while the gap between two letters of clean
+                // print is just as white but narrower. The last of several equal places wins.
+                const int lo = pos + 240, hi = pos + kMaxChunk;
+                auto ink = [&](int x) { int w = 0; for (int k = std::max(0, x - 3); k <= std::min(nw - 1, x + 3); ++k) w += col_ink[k]; return w; };
+                int best = ink(hi - 1);
+                end = hi - 1;
+                for (int x = hi - 2; x >= lo; --x) if (const int w = ink(x); w < best) best = w, end = x;
+                int from = end;
+                while (from > lo && ink(from - 1) == best) --from;
+                end = (from + end + 1) / 2;
             }
             std::u32string part = run_slice(pos, end, sc_accum, conf_sum, conf_cnt);
             if (!part.empty()) {

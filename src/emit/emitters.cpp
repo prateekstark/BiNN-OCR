@@ -765,6 +765,10 @@ std::string emit_json(const Document& whole) {
             x0 = b.lines[0].x0, y0 = b.lines[0].y0, x1 = b.lines[0].x1, y1 = b.lines[0].y1;
             for (const auto& l : b.lines) x0 = std::min(x0, l.x0), y0 = std::min(y0, l.y0), x1 = std::max(x1, l.x1), y1 = std::max(y1, l.y1);
         }
+        if (b.page_idx >= 0 && static_cast<size_t>(b.page_idx) < doc.page_sizes.size()) {  // nothing lies outside the page
+            const auto [w, h] = doc.page_sizes[static_cast<size_t>(b.page_idx)];
+            x0 = std::clamp(x0, 0.f, w), x1 = std::clamp(x1, 0.f, w), y0 = std::clamp(y0, 0.f, h), y1 = std::clamp(y1, 0.f, h);
+        }
         os << "      \"box\": [" << x0 << "," << y0 << "," << x1 << "," << y1 << "],\n";
         if (b.role == "table" && !b.table_rows.empty()) {
             os << "      \"rows\": [";

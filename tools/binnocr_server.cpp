@@ -31,6 +31,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 #include "emit/emitters.h"
@@ -50,6 +51,7 @@
 #include "vision/formula_find.h"
 #include "vision/math_rec.h"
 #include "vision/page_net.h"
+#include "vision/picture_find.h"
 #include "vision/recognizer.h"
 
 namespace fs = std::filesystem;
@@ -369,6 +371,7 @@ void interleave_page_tables(std::vector<DocBlock>& blocks, std::vector<DocBlock>
 }
 
 std::string fix_latin_confusions(const std::string& s);
+std::string modern_malayalam(const std::string& s);
 
 // Share of equal characters between two readings of a line: 1 - edit distance / length, without spaces and case.
 float text_similarity(const std::string& a, const std::string& b) {
@@ -409,6 +412,159 @@ bool doubtful_text(const std::string& s) {
     size_t latin = 0, other = 0;
     for (char32_t c : decode_utf8(s)) { if (c > 32 && c < 0x250) ++latin; else if (c >= 0x250 && c < 0x2000) ++other; else if (c >= 0x3000) ++other; }
     return latin >= 16 && other * 4 < latin && english_ratio(s) < 0.2f;
+}
+
+// The hidden text of a scan has word boxes that do not quite fit, and wide word spaces cut its lines into pieces. Two pieces belong
+// together when the rows around them have text where the gap is; a gutter between columns is there in every row.
+void rejoin_lines(PdfBboxPage& page) {
+    auto& v = page.lines;
+    if (v.size() < 6 || v.size() > 2000) return;
+    std::vector<char> gone(v.size(), 0);
+    auto flat = [](const DocLine& l) { return l.x1 - l.x0 > l.y1 - l.y0 || l.text.size() <= 3; };
+    for (size_t i = 0; i < v.size(); ++i) {
+        for (bool more = !gone[i] && flat(v[i]) && v[i].text.compare(0, 2, "$$") != 0; more;) {
+            more = false;
+            DocLine& a = v[i];
+            const float h = a.y1 - a.y0, cy = 0.5f * (a.y0 + a.y1);
+            size_t next = v.size();
+            for (size_t j = 0; j < v.size(); ++j) {
+                const DocLine& b = v[j];
+                if (j == i || gone[j] || !flat(b) || b.text.compare(0, 2, "$$") == 0) continue;
+                const float gap = b.x0 - a.x1, hb = b.y1 - b.y0;
+                if (gap < -0.2f * h || gap > 3.5f * h || std::abs(0.5f * (b.y0 + b.y1) - cy) > 0.4f * std::min(h, hb) || std::max(h, hb) > 1.7f * std::min(h, hb)) continue;
+                if (next == v.size() || b.x0 < v[next].x0) next = j;
+            }
+            if (next == v.size()) break;
+            const DocLine& b = v[next];
+            const float xm = 0.5f * (a.x1 + b.x0);
+            std::vector<std::pair<float, int>> rows;  // distance; 1: text on the left, 2: on the right, 4: at the gap
+            for (size_t k = 0; k < v.size(); ++k) {
+                if (gone[k] || k == i || k == next) continue;
+                const float d = 0.5f * (v[k].y0 + v[k].y1) - cy;
+                if (std::abs(d) < 0.7f * h || std::abs(d) > 9.f * h) continue;
+                const int side = v[k].x0 < xm && v[k].x1 > xm ? 7 : v[k].x1 <= xm ? 1 : 2;
+                auto it = std::find_if(rows.begin(), rows.end(), [&](const auto& r) { return std::abs(r.first - d) < 0.5f * h; });
+                if (it == rows.end()) rows.push_back({d, side}); else it->second |= side;
+            }
+            const auto text = std::count_if(rows.begin(), rows.end(), [](const auto& r) { return r.second & 4; }), gutter = std::count_if(rows.begin(), rows.end(), [](const auto& r) { return r.second == 3; });
+            // The first word of a line in a column whose other lines run across the gap.
+            const bool first = a.text.find(' ') == std::string::npos && b.x0 - a.x1 < 1.6f * h
+                && std::count_if(v.begin(), v.end(), [&](const DocLine& l) { return &l != &a && std::abs(l.x0 - a.x0) < 0.7f * h && l.x1 > b.x0 + 3.f * h; }) >= 2;
+            if (!first && (b.x0 - a.x1 < 0.9f * h ? gutter >= 4 && gutter > 3 * text : text < 2 || text < 2 * gutter)) break;
+            a.text += " " + b.text;
+            a.x1 = std::max(a.x1, b.x1), a.y0 = std::min(a.y0, b.y0), a.y1 = std::max(a.y1, b.y1);
+            for (auto& q : page.boxes) if (q.id == a.id) q.x1 = a.x1, q.y0 = a.y0, q.y1 = a.y1;
+            std::erase_if(page.boxes, [&](const LineBox& q) { return q.id == b.id; });
+            gone[next] = 1;
+            more = true;
+        }
+    }
+    std::vector<DocLine> keep;
+    for (size_t i = 0; i < v.size(); ++i) if (!gone[i]) keep.push_back(std::move(v[i]));
+    v = std::move(keep);
+}
+
+// Notes in the margin, line letters and line numbers stand beside the text, not in it: they follow at the end.
+void take_margin_notes(std::vector<LineBox>& p_boxes, std::vector<DocLine>& p_lines, float width, std::vector<LineBox>& n_boxes, std::vector<DocLine>& n_lines) {
+    std::vector<float> x0, x1;
+    float widest = 0.f;
+    for (const auto& b : p_boxes) widest = std::max(widest, b.x1 - b.x0);
+    for (const auto& b : p_boxes) if (b.x1 - b.x0 > 0.85f * widest) x0.push_back(b.x0), x1.push_back(b.x1);
+    if (p_boxes.size() == p_lines.size() && x0.size() >= 10 && widest > 0.45f * width) {
+        std::sort(x0.begin(), x0.end());
+        std::sort(x1.begin(), x1.end());
+        const float left = x0[x0.size() / 2], right = x1[x1.size() / 2];
+        auto beside = [&](const LineBox& b) {
+            const float h = b.y1 - b.y0;
+            if ((b.x0 < right - 0.3f * h && b.x1 > left + 0.3f * h) || b.x1 - b.x0 > 0.28f * width) return false;
+            return std::any_of(p_boxes.begin(), p_boxes.end(), [&](const LineBox& o) { return o.x1 - o.x0 > 0.5f * widest && o.y0 < b.y1 && o.y1 > b.y0; });
+        };
+        std::vector<char> note(p_boxes.size(), 0);
+        for (size_t i = 0; i < p_boxes.size(); ++i) note[i] = beside(p_boxes[i]);
+        if (std::count(note.begin(), note.end(), 1) >= 2) {
+            std::vector<LineBox> mb;
+            std::vector<DocLine> ml;
+            for (size_t i = 0; i < p_boxes.size(); ++i) {
+                (note[i] ? n_boxes : mb).push_back(std::move(p_boxes[i]));
+                (note[i] ? n_lines : ml).push_back(std::move(p_lines[i]));
+            }
+            p_boxes = std::move(mb), p_lines = std::move(ml);
+        }
+    }
+}
+
+// Pictures on a page image, in pixels: whole ones, and bar charts put together from their bars.
+std::vector<PdfRule> pictures_on(const GrayImage& img, const std::vector<PictureBox>& text, const std::vector<PictureBox>& tables) {
+    std::vector<PdfRule> out, bars, words;
+    for (const auto& b : find_pictures(img, text, tables)) (b.bar ? bars : out).push_back({b.x0, b.y0, b.x1, b.y1});
+    const float s = 300.f / static_cast<float>(img.w);  // so that a pixel of play in the feet of the bars is allowed
+    for (auto& b : bars) b = {b.x0 * s, b.y0 * s, b.x1 * s, b.y1 * s};
+    for (const auto& t : text) words.push_back({t.x0 * s, t.y0 * s, t.x1 * s, t.y1 * s});
+    for (const auto& c : find_bar_charts(bars, words, 300.f, static_cast<float>(img.h) * s, true)) {
+        const PdfRule r{c.x0 / s, c.y0 / s, c.x1 / s, c.y1 / s};
+        std::erase_if(out, [&](const PdfRule& o) { return o.x0 > r.x0 - 4 && o.y0 > r.y0 - 4 && o.x1 < r.x1 + 4 && o.y1 < r.y1 + 4; });
+        out.push_back(r);
+    }
+    return out;
+}
+
+// Scattered letters that a reader sees in a photograph: short pieces, formulas and words of no language.
+bool photo_scrap(const DocLine& l, bool sure) {
+    if (l.text.compare(0, 2, "$$") == 0) return true;
+    size_t letters = 0, signs = 0;
+    for (char32_t c : decode_utf8(l.text)) (c > 0xBF || std::isalnum(static_cast<int>(c)) ? letters : signs) += c > 32;
+    return letters <= 3 || signs * 2 > letters || (!sure && letters <= 8);
+}
+void drop_photo_scraps(std::vector<DocLine>& lines, const std::vector<PictureBox>& pictures, float page_area, float sx, float sy) {
+    std::erase_if(lines, [&](const DocLine& l) {
+        const float cx = 0.5f * (l.x0 + l.x1) * sx, cy = 0.5f * (l.y0 + l.y1) * sy;
+        for (const auto& p : pictures)
+            if (p.photo && (p.x1 - p.x0) * (p.y1 - p.y0) > 0.015f * page_area && cx > p.x0 && cx < p.x1 && cy > p.y0 && cy < p.y1) return photo_scrap(l, l.confidence >= 0.85f);
+        return false;
+    });
+}
+
+// Puts figure blocks at their places between the blocks of a page.
+void add_figures(Document& doc, const std::vector<PdfRule>& found, int page, float width) {
+    std::vector<DocBlock> figs;
+    std::vector<float> fy;
+    for (const auto& r : found) {
+        // A chart that was read is reported once, with the larger of the two regions.
+        bool read = false;
+        for (auto& b : doc.blocks) {
+            if (!b.chart) continue;
+            const float in = std::max(0.f, std::min(b.x1, r.x1) - std::max(b.x0, r.x0)) * std::max(0.f, std::min(b.y1, r.y1) - std::max(b.y0, r.y0));
+            if (in < 0.5f * std::min((b.x1 - b.x0) * (b.y1 - b.y0), (r.x1 - r.x0) * (r.y1 - r.y0))) continue;
+            read = true;
+            b.x0 = std::min(b.x0, r.x0), b.y0 = std::min(b.y0, r.y0), b.x1 = std::max(b.x1, r.x1), b.y1 = std::max(b.y1, r.y1);
+            break;
+        }
+        if (read) continue;
+        DocBlock b;
+        b.role = "figure", b.page_idx = page;
+        b.x0 = r.x0, b.y0 = r.y0, b.x1 = r.x1, b.y1 = r.y1;
+        figs.push_back(std::move(b));
+        fy.push_back(r.y0);
+    }
+    interleave_page_tables(doc.blocks, figs, fy, width);
+}
+
+// Share of the Indic words that no writer can have typed: they begin with a dependent vowel sign or carry two in a row. Fonts whose
+// character table names the wrong letters give many. 0 when there are fewer than five such words.
+float broken_indic(const std::string& s) {
+    size_t words = 0, bad = 0;
+    bool in = false, broken = false, sign = false;
+    auto close = [&] { words += in; bad += in && broken; in = broken = sign = false; };
+    for (char32_t c : decode_utf8(s)) {
+        if (c < 0x900 || c >= 0xD80) { if (c != 0x200C && c != 0x200D) close(); continue; }
+        const uint32_t k = (c - 0x900) % 0x80;
+        const bool vowel = k >= 0x3E && k <= 0x4C;
+        if (k == 0x64 || k == 0x65) { close(); continue; }
+        if (vowel && (!in || (sign && k != 0x3E))) broken = true;  // e + aa is an o typed in two parts
+        in = true, sign = vowel;
+    }
+    close();
+    return bad >= 5 ? static_cast<float>(bad) / static_cast<float>(words) : 0.f;
 }
 
 // Lines of neighbouring text columns read as table rows: sentences run on from one row to the next.
@@ -502,7 +658,7 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
     for (const auto& b : boxes) hs.push_back(b.y1 - b.y0);
     std::nth_element(hs.begin(), hs.begin() + static_cast<long>(hs.size() / 2), hs.end());
     const float h = std::max(6.f, hs[hs.size() / 2]);
-    const auto rules = detect_image_rules(img);
+    auto rules = detect_image_rules(img);
     // Cells are too short to tell the script: use the one that most of the page is written in.
     std::map<std::string, size_t> script;
     size_t chars = 0;
@@ -512,6 +668,26 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
     struct Cell { LineBox box; std::string text; bool read; std::string lang; };
     std::vector<Cell> cells;
     size_t multi = 0;
+    // Underlined words and links are no table rules: such a line begins or ends in the middle of running text.
+    {
+        auto under = [&](const TRule& r, bool part) {
+            if (r.x1 - r.x0 < 4.f * (r.y1 - r.y0)) return false;
+            for (size_t i = 0; i < boxes.size(); ++i) {
+                const LineBox& b = boxes[i];
+                const float y = 0.5f * (r.y0 + r.y1);
+                if (y < b.y1 - 0.45f * h || y > b.y1 + 0.3f * h || r.x0 < b.x0 - h || r.x1 > b.x1 + h) continue;
+                const bool inside = r.x0 > b.x0 + h || r.x1 < b.x1 - h;
+                if (inside != part || split_line_cells(img, b, {}, 0.8f * h).size() > 1) continue;
+                return true;
+            }
+            return false;
+        };
+        const size_t all = rules.size();
+        std::vector<TRule> kept = rules;
+        std::erase_if(kept, [&](const TRule& r) { return under(r, true); });
+        if (all - kept.size() >= 2) std::erase_if(kept, [&](const TRule& r) { return under(r, false); });
+        rules = std::move(kept);
+    }
     for (size_t i = 0; i < lines.size(); ++i) {
         if (lines[i].text.empty() || lines[i].text.compare(0, 2, "$$") == 0) continue;
         auto parts = split_line_cells(img, boxes[i], rules, 0.8f * h);
@@ -527,6 +703,7 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         GrayImage cr = crop_line(img, c.box, 3);
         c.text = rec.recognize_twice(cr.px.data(), cr.w, cr.h, c.lang).text;
         if (c.lang == "en") c.text = fix_latin_confusions(c.text);
+        if (c.lang == "ml") c.text = modern_malayalam(c.text);
     });
     for (auto& c : cells) {  // dot leaders
         const size_t n = c.text.find_last_not_of(". ") + 1;
@@ -581,6 +758,25 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
 
 // Greek capitals and letters that the multilingual recognizer confuses with Latin ones inside English words, and
 // the pronoun "I" read as "l".
+// Malayalam final consonants written the old way (letter, virama, joiner) as the single letters of today's Unicode text.
+std::string modern_malayalam(const std::string& s) {
+    static const std::pair<char32_t, char32_t> kFinal[] = {{0xD23, 0xD7A}, {0xD28, 0xD7B}, {0xD30, 0xD7C}, {0xD32, 0xD7D}, {0xD33, 0xD7E}, {0xD15, 0xD7F}};
+    const std::u32string u = decode_utf8(s);
+    std::u32string o;
+    for (size_t i = 0; i < u.size(); ++i) {
+        char32_t to = 0;
+        for (const auto& [from, single] : kFinal) if (u[i] == from) to = single;
+        const bool virama = i + 1 < u.size() && u[i + 1] == 0xD4D;
+        const size_t j = i + 1 + virama;
+        if (to && j < u.size() && u[j] == 0x200D) { o.push_back(to); i = j; continue; }
+        // At the end of a word l and ll after a vowel are always this form; n and r can also carry the short half vowel.
+        const bool last = virama && (j >= u.size() || !((u[j] >= 0xD00 && u[j] < 0xD80) || u[j] == 0x200C));
+        if (last && (u[i] == 0xD32 || u[i] == 0xD33) && !o.empty() && o.back() >= 0xD05 && o.back() < 0xD4D) { o.push_back(to); ++i; continue; }
+        o.push_back(u[i]);
+    }
+    return encode_utf8(o);
+}
+
 std::string fix_latin_confusions(const std::string& s) {
     static const std::pair<const char*, char> kMap[] = {{"γ", 'y'}, {"Γ", 'T'}, {"Λ", 'A'}, {"ο", 'o'}, {"α", 'a'}, {"ν", 'v'}, {"ρ", 'p'}, {"Τ", 'T'}, {"Ι", 'I'}, {"Ο", 'O'}, {"Ν", 'N'}, {"Α", 'A'}, {"Ε", 'E'}};
     std::string o;
@@ -604,6 +800,25 @@ std::string fix_latin_confusions(const std::string& s) {
         const bool ends = j == o.size() || std::strchr(" ,.;:)", o[j]);
         const bool unit = o.compare(j, 8, " million") == 0 || o.compare(j, 8, " billion") == 0 || o.compare(j, 9, " trillion") == 0;
         if (ends && (comma || unit || (point && j - o.rfind('.', j - 1) == 3))) o[i] = '$';
+    }
+    // "12" July", "2"d Floor": the raised letters of an ordinal number read as a quotation mark.
+    for (size_t i = 1; i < o.size(); ++i) {
+        if (o[i] != '"' || !std::isdigit(static_cast<unsigned char>(o[i - 1]))) continue;
+        size_t a = i, e = i + 1;
+        while (a > 0 && std::isdigit(static_cast<unsigned char>(o[a - 1]))) --a;
+        if (i - a > 3 || (a > 0 && o[a - 1] != ' ' && o[a - 1] != '(')) continue;
+        while (e < o.size() && std::isalpha(static_cast<unsigned char>(o[e]))) ++e;
+        const std::string tail = o.substr(i + 1, e - i - 1);
+        if (tail.empty()) {
+            static const std::unordered_set<std::string> kAfter = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december", "day", "of", "century", "floor",
+                "street", "avenue", "edition", "district", "judicial", "anniversary", "congress", "session", "amendment", "circuit", "annual", "meeting", "grade", "inst", "ult"};
+            std::string w;
+            for (size_t k = e + 1; k < o.size() && std::isalpha(static_cast<unsigned char>(o[k])); ++k) w.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(o[k]))));
+            if (e >= o.size() || o[e] != ' ' || !kAfter.count(w)) continue;
+        } else if (tail != "d" && tail != "t" && tail != "h" && tail != "nd" && tail != "st" && tail != "rd" && tail != "th") continue;
+        const int n = std::stoi(o.substr(a, i - a));
+        const char* suffix = n / 10 % 10 == 1 ? "th" : n % 10 == 1 ? "st" : n % 10 == 2 ? "nd" : n % 10 == 3 ? "rd" : "th";
+        o.replace(i, e - i, suffix);
     }
     for (size_t i = 0; i < o.size(); ++i)
         if (o[i] == 'l' && (i == 0 || o[i - 1] == ' ') && i + 2 < o.size() && o[i + 1] == ' ' && std::islower(static_cast<unsigned char>(o[i + 2]))) o[i] = 'I';
@@ -687,6 +902,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::vector<LineBox> boxes;
             std::vector<DocLine> lines;
             std::vector<BuiltTable> tables;
+            std::vector<PdfRule> pictures;  // only for JSON, which reports the layout
             std::string err;
         };
         std::vector<PageOut> page_outs;
@@ -862,7 +1078,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 std::vector<LineBox> tbl_cells;
                 std::vector<bool> replaced_by_roi(boxes.size(), false);
                 int tr_idx = 0;
-                for (const auto& troi : raw_trois) {
+                for (auto troi : raw_trois) {
                     if (troi.x1 - troi.x0 < 0.22f * img.w || troi.y1 - troi.y0 < 64.f) continue;
                     // Skip if wide full-page prose lines straddle outside troi vertically
                     int contained = 0, straddling = 0;
@@ -873,6 +1089,15 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         else if (b.x1 - b.x0 > (troi.x1 - troi.x0) * 1.25f) ++straddling;
                     }
                     if (straddling > contained) continue;
+                    // The lines whose middle lies in the region are replaced, so it must cover all of them: nothing is cut off.
+                    {
+                        float x0 = troi.x0, x1 = troi.x1;
+                        for (const auto& b : boxes) {
+                            const float cx = 0.5f * (b.x0 + b.x1), cy = 0.5f * (b.y0 + b.y1);
+                            if (cx >= troi.x0 && cx <= troi.x1 && cy >= troi.y0 && cy <= troi.y1) x0 = std::min(x0, b.x0), x1 = std::max(x1, b.x1);
+                        }
+                        troi.x0 = x0, troi.x1 = x1;
+                    }
 
                     auto t_cells = detect_text_lines_table_roi(
                         img, troi, pi, "p" + std::to_string(pi) + "_t" + std::to_string(tr_idx++));
@@ -1442,6 +1667,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 }
             }
             for (auto& dl : dlines) if (dl.lang == "en" && dl.text.compare(0, 2, "$$") != 0) dl.text = fix_latin_confusions(dl.text);
+            for (auto& dl : dlines) if (dl.lang == "ml") dl.text = modern_malayalam(dl.text);
             for (auto& dl : dlines) if (dl.lang == "en") dl.text = wrap_inline_equations(dl.text);
             if (!exercises.empty()) {
                 // Some room for exponents, but never into the row above or below.
@@ -1501,6 +1727,18 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     nl = boxes.size();
                 }
             }
+            if (std::count_if(dlines.begin(), dlines.end(), [](const DocLine& l) { return photo_scrap(l, l.confidence >= 0.85f); }) >= 4) {
+                std::vector<PictureBox> text;
+                for (const auto& l : dlines) if (l.confidence >= 0.7f && l.text.size() >= 3) text.push_back({l.x0, l.y0, l.x1, l.y1});
+                std::vector<DocLine> kept = dlines;
+                drop_photo_scraps(kept, find_pictures(img, text, {}), static_cast<float>(img.w) * static_cast<float>(img.h), 1.f, 1.f);
+                if (kept.size() < dlines.size()) {
+                    std::vector<LineBox> kb;
+                    for (size_t i = 0, k = 0; i < dlines.size() && k < kept.size(); ++i) if (dlines[i].id == kept[k].id) kb.push_back(std::move(boxes[i])), ++k;
+                    boxes = std::move(kb), dlines = std::move(kept);
+                    nl = boxes.size();
+                }
+            }
             page_outs[pi].width = static_cast<float>(img.w);
             page_outs[pi].height = static_cast<float>(img.h);
             {
@@ -1511,6 +1749,16 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 for (size_t i = 0; i < nl; ++i)
                     if (!taken[i]) { kb.push_back(std::move(boxes[i])); kl.push_back(std::move(dlines[i])); }
                 boxes = std::move(kb), dlines = std::move(kl);
+            }
+            if (job->format == "json") {
+                std::vector<PictureBox> text, grids;
+                // On a handwritten page the unsure lines are writing as well, not drawings.
+                size_t sure = 0, chars = 1;
+                for (const auto& l : dlines) chars += l.text.size(), sure += l.confidence >= 0.85f ? l.text.size() : 0;
+                const float least = sure * 10 < chars * 6 ? 0.2f : 0.7f;
+                for (const auto& l : dlines) if (l.confidence >= least && l.text.size() >= 3) text.push_back({l.x0, l.y0, l.x1, l.y1});
+                for (const auto& t : page_outs[pi].tables) grids.push_back({t.x0, t.y0, t.x1, t.y1});
+                page_outs[pi].pictures = pictures_on(img, text, grids);
             }
             page_outs[pi].boxes = std::move(boxes);
             page_outs[pi].lines = std::move(dlines);
@@ -1536,39 +1784,13 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 if (auto it = box_map.find(l.id); it != box_map.end()) p_boxes.push_back(std::move(it->second));
                 p_lines.push_back(std::move(l));
             }
-            // Notes in the margin, line letters and line numbers stand beside the text, not in it: they follow at the end.
             std::vector<LineBox> n_boxes;
             std::vector<DocLine> n_lines;
-            {
-                std::vector<float> x0, x1;
-                float widest = 0.f;
-                for (const auto& b : p_boxes) widest = std::max(widest, b.x1 - b.x0);
-                for (const auto& b : p_boxes) if (b.x1 - b.x0 > 0.85f * widest) x0.push_back(b.x0), x1.push_back(b.x1);
-                if (p_boxes.size() == p_lines.size() && x0.size() >= 10 && widest > 0.45f * page_outs[pi].width) {
-                    std::sort(x0.begin(), x0.end());
-                    std::sort(x1.begin(), x1.end());
-                    const float left = x0[x0.size() / 2], right = x1[x1.size() / 2];
-                    auto beside = [&](const LineBox& b) {
-                        const float h = b.y1 - b.y0;
-                        if ((b.x0 < right - 0.3f * h && b.x1 > left + 0.3f * h) || b.x1 - b.x0 > 0.28f * page_outs[pi].width) return false;
-                        return std::any_of(p_boxes.begin(), p_boxes.end(), [&](const LineBox& o) { return o.x1 - o.x0 > 0.5f * widest && o.y0 < b.y1 && o.y1 > b.y0; });
-                    };
-                    std::vector<char> note(p_boxes.size(), 0);
-                    for (size_t i = 0; i < p_boxes.size(); ++i) note[i] = beside(p_boxes[i]);
-                    if (std::count(note.begin(), note.end(), 1) >= 2) {
-                        std::vector<LineBox> mb;
-                        std::vector<DocLine> ml;
-                        for (size_t i = 0; i < p_boxes.size(); ++i) {
-                            (note[i] ? n_boxes : mb).push_back(std::move(p_boxes[i]));
-                            (note[i] ? n_lines : ml).push_back(std::move(p_lines[i]));
-                        }
-                        p_boxes = std::move(mb), p_lines = std::move(ml);
-                    }
-                }
-            }
+            take_margin_notes(p_boxes, p_lines, page_outs[pi].width, n_boxes, n_lines);
             auto plinks = flow_link_order(p_boxes);
             Document pdoc = assemble_document(p_lines, plinks, 1);
             interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, page_outs[pi].width);
+            add_figures(pdoc, page_outs[pi].pictures, pi, page_outs[pi].width);
             if (!n_lines.empty()) {
                 Document notes = assemble_document(n_lines, flow_link_order(n_boxes), 1);
                 for (auto& blk : notes.blocks) pdoc.blocks.push_back(std::move(blk));
@@ -1657,7 +1879,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     // The hidden text of a scan never holds usable formulas: a page with several of them is read from its image.
                     const auto formulas = std::count_if(bp.lines.begin(), bp.lines.end(), [](const DocLine& l) { return formula_like(l.text) && !running_text(l.text); });
                     const bool mathy = !stamp && !noise && !silent && !odd && gp->hidden > 100 && is_scanned_page(*gp) && formulas >= 3 && math_rec && math_rec->loaded();
-                    if (!stamp && !odd && !noise && !silent && !weak && !mathy) return false;
+                    const float garbled = stamp || odd || noise || silent ? 0.f : broken_indic(all);
+                    if (!stamp && !odd && !noise && !silent && !weak && !mathy && garbled < 0.05f) return false;
                     std::string path;
                     GrayImage img;
                     const std::string pdf = upload_path.string();
@@ -1693,6 +1916,12 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     size_t got = 0;
                     for (const auto& l : page_outs[bi].lines) got += l.confidence >= 0.6f && l.text.size() >= 5 ? l.text.size() : 0;  // a photo reads as scattered letters
                     for (const auto& t : page_outs[bi].tables) for (const auto& row : t.block.table_rows) for (const auto& c : row) got += c.size();
+                    if (garbled >= 0.05f) {
+                        std::string ours;
+                        for (const auto& l : page_outs[bi].lines) ours += l.text + "\n";
+                        for (const auto& t : page_outs[bi].tables) for (const auto& row : t.block.table_rows) for (const auto& c : row) ours += c + " ";
+                        return got * 3 > chars * 2 && broken_indic(ours) < 0.4f * garbled;
+                    }
                     if (mathy) {
                         std::string ours;
                         for (const auto& l : page_outs[bi].lines) if (l.text.compare(0, 2, "$$") != 0) ours += l.text + "\n";
@@ -1714,6 +1943,21 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         append_image_page(static_cast<int>(bi), doc);
                         total_lines += static_cast<int>(total_lines_cnt) - before;
                         continue;
+                    }
+                    for (const auto& g : glyph_pages) if (g.page_idx == bp.page_idx && is_scanned_page(g) && (g.hidden > 100 || g.shapes.size() + g.rules.size() < 5)) {  // not a printed page with a background picture
+                        rejoin_lines(bp);
+                        // The text layer of a scan often holds "words" read in its photographs.
+                        if (std::count_if(bp.lines.begin(), bp.lines.end(), [](const DocLine& l) { return photo_scrap(l, true); }) < 6) continue;
+                        std::string path;
+                        GrayImage img;
+                        const std::string pdf = upload_path.string();
+                        if (render_pdf_page(pdf, bp.page_idx + 1, 110, (tdir / ("ph_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr)) {
+                            const float sx = static_cast<float>(img.w) / bp.width, sy = static_cast<float>(img.h) / bp.height;
+                            std::vector<PictureBox> text;
+                            for (const auto& w : bp.words) if (w.text.size() >= 3) text.push_back({w.x0 * sx, w.y0 * sy, w.x1 * sx, w.y1 * sy});
+                            drop_photo_scraps(bp.lines, find_pictures(img, text, {}), static_cast<float>(img.w) * static_cast<float>(img.h), sx, sy);
+                        }
+                        if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                     }
                     total_lines += static_cast<int>(bp.lines.size());
                     std::vector<DocLine> disp_math, rest;
@@ -2093,34 +2337,47 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         if (auto it = bmap.find(l.id); it != bmap.end()) p_boxes.push_back(std::move(it->second));
                         p_lines.push_back(std::move(l));
                     }
+                    std::vector<LineBox> n_boxes;
+                    std::vector<DocLine> n_lines;
+                    if (scanned && (gp->hidden > 100 || gp->shapes.size() + gp->rules.size() < 5)) take_margin_notes(p_boxes, p_lines, bp.width, n_boxes, n_lines);
                     auto plinks = flow_link_order(p_boxes);
                     Document pdoc = assemble_document(p_lines, plinks, 1);
                     interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, bp.width);
+                    if (!n_lines.empty()) {
+                        Document notes = assemble_document(n_lines, flow_link_order(n_boxes), 1);
+                        for (auto& blk : notes.blocks) pdoc.blocks.push_back(std::move(blk));
+                    }
+                    if (gp && !scanned) {
+                        if (auto m = margin_notice(*gp); !m.text.empty() && gp->rotated.size() * 3 < gp->glyphs.size()) {
+                            DocLine l;
+                            l.id = "p" + std::to_string(bi) + "_margin", l.page_idx = bp.page_idx, l.text = m.text, l.confidence = 1.f;
+                            l.x0 = m.x0, l.y0 = m.y0, l.x1 = m.x1, l.y1 = m.y1;
+                            DocBlock b;
+                            b.page_idx = bp.page_idx, b.x0 = m.x0, b.y0 = m.y0, b.x1 = m.x1, b.y1 = m.y1;
+                            b.lines.push_back(std::move(l));
+                            pdoc.blocks.push_back(std::move(b));
+                        }
+                    }
                     // A picture behind the whole page is a scan only if the page has no visible text of its own.
                     if (gp && job->format == "json" && (!is_scanned_page(*gp) || (gp->hidden < 20 && gp->glyphs.size() > 100))) {
                         std::vector<PdfRule> wr;
                         for (const auto& w : bp.words) wr.push_back({w.x0, w.y0, w.x1, w.y1});
-                        std::vector<DocBlock> figs;
-                        std::vector<float> fy;
-                        for (const auto& r : find_figures(*gp, wr)) {
-                            // A chart that was read is reported once, with the larger of the two regions.
-                            bool read = false;
-                            for (auto& b : pdoc.blocks) {
-                                if (!b.chart) continue;
-                                const float in = std::max(0.f, std::min(b.x1, r.x1) - std::max(b.x0, r.x0)) * std::max(0.f, std::min(b.y1, r.y1) - std::max(b.y0, r.y0));
-                                if (in < 0.5f * std::min((b.x1 - b.x0) * (b.y1 - b.y0), (r.x1 - r.x0) * (r.y1 - r.y0))) continue;
-                                read = true;
-                                b.x0 = std::min(b.x0, r.x0), b.y0 = std::min(b.y0, r.y0), b.x1 = std::max(b.x1, r.x1), b.y1 = std::max(b.y1, r.y1);
-                                break;
-                            }
-                            if (read) continue;
-                            DocBlock b;
-                            b.role = "figure", b.page_idx = bp.page_idx;
-                            b.x0 = r.x0, b.y0 = r.y0, b.x1 = r.x1, b.y1 = r.y1;
-                            figs.push_back(std::move(b));
-                            fy.push_back(r.y0);
+                        add_figures(pdoc, find_figures(*gp, wr), bp.page_idx, bp.width);
+                    }
+                    else if (gp && job->format == "json" && is_scanned_page(*gp)) {
+                        std::string path;
+                        GrayImage img;
+                        const std::string pdf = upload_path.string();
+                        if (render_pdf_page(pdf, bp.page_idx + 1, 110, (tdir / ("fg_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr)) {
+                            const float sx = static_cast<float>(img.w) / bp.width, sy = static_cast<float>(img.h) / bp.height;
+                            std::vector<PictureBox> text, grids;
+                            for (const auto& w : bp.words) if (w.text.size() >= 3) text.push_back({w.x0 * sx, w.y0 * sy, w.x1 * sx, w.y1 * sy});
+                            for (const auto& b : pdoc.blocks) if (b.role == "table") grids.push_back({b.x0 * sx, b.y0 * sy, b.x1 * sx, b.y1 * sy});
+                            auto found = pictures_on(img, text, grids);
+                            for (auto& r : found) r = {r.x0 / sx, r.y0 / sy, r.x1 / sx, r.y1 / sy};
+                            add_figures(pdoc, found, bp.page_idx, bp.width);
                         }
-                        interleave_page_tables(pdoc.blocks, figs, fy, bp.width);
+                        if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                     }
                     if (job->keep_furniture) add_page_furniture(pdoc, p_lines);
                     if (gp && job->format == "json") for (auto& b : pdoc.blocks) if (b.role != "table") for (auto& l : b.lines) fit_to_ink(l, *gp);

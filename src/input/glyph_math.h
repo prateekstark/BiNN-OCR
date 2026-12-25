@@ -52,8 +52,13 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& dump);
 // Regions of pictures and drawings. `words` are the boxes of the page's words: a picture behind text is a background.
 std::vector<PdfRule> find_figures(const GlyphPage& page, const std::vector<PdfRule>& words);
 
-// Bar charts drawn as filled boxes, with the labels next to the bars.
-std::vector<PdfRule> find_bar_charts(const std::vector<PdfRule>& boxes, const std::vector<PdfRule>& words, float W, float H);
+// Bar charts drawn as filled boxes, with the labels next to the bars. both_sides: also bars that hang down or end at the right.
+std::vector<PdfRule> find_bar_charts(const std::vector<PdfRule>& boxes, const std::vector<PdfRule>& words, float W, float H, bool both_sides = false);
+
+// Running text printed sideways in the margin ("This preliminary statement is subject to completion ..."), read in its own
+// direction; empty for short stamps.
+struct MarginNotice { std::string text; float x0 = 0, y0 = 0, x1 = 0, y1 = 0; };
+MarginNotice margin_notice(const GlyphPage& page);
 
 // pdftotext reports the size of rotated pages before the rotation, and also words outside the visible page. Corrects the
 // sizes and removes those words.

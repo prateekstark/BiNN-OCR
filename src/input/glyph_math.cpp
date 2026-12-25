@@ -1827,6 +1827,32 @@ void rotate_sideways_pages(std::string& xml, std::vector<GlyphPage>& pages) {
     }
 }
 
+MarginNotice margin_notice(const GlyphPage& pg) {
+    MarginNotice n;
+    std::map<int, std::vector<const PdfGlyph*>> lines;  // by the position of the baseline across the page, up and down apart
+    for (const auto& g : pg.rotated) {
+        if (std::abs(g.dir_y) < 0.9f || g.text.empty() || g.text == " ") continue;
+        const int k = static_cast<int>(std::lround(g.x / 1.5f));
+        lines[g.dir_y < 0 ? k : 100000 - k].push_back(&g);
+    }
+    size_t all = 0, longest = 0;
+    n.x0 = n.y0 = 1e9f, n.x1 = n.y1 = -1e9f;
+    for (auto& [k, v] : lines) {
+        const float way = v[0]->dir_y;
+        std::sort(v.begin(), v.end(), [&](const PdfGlyph* a, const PdfGlyph* b) { return a->base * way < b->base * way; });
+        if (!n.text.empty()) n.text += ' ';
+        for (size_t i = 0; i < v.size(); ++i) {
+            if (i && (v[i]->base - v[i - 1]->base) * way - v[i - 1]->adv > 0.15f * v[i]->size) n.text += ' ';
+            n.text += v[i]->text;
+            n.x0 = std::min(n.x0, v[i]->x - v[i]->size), n.x1 = std::max(n.x1, v[i]->x + 0.3f * v[i]->size);
+            n.y0 = std::min(n.y0, v[i]->base - v[i]->adv), n.y1 = std::max(n.y1, v[i]->base + v[i]->adv);
+        }
+        all += v.size(), longest = std::max(longest, v.size());
+    }
+    if (all < 150 || longest < 60 || n.x1 - n.x0 > 0.15f * pg.width) n.text.clear();
+    return n;
+}
+
 std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPage>& pages) {
     std::string out;
     out.reserve(xml.size() + 4096);
@@ -1838,7 +1864,7 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
         if (pe == std::string::npos) pe = xml.size();
         const auto spans = extract_glyph_math(pg);
         // A few sideways words on an upright page are margin stamps ("arXiv:...", "Downloaded from ...").
-        const bool drop_rotated = !pg.rotated.empty() && pg.rotated.size() * 5 < pg.glyphs.size() + pg.hidden;
+        const bool drop_rotated = !pg.rotated.empty() && pg.rotated.size() * (margin_notice(pg).text.empty() ? 5 : 3) < pg.glyphs.size() + pg.hidden;
         const bool fixed = std::any_of(pg.glyphs.begin(), pg.glyphs.end(), [](const PdfGlyph& q) { return q.flags & 2; });
         if (spans.empty() && !drop_rotated && !fixed) { out.append(xml, pos, pe - pos); pos = pe; continue; }
         std::vector<int> owner(pg.glyphs.size(), -1);
@@ -1902,17 +1928,18 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
 }
 
 // Bars: filled boxes of one thickness that start on a common line and differ in length. Shaded table cells do not differ.
-std::vector<PdfRule> find_bar_charts(const std::vector<PdfRule>& boxes, const std::vector<PdfRule>& words, float W, float H) {
+std::vector<PdfRule> find_bar_charts(const std::vector<PdfRule>& boxes, const std::vector<PdfRule>& words, float W, float H, bool both_sides) {
     std::vector<PdfRule> out;
     if (boxes.size() < 4 || boxes.size() > 4000) return out;
-    for (int upright = 0; upright < 2; ++upright) {
+    for (int way = 0; way < (both_sides ? 4 : 2); ++way) {
+        const bool upright = way & 1, far = way & 2;  // far: the bars hang from the top or end at the right
         // thickness, length, common edge, position across
         struct Bar { float t, len, edge, at; const PdfRule* r; };
         std::vector<Bar> b;
         for (const auto& r : boxes) {
             const float w = r.x1 - r.x0, h = r.y1 - r.y0, t = upright ? w : h, len = upright ? h : w;
             if (t < 2.f || t > 60.f || len < 1.f || len > 0.8f * (upright ? H : W)) continue;
-            b.push_back({t, len, upright ? r.y1 : r.x0, upright ? r.x0 : r.y0, &r});
+            b.push_back({t, len, upright != far ? (upright ? r.y1 : r.x1) : (upright ? r.y0 : r.x0), upright ? r.x0 : r.y0, &r});
         }
         std::sort(b.begin(), b.end(), [](const Bar& p, const Bar& q) { return p.edge != q.edge ? p.edge < q.edge : p.at < q.at; });
         for (size_t i = 0; i < b.size();) {
@@ -1925,19 +1952,31 @@ std::vector<PdfRule> find_bar_charts(const std::vector<PdfRule>& boxes, const st
                 for (size_t m = k; m < j; ++m) if (!done[m - i] && std::abs(b[m].t - b[k].t) < 0.06f * b[k].t + 0.1f) g.push_back(&b[m]), done[m - i] = 1;
                 if (g.size() < 4) continue;
                 std::sort(g.begin(), g.end(), [](const Bar* p, const Bar* q) { return p->at < q->at; });
-                std::vector<float> len;
-                bool apart = true;
-                for (size_t m = 0; m < g.size(); ++m) {
-                    len.push_back(g[m]->len);
-                    apart = apart && (m == 0 || (g[m]->at - g[m - 1]->at > 0.98f * g[m]->t && g[m]->at - g[m - 1]->at < 12.f * g[m]->t));
+                // Several charts can share a common edge: they are cut where the bars stand much farther apart than usual.
+                std::vector<float> gap;
+                for (size_t m = 1; m < g.size(); ++m) gap.push_back(g[m]->at - g[m - 1]->at);
+                std::nth_element(gap.begin(), gap.begin() + static_cast<long>(gap.size() / 2), gap.end());
+                const float usual = gap[gap.size() / 2];
+                for (size_t from = 0, to = 0; from < g.size(); from = to) {
+                    for (to = from + 1; to < g.size(); ++to) {
+                        const float d = g[to]->at - g[to - 1]->at;
+                        if (d > 12.f * g[to]->t || (d > 2.2f * usual && to - from >= 4 && g.size() - to >= 4)) break;
+                    }
+                    if (to - from < 4) continue;
+                    std::vector<float> len;
+                    bool apart = true;
+                    for (size_t m = from; m < to; ++m) {
+                        len.push_back(g[m]->len);
+                        apart = apart && (m == from || g[m]->at - g[m - 1]->at > 0.98f * g[m]->t);
+                    }
+                    std::sort(len.begin(), len.end());
+                    size_t kinds = 1;
+                    for (size_t m = 1; m < len.size(); ++m) kinds += len[m] - len[m - 1] > 0.8f;
+                    if (!apart || kinds < 3 || len.back() < 1.5f * b[k].t || len.back() < 20.f) continue;
+                    PdfRule r = *g[from]->r;
+                    for (size_t m = from; m < to; ++m) { const PdfRule* q = g[m]->r; r = {std::min(r.x0, q->x0), std::min(r.y0, q->y0), std::max(r.x1, q->x1), std::max(r.y1, q->y1)}; }
+                    out.push_back(r);
                 }
-                std::sort(len.begin(), len.end());
-                size_t kinds = 1;
-                for (size_t m = 1; m < len.size(); ++m) kinds += len[m] - len[m - 1] > 0.8f;
-                if (!apart || kinds < 3 || len.back() < 1.5f * b[k].t || len.back() < 20.f) continue;
-                PdfRule r = *g[0]->r;
-                for (const Bar* q : g) r = {std::min(r.x0, q->r->x0), std::min(r.y0, q->r->y0), std::max(r.x1, q->r->x1), std::max(r.y1, q->r->y1)};
-                out.push_back(r);
             }
             i = j;
         }
@@ -1995,6 +2034,22 @@ std::vector<PdfRule> find_figures(const GlyphPage& pg, const std::vector<PdfRule
             if (w <= 0 || h <= 0 || w * h > 0.5f * W * H || (w * h > 0.03f * W * H && background(r))) continue;
             p.push_back({r, false, 1});
         }
+    // A long bent line is a curve of a chart, however few strokes the drawing has.
+    std::vector<PdfRule> curves;
+    for (const auto& l : pg.lines) {
+        if (l.p.size() < 12) continue;
+        PdfRule r{1e9f, 1e9f, -1e9f, -1e9f};
+        int turns = 0;
+        for (size_t k = 0; k < l.p.size(); ++k) {
+            const auto [x, y] = l.p[k];
+            r = {std::min(r.x0, x), std::min(r.y0, y), std::max(r.x1, x), std::max(r.y1, y)};
+            turns += k > 1 && (l.p[k].second - l.p[k - 1].second) * (l.p[k - 1].second - l.p[k - 2].second) < 0;
+        }
+        r = {std::max(r.x0, 0.f), std::max(r.y0, 0.f), std::min(r.x1, W), std::min(r.y1, H)};
+        if (r.x1 - r.x0 < 50.f || r.y1 - r.y0 < 8.f || turns < 3 || (r.x1 - r.x0) * (r.y1 - r.y0) > 0.5f * W * H) continue;
+        curves.push_back(r);
+        p.push_back({r, false, 3});
+    }
     // Merge what touches: image tiles, and the strokes of one drawing. Strokes are first joined on a grid of 6 points,
     // so that the exact pass below only sees a few regions.
     {
@@ -2020,7 +2075,7 @@ std::vector<PdfRule> find_figures(const GlyphPage& pg, const std::vector<PdfRule
             if (slot[k] < 0) { slot[k] = static_cast<int>(q.size()); q.push_back(p[i]); continue; }
             Part& a = q[static_cast<size_t>(slot[k])];
             a.r = {std::min(a.r.x0, p[i].r.x0), std::min(a.r.y0, p[i].r.y0), std::max(a.r.x1, p[i].r.x1), std::max(a.r.y1, p[i].r.y1)};
-            ++a.n;
+            a.n += p[i].n;
         }
         p = std::move(q);
     }
@@ -2055,7 +2110,19 @@ std::vector<PdfRule> find_figures(const GlyphPage& pg, const std::vector<PdfRule
         for (const auto& r : photos)
             if (std::none_of(out.begin(), out.end(), [&](const PdfRule& o) { return inside(r, o) > 0.5f; })) out.push_back(r);
     }
-    for (const auto& r : find_bar_charts(pg.boxes, words, W, H)) {
+    // The axis labels belong to a chart of curves.
+    for (auto& o : out) {
+        if (std::none_of(curves.begin(), curves.end(), [&](const PdfRule& c) { return c.x0 > o.x0 - 1 && c.x1 < o.x1 + 1 && c.y0 > o.y0 - 1 && c.y1 < o.y1 + 1; })) continue;
+        PdfRule g = o;
+        for (const auto& w : words) {
+            const float dx = std::max({0.f, o.x0 - w.x1, w.x0 - o.x1}), dy = std::max({0.f, o.y0 - w.y1, w.y0 - o.y1});
+            if (dx < 14.f && dy < 14.f && w.x1 - w.x0 < 40.f) g = {std::min(g.x0, w.x0), std::min(g.y0, w.y0), std::max(g.x1, w.x1), std::max(g.y1, w.y1)};
+        }
+        o = g;
+    }
+    std::vector<PdfRule> bars;  // thin ones too, which the drawn shapes leave out
+    for (const auto& f : pg.fills) if (f.box && f.rgb != 0xFFFFFF && f.x1 - f.x0 > 1.f && f.y1 - f.y0 > 0.5f) bars.push_back({f.x0, f.y0, f.x1, f.y1});
+    for (const auto& r : find_bar_charts(bars.size() > pg.boxes.size() ? bars : pg.boxes, words, W, H, true)) {
         const bool known = std::any_of(out.begin(), out.end(), [&](const PdfRule& o) { return std::min(o.x1, r.x1) - std::max(o.x0, r.x0) > 0.5f * (r.x1 - r.x0) && std::min(o.y1, r.y1) - std::max(o.y0, r.y0) > 0.5f * (r.y1 - r.y0); });
         if (!known) out.push_back(r);
     }
