@@ -341,6 +341,11 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
     }
     float leaf_y = -1e9f;  // last header line: its phrases belong to single columns
     for (const auto& l : lines) if (l.cy() < head_y) leaf_y = std::max(leaf_y, l.cy());
+    const bool counting = std::any_of(lines.begin(), lines.end(), [&](const Line& l) {
+        std::vector<std::string> t;
+        for (const auto& s : l.segs) { t.emplace_back(); for (int w : s.w) append_text(t.back(), words[static_cast<size_t>(w)].text); }
+        return counts_up(t);
+    });
     auto stream_cuts = [&](float a, float b, bool strict) {
         std::vector<const Line*> use;
         size_t body = 0;
@@ -372,7 +377,8 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
                 for (int i = i0; i <= i1; ++i) ++cov[static_cast<size_t>(i)];
             }
         const int n = static_cast<int>(use.size());
-        const int thr = n < 8 ? 0 : std::max(1, n * 13 / 100);
+        // In a triangle the last columns have one or two entries; there every row counts.
+        const int thr = n < 8 || counting ? 0 : std::max(1, n * 13 / 100);
         const float gmin = strict ? (n >= 4 ? 0.6f * h : 1.0f * h) : (n >= 4 ? 0.42f * h : 0.75f * h);
         int i = 0;
         while (i < nb && cov[static_cast<size_t>(i)] <= thr) ++i;
@@ -1394,6 +1400,30 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             if ((un != nc && un + 1 != nc) || u.block.table_rows.size() <= t.block.table_rows.size()) break;
             t = std::move(u);
         }
+    // Rules may enclose the headings only: rows of numbers that follow at the same pitch belong to the table.
+    for (auto& t : out) {
+        std::vector<int> ids;
+        for (size_t k = 0; k < words.size(); ++k) {
+            const auto& w = words[k];
+            const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
+            if (cx > t.x0 - 2 && cx < t.x1 + 2 && cy > t.y1) ids.push_back(static_cast<int>(k));
+        }
+        float y = t.y1;
+        size_t rows = 0;
+        for (const auto& l : text_lines(words, ids, h)) {
+            size_t nums = 0;
+            for (const auto& g : l.segs) nums += numeric(words[static_cast<size_t>(g.w.back())].text);
+            if (l.y0 - y > 1.7f * h || l.segs.size() < 2 || nums * 10 < l.segs.size() * 7 || l.segs.front().x0 > t.x0 + 0.3f * (t.x1 - t.x0)) break;
+            if (std::any_of(out.begin(), out.end(), [&](const BuiltTable& o) { return &o != &t && l.cy() > o.y0 && l.cy() < o.y1 && t.x0 < o.x1 && t.x1 > o.x0; })) break;
+            y = l.y1, ++rows;
+        }
+        size_t nc = 0, un = 0;
+        for (const auto& r : t.block.table_rows) nc = std::max(nc, r.size());
+        BuiltTable u;
+        if (rows < 3 || nc < 3 || !build_table_region(words, rules, t.x0, t.y0, t.x1, y + 0.5f, u)) continue;
+        for (const auto& r : u.block.table_rows) un = std::max(un, r.size());
+        if (un + 2 >= nc && u.block.table_rows.size() * 10 >= (t.block.table_rows.size() + rows) * 8) t = std::move(u);  // more rows show the columns better
+    }
     // Totals often stand below the last rule.
     for (auto& t : out)
         for (int step = 0; step < 4; ++step) {
