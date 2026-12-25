@@ -86,7 +86,18 @@ def damage(a, r):
     return y
 
 
-def draw(t, ft, bold):
+def draw(t, ft, bold, track=0.0):
+    """`track`: extra space after every letter, in font sizes. Letter-spaced type otherwise reads as single letters."""
+    if track:
+        at, x = [], 0.0
+        for a, b in zip(t, t[1:] + " "):
+            at.append(x)
+            x += ft.getlength(a + b) - ft.getlength(b) + track * ft.size  # keeps the kerning
+        _, y0, _, y1 = ft.getbbox(t)
+        im = Image.new("L", (int(x) + 40, y1 - y0 + 24), 255)
+        d = ImageDraw.Draw(im)
+        for a, u in zip(t, at): d.text((14 + u, 12 - y0), a, font=ft, fill=0, stroke_width=bold)
+        return np.asarray(im)
     x0, y0, x1, y1 = ft.getbbox(t)
     im = Image.new("L", (x1 - x0 + 24, y1 - y0 + 24), 255)
     ImageDraw.Draw(im).text((12 - x0, 12 - y0), t, font=ft, fill=0, stroke_width=bold)

@@ -17,12 +17,13 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from prepare_print_lines import H, MAX_W, damage, draw, fonts, made_up
 
 LANGS = "de fr es it pt nl pl cs sk hu ro tr hr sl sv da no fi".split()
+TRACK = 0.0  # share of letter-spaced lines
 TXT = FNT = OK = None
 
 
 def init(*a):
-    global TXT, FNT, OK
-    TXT, FNT, OK = a
+    global TXT, FNT, OK, TRACK
+    TXT, FNT, OK, TRACK = a
     cv2.setNumThreads(1)
 
 
@@ -57,7 +58,7 @@ def phrase(pr):
         t = signs(pr)
         return t if pr.random() < 0.5 else f"{' '.join(pr.choice(TXT['en']).split()[:pr.randint(1, 6)])} {t}"
     if q < 0.20: return made_up(pr)
-    p = pr.choice(TXT[pr.choice(LANGS)])
+    p = pr.choice(TXT["books"] if "books" in TXT and pr.random() < 0.5 else TXT[pr.choice([l for l in TXT if l not in ("en", "books")])])
     n = pr.choice([1, 2, 3, 5, 7, 9, 11, 13])
     at = [i for i, w in enumerate(p) if not w.isascii()] if pr.random() < 0.5 else []
     i = max(0, pr.choice(at) - pr.randint(0, n - 1)) if at else pr.randint(0, max(0, len(p) - n))
@@ -78,10 +79,14 @@ def batch(job):
             if {ord(c) for c in t} <= cm: fit = f; break
         if not fit: continue
         px = pr.uniform(8.5, 16) if pr.random() < 0.55 else pr.uniform(16, 38)
-        try: a = draw(t, ImageFont.truetype(fit, max(12, round(px * 2))), 1 if pr.random() < 0.06 else 0)
+        track = pr.choice([pr.uniform(-0.03, 0.05), pr.uniform(0.05, 0.16), pr.uniform(0.1, 0.3)]) if pr.random() < TRACK else 0.0
+        try: a = draw(t, ImageFont.truetype(fit, max(12, round(px * 2))), 1 if pr.random() < 0.06 else 0, track)
         except Exception: continue
         a = cv2.resize(a, (max(8, a.shape[1] // 2), max(8, a.shape[0] // 2)), interpolation=cv2.INTER_AREA)
         a = damage(a, r)
+        if TRACK and r.random() < 0.15:  # faint print
+            lo, hi = float(r.uniform(0.35, 0.7)), float(np.percentile(a, 95))
+            a = np.clip(hi - (hi - a.astype(np.float32)) * lo, 0, 255).astype(np.uint8)
         ys, xs = np.where(a < int(a.max()) * 0.62)
         if len(ys) < 8: continue
         m = r.integers(1, 6, 4)
@@ -114,6 +119,10 @@ def main():
     ap.add_argument("--out", required=True)
     ap.add_argument("--val", required=True)
     ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("--seed", type=int, default=5)
+    ap.add_argument("--track", type=float, default=0.0, help="share of letter-spaced lines; also adds faint print")
+    ap.add_argument("--more", default="", help="further Wikipedia languages, comma list")
+    ap.add_argument("--books", default="", help="parquet file with English books for half of the lines")
     ap.add_argument("--articles", type=int, default=700)
     ap.add_argument("--n-val", type=int, default=3000)
     a = ap.parse_args()
@@ -121,20 +130,27 @@ def main():
     langs, ok = [str(x) for x in k["langs"]], set(k["chars"])
     words = lambda docs: [p.split() for d in docs for p in re.split(r"\n+", d) if len(p) > 60]
     train, val = {}, {}
-    for l in LANGS:
+    for l in LANGS + [x for x in a.more.split(",") if x]:
         d = articles(l, a.articles)
         train[l], val[l] = words(x for i, x in enumerate(d) if i % 40), words(d[::40])
         print(l, len(d), "articles,", len(train[l]), "paragraphs", flush=True)
     en = ["see the terms of", "according to the rules in", "as defined under", "heat the oven to", "all rights reserved", "as set out in the provisions of", "a sample of about", "please check one"]
     train["en"] = val["en"] = en
+    if a.books:
+        import pyarrow.parquet as pq
+        f = pq.ParquetFile(a.books)
+        col = [c for c in f.schema_arrow.names if c.lower() == "text"][0]
+        b = [t for x in f.iter_batches(batch_size=8, columns=[col]) for t in x.column(0).to_pylist()][-400:]  # not the books of print_train
+        train["books"] = words(t[2000:-4000] for i, t in enumerate(b) if i % 20)
+        val["books"] = words(t[2000:-4000] for t in b[::20])
     fnt = []
     for kind, fs in fonts().items():
         for f in fs:
             try: fnt.append((f, frozenset(TTFont(f, lazy=True, fontNumber=0).getBestCmap() or {}), kind == "mono"))
             except Exception: pass
     print(len(fnt), "fonts,", sum(0x159 in c for _, c, _ in fnt), "with Czech letters", flush=True)
-    write(a.val, a.jobs, a.n_val, (val, fnt, ok), langs, 99)
-    write(a.out, a.jobs, a.n, (train, fnt, ok), langs, 5)
+    write(a.val, a.jobs, a.n_val, (val, fnt, ok, a.track), langs, 99)
+    write(a.out, a.jobs, a.n, (train, fnt, ok, a.track), langs, a.seed)
 
 
 if __name__ == "__main__":
