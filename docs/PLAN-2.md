@@ -250,3 +250,22 @@ checked on the other half; both halves gained alike (layout +6.1 and +3.7).
   `eval/parsebench_provider.py` now limits them. The server returns memory after each job, and long runs have a memory limit.
 - PDF pages are now read in one frame, the visible (cropped, rotated) page. Before, formulas and text could be shifted against each
   other on cropped pages, and text outside the visible page was included.
+
+## 11. Next: a small table-structure model (requested 25 December, starts after the handwriting round)
+
+Learn the grid of digital tables from word boxes instead of adding more hand-tuned rules.
+
+- **Input:** words from the parser (box, size, bold, is-number) and ruling lines. No image. **Output:** for neighbouring words, same cell,
+  same row or same column; plus heading, spans, and "not a table". Text is always copied, never generated.
+- **Size:** 0.3 to 1 million 1-bit weights, 50 to 150 KB. Scans could use it later, because OCR also gives words with boxes.
+- **Data:** public table sets, only after their licences and formats are checked, and tables generated from HTML with the hard cases that
+  the rules get wrong: wrapped headings, separate currency columns, missing rules, spanning headings.
+  100 of the 149 `complex_table_headers` pages of ParseBench-2 come from PubTabNet, so those papers must be left out of training.
+
+| Step | Work | Gate |
+|---|---|---|
+| 1 | Float model, digital tables only | Clearly better than the rules on olmOCR dev tables and the ParseBench tuning half, else stop |
+| 2 | 1-bit weights, C++ port, rules as the fallback when the model is unsure | Same scores as step 1 |
+| 3 | Confirm | ParseBench check half |
+
+The 100-unit Colab cap still holds. The main risk is that public tables are cleaner than real filings.
