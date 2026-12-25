@@ -707,6 +707,12 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
                 if (f[c] && acc[c] && numeric(cell_text(li, c))) overlap_num = true;
             }
             const std::string t0 = f[0] ? cell_text(li, 0) : "";
+            // "Fibres | 1600 fibres" below "Spectrographs | R~5000": a label of its own beside a value of its own.
+            if (!t0.empty() && (std::isupper(static_cast<unsigned char>(t0[0])) || t0[0] == '#') && acc[0])
+                for (size_t c = 1; c < nc; ++c) {
+                    const std::string x = f[c] && acc[c] ? cell_text(li, c) : "";
+                    overlap_num = overlap_num || (x.size() < 40 && std::any_of(x.begin(), x.begin() + static_cast<long>(std::min<size_t>(3, x.size())), [](unsigned char q) { return std::isdigit(q); }));
+                }
             const bool low0 = !t0.empty() && (std::islower(static_cast<unsigned char>(t0[0])) || t0[0] == '(' || t0[0] == '&');
             const bool tight = pitch[li - 1] <= 1.3f * pmin;
             // A label wrapped to two lines around its values: label / values / label.
