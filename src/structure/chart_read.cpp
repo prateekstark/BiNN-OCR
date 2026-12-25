@@ -816,6 +816,17 @@ std::vector<ReadChart> read_charts(const std::vector<ChartFill>& fills, const st
         if (keep) out.push_back(std::move(f));
     }
     upright.lines(lines, out);
+    // Shaded cells of a table look like bars, but a chart leaves few numbers inside of it unexplained.
+    std::erase_if(out, [&](const ReadChart& c) {
+        size_t left = 0;
+        std::vector<char> used(words.size(), 0);
+        for (int w : c.used) used[static_cast<size_t>(w)] = 1;
+        for (size_t w = 0; w < words.size(); ++w) {
+            const float cx = 0.5f * (words[w].x0 + words[w].x1), cy = 0.5f * (words[w].y0 + words[w].y1);
+            left += !used[w] && cx > c.x0 && cx < c.x1 && cy > c.y0 && cy < c.y1 && number(words[w].text);
+        }
+        return left >= 8 && left > (c.rows.size() - 1) * (c.rows[0].size() - 1);
+    });
     std::sort(out.begin(), out.end(), [](const ReadChart& a, const ReadChart& b) { return a.y0 != b.y0 ? a.y0 < b.y0 : a.x0 < b.x0; });
     return out;
 }

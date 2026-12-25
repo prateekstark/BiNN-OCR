@@ -93,6 +93,8 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--warm-start", default="", help="copy every tensor whose name and shape match, on a fresh start")
     ap.add_argument("--anchor", type=float, default=0, help="weight of a KL term to the readings of the warm start; plain training otherwise undoes its RL gains")
+    ap.add_argument("--freeze-bn", action="store_true", help="keep the BatchNorm statistics of the warm start, in training too, as the RL trainer does: batches of one "
+                    "source have other statistics than the average, and a model tuned with fixed ones loses its gains")
     ap.add_argument("--free", default="letters,latin", help="sources without the anchor (comma list of name parts): what the warm start cannot read yet")
     ap.add_argument("--amp", choices=["no", "fp16", "bf16"], default="no")
     ap.add_argument("--every", type=float, default=64e3, help="lines between validations")
@@ -188,6 +190,7 @@ def main():
 
     def set_bn():
         """BatchNorm statistics from 40 fixed training batches, as the exporter needs them."""
+        if a.freeze_bn: return
         bns = [m for m in net.modules() if isinstance(m, torch.nn.modules.batchnorm._BatchNorm)]
         old = [m.momentum for m in bns]
         net.train()
@@ -227,9 +230,15 @@ def main():
         with open(f"{a.ckpt}/val.jsonl", "a") as fv:
             fv.write(json.dumps(rec) + "\n")
         print("VAL", json.dumps({n: v for n, v in rec.items() if n != "by_lang"}), flush=True)
-        net.train()
+        train_mode()
 
-    net.train()
+    def train_mode():
+        net.train()
+        if a.freeze_bn:
+            for m in net.modules():
+                if isinstance(m, torch.nn.modules.batchnorm._BatchNorm): m.eval()
+
+    train_mode()
     bad = skipped = 0
     t0, s0, t_save, next_val = time.time(), step, time.time(), (seen // a.every + 1) * a.every
     for x, w, y, yl, lg, name, rng in prefetch(step):

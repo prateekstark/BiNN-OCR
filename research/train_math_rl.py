@@ -191,13 +191,16 @@ def main():
                         while int(subprocess.run(["nvidia-smi", "--query-gpu=temperature.gpu", "--format=csv,noheader"], capture_output=True, text=True).stdout.split()[0]) > a.max_temp: time.sleep(5)
                 if st % a.every == 0 or st == a.steps:
                     score, rec = validate()
-                    worse = [v for v in vals if rec[v] > first[v] + a.slack or rec[v + "_right"] < first[v + "_right"] - 2 * a.slack]
+                    # A share of right formulas is known only to about sqrt(p (1 - p) / n): smaller drops are noise.
+                    noise = {v: math.sqrt(first[v + "_right"] * (1 - first[v + "_right"]) / a.n_val) for v in vals}
+                    worse = [v for v in vals if rec[v] > first[v] * 1.03 + a.slack or rec[v + "_right"] < first[v + "_right"] - 1.2 * noise[v]]
                     if score < best and not worse:
                         best = score
                         torch.save(dict(k, best=score, rl_steps=st, net={i: v.cpu() for i, v in net.state_dict().items()}), f"{a.out}/best.pt.tmp")
                         os.replace(f"{a.out}/best.pt.tmp", f"{a.out}/best.pt")
                         log(st, score, rec, saved=True)
                     else: log(st, score, rec, worse=worse)
+                    if st == a.steps: torch.save(dict(k, best=score, rl_steps=st, net={i: v.cpu() for i, v in net.state_dict().items()}), f"{a.out}/last.pt")
         for v in q: v.cancel()
 
 

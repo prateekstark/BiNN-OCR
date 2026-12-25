@@ -11,7 +11,7 @@ namespace binnocr {
 struct PdfGlyph {
     float x = 0, base = 0, adv = 0, size = 0;  // origin, baseline (y down), advance, font size in points
     int font = 0;
-    float dir_y = 0;      // vertical part of the writing direction, non-zero for rotated text
+    float dir_x = 1, dir_y = 0;      // writing direction; (1, 0) for upright text
     int flags = 0;        // 1 = invisible (OCR layer), 2 = character corrected from the glyph name
     std::string name;     // PostScript glyph name, empty if unknown
     uint32_t uni = 0;     // first Unicode codepoint, 0 if unknown

@@ -1162,11 +1162,19 @@ void correct_pi_fonts(std::vector<GlyphPage>& pages) {
         {"H11006", 0xB1}, {"H11007", 0x2213}, {"H11008", 0x2248}, {"H11011", 0x223C}, {"H11021", '<'}, {"H11022", '>'}, {"H11032", 0x2032}, {"H11349", 0x2264}, {"H11350", 0x2265},
         {"H9004", 0x394}, {"H9251", 0x3B1}, {"H9252", 0x3B2}, {"H9253", 0x3B3}, {"H9254", 0x3B4}, {"H9255", 0x3B5}, {"H9257", 0x3B7}, {"H9258", 0x3B8}, {"H9260", 0x3BA}, {"H9261", 0x3BB},
         {"H9262", 0x3BC}, {"H9263", 0x3BD}, {"H9266", 0x3C0}, {"H9267", 0x3C1}, {"H9268", 0x3C3}, {"H9270", 0x3C4}, {"H9272", 0x3C6}, {"H9273", 0x3C7}, {"H9274", 0x3C8}, {"H9275", 0x3C9}};
+    // Picture fonts without a Unicode table: check marks, boxes and dots come out as letters.
+    static const std::unordered_map<uint32_t, uint32_t> kZapf = {{'3', 0x2713}, {'4', 0x2714}, {'5', 0x2715}, {'6', 0x2716}, {'7', 0x2717}, {'8', 0x2718}, {'l', 0x25CF}, {'n', 0x25A0}, {'o', 0x274F}, {'q', 0x2751}, {'s', 0x25B2}, {'t', 0x25BC}, {'u', 0x25C6}},
+        kWing = {{'l', 0x25CF}, {'n', 0x25A0}, {'o', 0x25A1}, {'q', 0x2751}, {'u', 0x25C6}, {0xA1, 0x25CB}, {0xA8, 0x25FB}, {0xFB, 0x2717}, {0xFC, 0x2713}, {0xFD, 0x2612}, {0xFE, 0x2611}},
+        kWing2 = {{'O', 0x2717}, {'P', 0x2713}, {'Q', 0x2612}, {'R', 0x2611}, {'S', 0x2612}, {'T', 0x2612}, {0xA3, 0x2610}}, kWeb = {{'a', 0x2714}, {'c', 0x2610}, {'g', 0x25A0}, {'n', 0x25CF}, {'r', 0x2716}};
     for (auto& pg : pages) {
         std::vector<char> small;
+        std::vector<const std::unordered_map<uint32_t, uint32_t>*> pictures;
         for (std::string f : pg.fonts) {
             if (f.size() > 7 && f[6] == '+') f.erase(0, 7);
             const bool sc = f.size() > 4 && (f.ends_with("SC") || f.find("SC-") != std::string::npos || f.find("-SC") != std::string::npos || f.find("SmallCap") != std::string::npos || f.find("Smallcap") != std::string::npos);
+            std::string low;
+            for (char c : f) if (c != ' ' && c != '-') low += static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            pictures.push_back(low.find("wingdings2") != std::string::npos ? &kWing2 : low.find("wingdings3") != std::string::npos ? nullptr : low.find("wingdings") != std::string::npos ? &kWing : low.find("webdings") != std::string::npos ? &kWeb : low.find("dingbats") != std::string::npos ? &kZapf : nullptr);
             small.push_back(sc && f.find("NotoS") == std::string::npos && f.find("Hans") == std::string::npos);  // "SC" also stands for Simplified Chinese
         }
         // A font whose only glyph is "six", used several times, holds the plus-minus sign.
@@ -1174,6 +1182,13 @@ void correct_pi_fonts(std::vector<GlyphPage>& pages) {
         for (const auto& g : pg.glyphs) { auto& n = six[g.font]; ++n.first; n.second += g.uni == '6'; }
         for (auto& g : pg.glyphs) {
             uint32_t to = 0;
+            if (const auto* pic = static_cast<size_t>(g.font) < pictures.size() ? pictures[static_cast<size_t>(g.font)] : nullptr) {
+                const uint32_t c = g.uni >= 0xF000 && g.uni <= 0xF0FF ? g.uni - 0xF000 : g.uni;
+                if (const auto it = pic->find(c); it != pic->end() && (c != g.uni || c < 0x100)) {
+                    g.uni = it->second, g.text = utf8(it->second), g.flags |= 2;
+                    continue;
+                }
+            }
             // Small-capital fonts draw capitals but call them by the small letters.
             if (static_cast<size_t>(g.font) < small.size() && small[static_cast<size_t>(g.font)] && g.text.size() <= 2 && ((g.uni >= 'a' && g.uni <= 'z') || (g.uni >= 0xE0 && g.uni <= 0xFE && g.uni != 0xF7))) to = g.uni - 32;
             else if (const auto it = kPi.find(g.name); it != kPi.end()) to = it->second;
@@ -1238,7 +1253,7 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& d) {
             g.adv = std::strtof(f[3].c_str(), nullptr); g.size = std::strtof(f[4].c_str(), nullptr);
             g.font = std::atoi(f[5].c_str());
             const float dx = std::strtof(f[6].c_str(), nullptr);
-            g.dir_y = std::strtof(f[7].c_str(), nullptr);
+            g.dir_x = dx, g.dir_y = std::strtof(f[7].c_str(), nullptr);
             g.flags = std::atoi(f[8].c_str());
             if (f[9] != "-") g.name = f[9];
             if (f[10] != "-") {
@@ -1768,12 +1783,13 @@ void rotate_sideways_pages(std::string& xml, std::vector<GlyphPage>& pages) {
         pos = pe;
         // The upright text of a scan is its hidden OCR layer; a visible sideways line on it is a margin stamp.
         if (pg.rotated.size() < 40 || pg.rotated.size() < 2 * (pg.glyphs.size() + pg.hidden)) continue;
-        size_t up = 0, down = 0;
-        for (const auto& g : pg.rotated) { up += g.dir_y < -0.9f; down += g.dir_y > 0.9f; }
+        size_t up = 0, down = 0, over = 0;  // over: the page lies upside down
+        for (const auto& g : pg.rotated) { up += g.dir_y < -0.9f; down += g.dir_y > 0.9f; over += g.dir_x < -0.9f; }
         const bool ccw = up > down;  // text runs upwards
-        if (std::max(up, down) * 10 < pg.rotated.size() * 8) continue;
+        const bool half = over > std::max(up, down);
+        if (std::max({up, down, over}) * 10 < pg.rotated.size() * 8) continue;
         const float W = pg.width, HH = pg.height;
-        auto map = [&](float x0, float y0, float x1, float y1) { return ccw ? PdfRule{HH - y1, x0, HH - y0, x1} : PdfRule{y0, W - x1, y1, W - x0}; };
+        auto map = [&](float x0, float y0, float x1, float y1) { return half ? PdfRule{W - x1, HH - y1, W - x0, HH - y0} : ccw ? PdfRule{HH - y1, x0, HH - y0, x1} : PdfRule{y0, W - x1, y1, W - x0}; };
         std::string body;
         size_t cur = ps;
         while (cur < pe) {
@@ -1783,7 +1799,7 @@ void rotate_sideways_pages(std::string& xml, std::vector<GlyphPage>& pages) {
             body.append(xml, cur, a - cur);
             const std::string tag = xml.substr(a, b - a + 1);
             const size_t sp = tag.find(' ');
-            if (tag.rfind("<page ", 0) == 0) body += "<page width=\"" + std::to_string(HH) + "\" height=\"" + std::to_string(W) + "\">";
+            if (tag.rfind("<page ", 0) == 0) body += "<page width=\"" + std::to_string(half ? W : HH) + "\" height=\"" + std::to_string(half ? HH : W) + "\">";
             else if (sp != std::string::npos && tag.find("xMin=\"") != std::string::npos) {
                 const PdfRule r = map(xml_attr(tag, 0, tag.size(), "xMin"), xml_attr(tag, 0, tag.size(), "yMin"), xml_attr(tag, 0, tag.size(), "xMax"), xml_attr(tag, 0, tag.size(), "yMax"));
                 char buf[160];
@@ -1796,12 +1812,16 @@ void rotate_sideways_pages(std::string& xml, std::vector<GlyphPage>& pages) {
         pos = ps + body.size();
         for (auto& r : pg.rules) r = map(r.x0, r.y0, r.x1, r.y1);
         for (auto& r : pg.images) r = map(r.x0, r.y0, r.x1, r.y1);
+        for (auto* v : {&pg.shapes, &pg.boxes}) for (auto& r : *v) r = map(r.x0, r.y0, r.x1, r.y1);
+        for (auto& f : pg.fills) { const PdfRule r = map(f.x0, f.y0, f.x1, f.y1); f.x0 = r.x0, f.y0 = r.y0, f.x1 = r.x1, f.y1 = r.y1; }
+        for (auto& l : pg.lines) for (auto& [x, y] : l.p) { const PdfRule r = map(x, y, x, y); x = r.x0, y = r.y0; }
         for (auto& g : pg.rotated) {
+            g.dir_x = 1, g.dir_y = 0;
             const float x = g.x, y = g.base;
-            g.x = ccw ? HH - y : y;
-            g.base = ccw ? x : W - x;
+            g.x = half ? W - x : ccw ? HH - y : y;
+            g.base = half ? HH - y : ccw ? x : W - x;
         }
-        std::swap(pg.width, pg.height);
+        if (!half) std::swap(pg.width, pg.height);
         pg.glyphs = std::move(pg.rotated);
         pg.rotated.clear();
     }
