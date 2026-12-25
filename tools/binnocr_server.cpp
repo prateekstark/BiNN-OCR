@@ -44,6 +44,7 @@
 #include "structure/reading_order.h"
 #include "structure/table_detect.h"
 #include "vision/line_detect.h"
+#include "vision/orient.h"
 #include "vision/formula_find.h"
 #include "vision/math_rec.h"
 #include "vision/page_net.h"
@@ -631,27 +632,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
 
         // Helper: process one page image (auto-rotate 90/270 -> deskew -> detect -> recognize). If line_workers > 1, parallelize lines!
         auto process_page_image = [&](int pi, GrayImage& img, int line_workers) {
-            if (is_page_rotated_90(img)) {
-                // Score 90 deg CCW vs 90 deg CW using top-3 detected lines' recognizer confidence (<30 ms)
-                auto score_rot = [&](const GrayImage& cand) -> float {
-                    auto cboxes = detect_text_lines(cand, pi, "rot");
-                    if (cboxes.empty()) return -1.f;
-                    std::sort(cboxes.begin(), cboxes.end(), [](const LineBox& a, const LineBox& b) {
-                        return (a.x1 - a.x0) > (b.x1 - b.x0);
-                    });
-                    float sum_c = 0.f;
-                    int k = std::min<int>(3, static_cast<int>(cboxes.size()));
-                    for (int i = 0; i < k; ++i) {
-                        GrayImage cr = crop_line(cand, cboxes[i], 3);
-                        RecResult rr = rec->recognize(cr.px.data(), cr.w, cr.h);
-                        sum_c += rr.confidence * std::min<float>(1.f, static_cast<float>(rr.text.size()) / 12.f);
-                    }
-                    return sum_c / std::max(1, k);
-                };
-                GrayImage ccw = rotate_90(img, false);
-                GrayImage cw  = rotate_90(img, true);
-                img = (score_rot(ccw) >= score_rot(cw)) ? std::move(ccw) : std::move(cw);
-            }
+            orient_page(img, *rec);
             deskew_image(img, line_workers);
             auto boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
             // Readings by exact crop geometry: the recognizer is deterministic, so a line is never read twice.

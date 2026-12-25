@@ -45,6 +45,9 @@ private:
     std::unique_ptr<Impl> impl_;
 };
 
+// The 32-px-tall gray line that recognize() feeds to the network (row-major, width = size / 32).
+std::vector<uint8_t> line_input(const uint8_t* gray, int w, int h);
+
 // Share of the words of three or more Latin letters that are in the English lexicon; 1 when there are fewer than four.
 float english_ratio(const std::string& text);
 

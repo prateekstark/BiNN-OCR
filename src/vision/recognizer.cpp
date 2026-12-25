@@ -644,6 +644,11 @@ std::vector<uint8_t> resize_to_32(const uint8_t* src, int w, int h, int& nw) {
 
 }  // namespace
 
+std::vector<uint8_t> line_input(const uint8_t* gray, int w, int h) {
+    int nw = 0;
+    return resize_to_32(gray, w, h, nw);
+}
+
 bool char_allowed_for_lang(char32_t cp, const std::string& lang);
 
 struct Recognizer::Impl {
