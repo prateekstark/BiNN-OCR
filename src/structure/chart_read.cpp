@@ -66,7 +66,15 @@ struct Axis { double a = 0, b = 0; double step = 0; std::string pre, post; int d
 
 class Reader {
 public:
-    Reader(const std::vector<ChartFill>& f, const std::vector<TWord>& w, bool flat) : words_(w), flat_(flat) {
+    Reader(const std::vector<ChartFill>& f, const std::vector<ChartLine>& lines, const std::vector<TWord>& w, bool flat) : words_(w), flat_(flat) {
+        // Grid lines and tick marks: level strokes, also when drawn as thin boxes.
+        auto level = [&](const Box& b) { if (b.y1 - b.y0 < 1.3f && b.x1 - b.x0 > 1.8f && b.x1 - b.x0 > 3 * (b.y1 - b.y0)) grid_.push_back({b.x0, b.cy(), b.x1, b.cy()}); };
+        for (const auto& l : lines) {
+            if (l.p.size() > 40) continue;
+            for (size_t k = 1; k < l.p.size(); ++k)
+                level(turn({std::min(l.p[k - 1].first, l.p[k].first), std::min(l.p[k - 1].second, l.p[k].second), std::max(l.p[k - 1].first, l.p[k].first), std::max(l.p[k - 1].second, l.p[k].second)}));
+        }
+        for (const auto& q : f) if (q.box) level(turn({q.x0, q.y0, q.x1, q.y1}));
         for (const auto& q : w) box_.push_back(turn({q.x0, q.y0, q.x1, q.y1}));
         for (const auto& q : w) num_.push_back(number(q.text));
         for (const auto& q : f) fills_.push_back({turn({q.x0, q.y0, q.x1, q.y1}), q.rgb, q.box});
@@ -113,6 +121,8 @@ private:
     std::vector<std::optional<Number>> num_;
     std::vector<Fill> fills_;
     float base_ = 0;
+    std::vector<Box> grid_;
+    std::vector<std::pair<float, std::string>> labels_;  // categories of earlier panels
     std::vector<Axis> known_;  // axes of earlier panels, for panels that share one
 
     Box turn(const Box& b) const { return flat_ ? Box{b.y0, -b.x1, b.y1, -b.x0} : b; }
@@ -214,10 +224,36 @@ private:
                 }
             }
         }
-        if (best.ok) { known_.push_back(best); return best; }
+        if (best.ok) { snap(best, left, right); known_.push_back(best); return best; }
         if (only) return best;
         for (const auto& k : known_) if (k.y0 < lo + 0.3f * (hi - lo) + 10 && k.y1 > base_ - 12) { best = k; best.words.clear(); }
         return best;
+    }
+
+    // Labels are rarely centred exactly on their grid lines: use the lines where they stand at a constant distance.
+    void snap(Axis& a, float left, float right) const {
+        const float dy = (a.y1 - a.y0) / static_cast<float>(a.words.size() - 1);
+        std::vector<std::vector<float>> near(a.words.size());
+        std::vector<float> all;
+        for (size_t k = 0; k < a.words.size(); ++k) {
+            const Box& w = box_[static_cast<size_t>(a.words[k])];
+            for (const auto& g : grid_) {
+                const float d = g.y0 - w.cy();
+                if (std::abs(d) > 0.45f * dy || g.x1 < std::min(left, w.x0) - 12 || g.x0 > std::max(right, w.x1) + 12) continue;
+                near[k].push_back(d);
+                all.push_back(d);
+            }
+        }
+        float best = 0;
+        size_t n = 0;
+        for (float d : all) {
+            size_t c = 0;
+            for (const auto& q : near) c += std::any_of(q.begin(), q.end(), [&](float e) { return std::abs(e - d) < 0.35f; });
+            if (c > n || (c == n && std::abs(d) < std::abs(best))) n = c, best = d;
+        }
+        if (n * 10 < a.words.size() * 6 || n < 2) return;
+        a.a -= a.b * best;
+        a.y0 += best, a.y1 += best;
     }
 
     Axis fit(const std::vector<int>& all) const {
@@ -285,18 +321,32 @@ private:
             taken.insert(h.w);
             got.push_back({h.s, h.w});
         }
-        // Real values grow with the bars.
-        std::vector<float> r;
-        for (const auto& [s, w] : got) if (s->b.y1 - s->b.y0 > 4 && std::abs(*s->value) > 0) r.push_back(static_cast<float>(std::abs(*s->value)) / (s->b.y1 - s->b.y0));
-        const float typ = mid(r);
-        size_t good = 0;
-        for (float q : r) good += std::abs(q - typ) < 0.15f * typ + 1e-9f;
+        // Real values grow with the bars: in proportion, or in a line when the axis does not start at zero.
+        std::vector<std::pair<double, double>> lv;  // length, value
+        for (const auto& [s, w] : got) if (s->b.y1 - s->b.y0 > 4 && std::abs(*s->value) > 0) lv.push_back({s->b.y1 - s->b.y0, std::abs(*s->value)});
         size_t segs = 0;
         for (const auto& col : c) segs += col.segs.size();
-        const bool fits = r.size() >= 2 && good * 10 >= r.size() * 7;
+        std::vector<float> r;
+        for (const auto& [l, v] : lv) r.push_back(static_cast<float>(v / l));
+        double slope = mid(r), offset = 0;
+        auto count = [&](double b, double a) { size_t n = 0; for (const auto& [l, v] : lv) n += std::abs(a + b * l - v) < 0.12 * std::abs(v) + 1e-9; return n; };
+        size_t good = count(slope, 0);
+        double spread = 0;
+        if (good * 10 < lv.size() * 7 && lv.size() >= 3) {
+            double sl = 0, sv = 0, sll = 0, slv = 0, svv = 0;
+            const double n = static_cast<double>(lv.size());
+            for (const auto& [l, v] : lv) sl += l, sv += v, sll += l * l, slv += l * v, svv += v * v;
+            const double dl = n * sll - sl * sl, dv = n * svv - sv * sv, cov = n * slv - sl * sv;
+            if (dl > 0 && dv > 0 && cov > 0) {
+                const double rho = cov / std::sqrt(dl * dv);
+                if (rho > 0.97) slope = cov / dl, offset = (sv - slope * sl) / n, good = lv.size();
+                else if (rho > 0.75 && got.size() * 10 >= segs * 9) good = lv.size(), spread = 1e9;  // not drawn to scale, but every bar has its number
+            }
+        }
+        const bool fits = lv.size() >= 2 && good * 10 >= lv.size() * 7;
         for (const auto& [s, w] : got) {
-            const float len = s->b.y1 - s->b.y0;
-            if (!fits || (std::abs(static_cast<float>(std::abs(*s->value)) - typ * len) > 0.25f * typ * len + 2.5f * typ)) { s->printed = false; s->value.reset(); continue; }
+            const double len = s->b.y1 - s->b.y0, want = offset + slope * len;
+            if (!fits || std::abs(std::abs(*s->value) - want) > 0.25 * std::abs(want) + 2.5 * slope + spread) { s->printed = false; s->value.reset(); continue; }
             const auto& q = *num_[static_cast<size_t>(w)];
             used.push_back(w);
             if (!q.pre.empty()) pre = q.pre;
@@ -309,7 +359,7 @@ private:
         for (auto& col : c) for (auto& s : col.segs) n += s.printed;
         if (n * 2 >= segs)
             for (auto& col : c)
-                for (auto& s : col.segs) if (!s.printed) s.value = (s.b.y1 > base_ + 0.8f && s.b.y0 >= base_ - 0.8f ? -1.0 : 1.0) * typ * (s.b.y1 - s.b.y0);
+                for (auto& s : col.segs) if (!s.printed) s.value = (s.b.y1 > base_ + 0.8f && s.b.y0 >= base_ - 0.8f ? -1.0 : 1.0) * (offset + slope * (s.b.y1 - s.b.y0));
         return n * 2 >= segs ? n : 0;
     }
 
@@ -355,7 +405,7 @@ private:
             // A pixel is about a two-hundredth of a tick: more digits than that say nothing.
             decimals = std::clamp(static_cast<int>(std::ceil(-std::log10(ax.step * 0.02))), 0, 6);
             const double zero = ax.a + ax.b * base_;
-            const double from = std::abs(zero) < 0.12 * ax.step ? zero : 0.0;  // small offset between the label and its grid line
+            const double from = std::abs(zero) < 0.2 * ax.step ? zero : 0.0;  // small offset between the label and its grid line
             for (auto& q : c)
                 for (auto& s : q.segs) {
                     if (q.segs.size() == 1) s.value = s.b.y1 > base_ + 0.8f && s.b.y0 >= base_ - 0.8f ? ax.a + ax.b * s.b.y1 - from : ax.a + ax.b * s.b.y0 - from;
@@ -379,10 +429,19 @@ private:
             }
             size_t widest = 0;
             for (const auto& g : groups) widest = std::max(widest, g.size());
-            size_t rare = c.size();
-            for (const auto& [q, n] : colours) rare = std::min(rare, n);
-            // One highlighted bar does not make a second series.
-            if (widest < 2 || groups.size() < 2 || rare * 4 < groups.size()) groups.clear();
+            size_t main = 0;
+            for (const auto& [q, n] : colours) main += n * 4 >= groups.size();
+            // One highlighted bar does not make a second series, and a highlighted group keeps the series of the others.
+            if (widest < 2 || groups.size() < 2 || main < 2) groups.clear();
+            else if (main < colours.size()) {
+                std::vector<uint32_t> usual;
+                for (const auto& g : groups) {
+                    bool all = g.size() == main;
+                    for (size_t k : g) all = all && colours[c[k].segs[0].rgb] * 4 >= groups.size();
+                    if (all) { for (size_t k : g) usual.push_back(c[k].segs[0].rgb); break; }
+                }
+                if (!usual.empty()) for (const auto& g : groups) if (g.size() == main) for (size_t k = 0; k < main; ++k) if (colours[c[g[k]].segs[0].rgb] * 4 < groups.size()) c[g[k]].segs[0].rgb = usual[k];
+            }
         }
         const bool multi = !groups.empty();
         if (!multi) for (size_t k = 0; k < c.size(); ++k) groups.push_back({k});
@@ -434,10 +493,19 @@ private:
         std::vector<std::string> names(groups.size());
         size_t have = 0;
         for (size_t k = 0; k < cat.size(); ++k) names[k] = label(cat[k]), have += !names[k].empty();
+        if (have * 10 < groups.size() * 7 || have < 2) {  // panels in a row share the labels of the first one
+            have = 0;
+            for (size_t k = 0; k < names.size(); ++k) {
+                cat[k].clear(), names[k].clear();
+                for (const auto& [x, s] : labels_) if (std::abs(x - at[k]) < 0.25f * slot + 0.5f) { names[k] = s, ++have; break; }
+            }
+        } else for (size_t k = 0; k < names.size(); ++k) if (!names[k].empty()) labels_.push_back({at[k], names[k]});
         if (have * 10 < groups.size() * 7 || have < 2) return std::nullopt;
 
         // --- legend
-        std::vector<std::string> series(std::max<size_t>(1, order.size()));
+        const bool single = order.empty();
+        if (single) order.push_back(std::max_element(colours.begin(), colours.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first);
+        std::vector<std::string> series(order.size());
         if (!order.empty()) {
             for (size_t k = 0; k < order.size(); ++k) {
                 float best = 1e9f;
@@ -469,7 +537,7 @@ private:
             row[0] = names[g];
             for (size_t k : groups[g])
                 for (const auto& s : c[k].segs) {
-                    const size_t at_col = order.empty() ? 0 : static_cast<size_t>(std::find(order.begin(), order.end(), s.rgb) - order.begin());
+                    const size_t at_col = single ? 0 : static_cast<size_t>(std::find(order.begin(), order.end(), s.rgb) - order.begin());
                     if (s.value) row[1 + at_col] = print(*s.value, decimals, pre, post);
                 }
             out.rows.push_back(std::move(row));
@@ -624,7 +692,10 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
                     v[k] = y > 1e8f ? "" : print(r.a + r.b * y, dec, r.pre, r.post);
                 }
             }
+            float flo = 1e9f, fhi = -1e9f;
+            for (float x : host->at) if (const float y = height_at(l, x, host->slot); y < 1e8f) flo = std::min(flo, y), fhi = std::max(fhi, y);
             std::string s = name_of(l, {left, host->y0, right, host->base}, host->used);
+            if (s.empty() && fhi - flo < 0.8f) continue;  // a grid line or a frame
             host->used.insert(host->used.end(), lab.begin(), lab.end());
             host->rows[0].push_back(s.empty() ? "Line" : s);
             for (size_t k = 0; k < v.size(); ++k) host->rows[k + 1].push_back(v[k]);
@@ -633,6 +704,8 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
         Axis a = axis(b.x0, b.x1, b.y0, b.y1, 200.f, -1);
         if (!a.ok) a = axis(b.x0, b.x1, b.y0, b.y1, 200.f, 1);
         const double tick = a.ok ? (a.y1 - a.y0) / static_cast<double>(std::max<size_t>(1, a.words.size() - 1)) : 0;
+        std::vector<int> unused;
+        if (b.y1 - b.y0 < 0.8f && name_of(l, b, unused).empty()) continue;
         if (a.ok && b.y0 > a.y0 - 1.2 * tick && b.y1 < a.y1 + 1.2 * tick) items.push_back({&l, a, b});
     }
     std::vector<char> done(items.size(), 0);
@@ -727,9 +800,9 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
 
 std::vector<ReadChart> read_charts(const std::vector<ChartFill>& fills, const std::vector<ChartLine>& lines, const std::vector<TWord>& words, float page_w, float page_h) {
     if (fills.size() > 20000 || lines.size() > 20000 || words.size() > 6000 || words.size() < 6) return {};
-    Reader upright(fills, words, false);
+    Reader upright(fills, lines, words, false);
     auto out = upright.run(page_h);
-    auto flat = Reader(fills, words, true).run(page_w);
+    auto flat = Reader(fills, lines, words, true).run(page_w);
     // The same boxes can look like a chart both ways: the one with more numbers in it is right.
     for (auto& f : flat) {
         bool keep = true;

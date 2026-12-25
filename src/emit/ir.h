@@ -46,6 +46,7 @@ struct DocBlock {
     std::vector<DocLine> lines;
     std::vector<std::vector<std::string>> table_rows;  // populated when role == "table"
     std::vector<std::vector<TableCell>> table_cells;   // optional: same table with spans and header rows
+    bool chart = false;                                // a table that was read from a chart: JSON reports it as a figure
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;              // region of a table rebuilt from words; else use the lines
 
     std::string joined_text() const {

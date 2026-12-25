@@ -756,7 +756,7 @@ std::string emit_json(const Document& whole) {
     for (size_t bi = 0; bi < doc.blocks.size(); ++bi) {
         const auto& b = doc.blocks[bi];
         os << "    {\n"
-           << "      \"role\": \"" << escape_json(b.role) << "\",\n"
+           << "      \"role\": \"" << (b.chart ? "figure" : escape_json(b.role)) << "\",\n"
            << "      \"page\": " << b.page_idx << ",\n"
            << (continued[bi] ? "      \"continued\": true,\n" : "")
            << "      \"text\": \"" << escape_json(styles_removed(b.joined_text())) << "\",\n";

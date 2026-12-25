@@ -37,6 +37,7 @@
 #include "core/parallel.h"
 #include "input/glyph_math.h"
 #include "input/text_style.h"
+#include "structure/chart_read.h"
 #include "structure/rule_table.h"
 #include "text/unicode.h"
 #include "vision/image_rules.h"
@@ -1446,6 +1447,35 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         std::erase_if(rest, inside);
                         std::erase_if(disp_math, inside);
                         for (auto& t : pic_tables) built.push_back(std::move(t));
+                        // Charts drawn as shapes become tables too; the words of their axes and legends go with them.
+                        if (!is_scanned_page(*gp) || gp->hidden < 20) {
+                            std::vector<ChartFill> fills;
+                            std::vector<ChartLine> strokes;
+                            for (const auto& q : gp->fills) fills.push_back({q.x0, q.y0, q.x1, q.y1, q.rgb, q.box});
+                            for (const auto& q : gp->lines) strokes.push_back({q.rgb, q.width, q.p});
+                            for (auto& c : read_charts(fills, strokes, twords, bp.width, bp.height)) {
+                                const float area = (c.x1 - c.x0) * (c.y1 - c.y0);
+                                std::erase_if(built, [&](const BuiltTable& t) {
+                                    const float in = std::max(0.f, std::min(t.x1, c.x1) - std::max(t.x0, c.x0)) * std::max(0.f, std::min(t.y1, c.y1) - std::max(t.y0, c.y0));
+                                    return !t.block.chart && in > 0.4f * std::min(area, (t.x1 - t.x0) * (t.y1 - t.y0));
+                                });
+                                std::vector<char> in_chart(twords.size(), 0);
+                                for (int w : c.used) in_chart[static_cast<size_t>(w)] = 1;
+                                std::erase_if(rest, [&](const DocLine& l) {
+                                    size_t n = 0, k = 0;
+                                    for (size_t w = 0; w < twords.size(); ++w) {
+                                        const float cx = 0.5f * (twords[w].x0 + twords[w].x1), cy = 0.5f * (twords[w].y0 + twords[w].y1);
+                                        if (cx > l.x0 - 1 && cx < l.x1 + 1 && cy > l.y0 - 1 && cy < l.y1 + 1) ++n, k += in_chart[w];
+                                    }
+                                    return n > 0 && k * 2 > n;
+                                });
+                                BuiltTable t;
+                                t.x0 = c.x0, t.y0 = c.y0, t.x1 = c.x1, t.y1 = c.y1;
+                                t.block.role = "table", t.block.chart = true;
+                                t.block.table_rows = std::move(c.rows);
+                                built.push_back(std::move(t));
+                            }
+                        }
                     }
                     auto split = extract_page_tables(rest, bp.page_idx);
                     if (gp)
@@ -1694,6 +1724,17 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         std::vector<DocBlock> figs;
                         std::vector<float> fy;
                         for (const auto& r : find_figures(*gp, wr)) {
+                            // A chart that was read is reported once, with the larger of the two regions.
+                            bool read = false;
+                            for (auto& b : pdoc.blocks) {
+                                if (!b.chart) continue;
+                                const float in = std::max(0.f, std::min(b.x1, r.x1) - std::max(b.x0, r.x0)) * std::max(0.f, std::min(b.y1, r.y1) - std::max(b.y0, r.y0));
+                                if (in < 0.5f * std::min((b.x1 - b.x0) * (b.y1 - b.y0), (r.x1 - r.x0) * (r.y1 - r.y0))) continue;
+                                read = true;
+                                b.x0 = std::min(b.x0, r.x0), b.y0 = std::min(b.y0, r.y0), b.x1 = std::max(b.x1, r.x1), b.y1 = std::max(b.y1, r.y1);
+                                break;
+                            }
+                            if (read) continue;
                             DocBlock b;
                             b.role = "figure", b.page_idx = bp.page_idx;
                             b.x0 = r.x0, b.y0 = r.y0, b.x1 = r.x1, b.y1 = r.y1;
@@ -1706,7 +1747,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     doc.page_sizes.emplace_back(bp.width, bp.height);
                     for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
                 }
-                for (auto& b : doc.blocks) if (b.role == "table") tidy_table(b);
+                for (auto& b : doc.blocks) if (b.role == "table" && !b.chart) tidy_table(b);
                 std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
                                    : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);
                 job->total_pages = doc.num_pages;
@@ -1793,7 +1834,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             if (!page_outs[pi].err.empty()) { fail(page_outs[pi].err); return; }
             append_image_page(pi, doc);
         }
-        for (auto& b : doc.blocks) if (b.role == "table") tidy_table(b);
+        for (auto& b : doc.blocks) if (b.role == "table" && !b.chart) tidy_table(b);
         std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
                            : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);
 
