@@ -12,6 +12,7 @@
 //   I <x0> <y0> <x1> <y1>      raster image
 //   V <x0> <y0> <x1> <y1> <k>  visible part of a drawn shape; k = c with curves, d with slanted lines, b filled box
 //   B <x0> <y0> <x1> <y1> <rrggbb> <k>  the same with its colour, for filled shapes of any size: bars and legends of charts
+//   L <rrggbb> <width> <x,y;x,y;...>  stroked line; curves are sampled
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -95,6 +96,7 @@ private:
             const int n = s->getNumPoints();
             if (n < 2) continue;
             shape(st, *s, stroked);
+            if (stroked && n <= 6000) line(st, *s, lw);
             if (n > 64) continue;
             double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9, px = 0, py = 0;
             bool curve = false;
@@ -135,6 +137,33 @@ private:
         }
         if (x1 - x0 < 1.0 || y1 - y0 < 1.0 || (!curve && !slant && (x1 - x0 < 3.0 || y1 - y0 < 3.0))) return;
         std::printf("V\t%.2f\t%.2f\t%.2f\t%.2f\t%c\n", x0, y0, x1, y1, curve ? 'c' : slant ? 'd' : 'b');
+    }
+
+    static void line(GfxState* st, const GfxSubpath& s, double lw) {
+        if (s.isClosed() && s.getNumPoints() <= 5) return;  // frames
+        GfxRGB c;
+        st->getStrokeRGB(&c);
+        std::printf("L\t%02x%02x%02x\t%.2f\t", colToByte(c.r), colToByte(c.g), colToByte(c.b), lw);
+        double px = 0, py = 0;
+        for (int k = 0; k < s.getNumPoints(); ++k) {
+            double x, y;
+            st->transform(s.getX(k), s.getY(k), &x, &y);
+            if (s.getCurve(k) && k + 2 < s.getNumPoints()) {  // two control points and the end point
+                double x2, y2, x3, y3;
+                st->transform(s.getX(k + 1), s.getY(k + 1), &x2, &y2);
+                st->transform(s.getX(k + 2), s.getY(k + 2), &x3, &y3);
+                for (int q = 1; q <= 4; ++q) {
+                    const double u = q / 4.0, v = 1 - u;
+                    std::printf(";%.2f,%.2f", v * v * v * px + 3 * v * v * u * x + 3 * v * u * u * x2 + u * u * u * x3, v * v * v * py + 3 * v * v * u * y + 3 * v * u * u * y2 + u * u * u * y3);
+                }
+                k += 2;
+                px = x3; py = y3;
+                continue;
+            }
+            std::printf(k ? ";%.2f,%.2f" : "%.2f,%.2f", x, y);
+            px = x; py = y;
+        }
+        std::printf("\n");
     }
 
     static void clip(GfxState* st, double& x0, double& y0, double& x1, double& y1) {

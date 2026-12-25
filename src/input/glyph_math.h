@@ -3,6 +3,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace binnocr {
@@ -19,6 +20,7 @@ struct PdfGlyph {
 
 struct PdfRule { float x0, y0, x1, y1; };
 struct PdfFill { float x0, y0, x1, y1; uint32_t rgb; bool box; };  // filled shape; box: an upright rectangle
+struct PdfLine { uint32_t rgb; float width; std::vector<std::pair<float, float>> p; };       // stroked line
 
 struct GlyphPage {
     int page_idx = 0;
@@ -30,6 +32,7 @@ struct GlyphPage {
     std::vector<PdfRule> images;
     std::vector<PdfRule> shapes, boxes;  // drawn shapes with curves or slanted lines; filled boxes
     std::vector<PdfFill> fills;  // every filled shape with its colour, in drawing order
+    std::vector<PdfLine> lines;
     std::vector<std::string> fonts;
 };
 
