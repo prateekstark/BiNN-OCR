@@ -1867,6 +1867,70 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
     return out;
 }
 
+// Bars: filled boxes of one thickness that start on a common line and differ in length. Shaded table cells do not differ.
+static std::vector<PdfRule> find_bar_charts(const std::vector<PdfRule>& boxes, const std::vector<PdfRule>& words, float W, float H) {
+    std::vector<PdfRule> out;
+    if (boxes.size() < 4 || boxes.size() > 4000) return out;
+    for (int upright = 0; upright < 2; ++upright) {
+        // thickness, length, common edge, position across
+        struct Bar { float t, len, edge, at; const PdfRule* r; };
+        std::vector<Bar> b;
+        for (const auto& r : boxes) {
+            const float w = r.x1 - r.x0, h = r.y1 - r.y0, t = upright ? w : h, len = upright ? h : w;
+            if (t < 2.f || t > 60.f || len < 1.f || len > 0.8f * (upright ? H : W)) continue;
+            b.push_back({t, len, upright ? r.y1 : r.x0, upright ? r.x0 : r.y0, &r});
+        }
+        std::sort(b.begin(), b.end(), [](const Bar& p, const Bar& q) { return p.edge != q.edge ? p.edge < q.edge : p.at < q.at; });
+        for (size_t i = 0; i < b.size();) {
+            size_t j = i + 1;
+            while (j < b.size() && b[j].edge - b[j - 1].edge < 0.4f) ++j;
+            std::vector<char> done(j - i, 0);
+            for (size_t k = i; k < j; ++k) {
+                if (done[k - i]) continue;
+                std::vector<const Bar*> g;
+                for (size_t m = k; m < j; ++m) if (!done[m - i] && std::abs(b[m].t - b[k].t) < 0.06f * b[k].t + 0.1f) g.push_back(&b[m]), done[m - i] = 1;
+                if (g.size() < 4) continue;
+                std::sort(g.begin(), g.end(), [](const Bar* p, const Bar* q) { return p->at < q->at; });
+                std::vector<float> len;
+                bool apart = true;
+                for (size_t m = 0; m < g.size(); ++m) {
+                    len.push_back(g[m]->len);
+                    apart = apart && (m == 0 || (g[m]->at - g[m - 1]->at > 0.98f * g[m]->t && g[m]->at - g[m - 1]->at < 12.f * g[m]->t));
+                }
+                std::sort(len.begin(), len.end());
+                size_t kinds = 1;
+                for (size_t m = 1; m < len.size(); ++m) kinds += len[m] - len[m - 1] > 0.8f;
+                if (!apart || kinds < 3 || len.back() < 1.5f * b[k].t || len.back() < 20.f) continue;
+                PdfRule r = *g[0]->r;
+                for (const Bar* q : g) r = {std::min(r.x0, q->r->x0), std::min(r.y0, q->r->y0), std::max(r.x1, q->r->x1), std::max(r.y1, q->r->y1)};
+                out.push_back(r);
+            }
+            i = j;
+        }
+    }
+    for (bool again = true; again;) {  // several series of one chart
+        again = false;
+        for (size_t i = 0; i < out.size(); ++i)
+            for (size_t j = i + 1; j < out.size();) {
+                PdfRule &a = out[i], &c = out[j];
+                if (c.x0 > a.x1 + 3 || a.x0 > c.x1 + 3 || c.y0 > a.y1 + 3 || a.y0 > c.y1 + 3) { ++j; continue; }
+                a = {std::min(a.x0, c.x0), std::min(a.y0, c.y0), std::max(a.x1, c.x1), std::max(a.y1, c.y1)};
+                c = out.back(), out.pop_back();
+                again = true;
+            }
+    }
+    // Axis labels and values stand right next to the bars.
+    for (auto& r : out) {
+        PdfRule g = r;
+        for (const auto& w : words) {
+            const float dx = std::max({0.f, r.x0 - w.x1, w.x0 - r.x1}), dy = std::max({0.f, r.y0 - w.y1, w.y0 - r.y1});
+            if (dx < 14.f && dy < 14.f && w.x1 - w.x0 < 70.f) g = {std::min(g.x0, w.x0), std::min(g.y0, w.y0), std::max(g.x1, w.x1), std::max(g.y1, w.y1)};
+        }
+        r = g;
+    }
+    return out;
+}
+
 std::vector<PdfRule> find_figures(const GlyphPage& pg, const std::vector<PdfRule>& words) {
     const float W = pg.width, H = pg.height;
     struct Part { PdfRule r; bool image; int n; };
@@ -1945,6 +2009,10 @@ std::vector<PdfRule> find_figures(const GlyphPage& pg, const std::vector<PdfRule
         const int n = words_on(q.r);
         if (static_cast<float>(n) > 12.f + w * h / 1200.f) continue;  // a coloured or textured background of text
         out.push_back(q.r);
+    }
+    for (const auto& r : find_bar_charts(pg.boxes, words, W, H)) {
+        const bool known = std::any_of(out.begin(), out.end(), [&](const PdfRule& o) { return std::min(o.x1, r.x1) - std::max(o.x0, r.x0) > 0.5f * (r.x1 - r.x0) && std::min(o.y1, r.y1) - std::max(o.y0, r.y0) > 0.5f * (r.y1 - r.y0); });
+        if (!known) out.push_back(r);
     }
     return out;
 }
