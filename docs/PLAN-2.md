@@ -295,3 +295,46 @@ Learn the grid of digital tables from word boxes instead of adding more hand-tun
 | 3 | Confirm | ParseBench check half |
 
 The 100-unit Colab cap still holds. The main risk is that public tables are cleaner than real filings.
+
+## 13. Vector charts
+
+483 of the 568 chart pages of ParseBench-2 are vector drawings with live text, so no network is needed: `src/structure/chart_read.cpp` measures
+bars and lines and reads the scale from the axis labels, the grid or the printed values. Official chart score 3.7 -> 37.6 on all pages
+(OCRia 3.1). Pie and scatter charts, series names from coloured text and slanted labels are open.
+
+A chart leaves few numbers inside of it unexplained. Without that check, shaded cells of insurance tables were read as bars. Charts are
+read before tables, so that text around a chart is never lost.
+
+## 14. Progress on 25 December
+
+olmOCR-bench is the dev split. ParseBench-2 is the official scorer on all pages, with the build of the morning.
+
+| Item | Release | Now | OCRia |
+|---|---|---|---|
+| olmOCR-bench, overall | 63.5 | 70.4 | 59.4 |
+| Scanned math | 11.8 | 39.5 | 0.0 |
+| Scanned math, independent hold-out (159 formulas) | 10.1 | 45.9 | 0.6 |
+| ParseBench-2, overall | 48.9 | 62.7 | 59.2 |
+| ParseBench-2, layout | 44.3 | 67.4 | 72.4 |
+| ParseBench-2, tables | 48.0 | 55.8, later builds below | 59.5 |
+
+**Tables.** On the tuning half the weighted table score rose from 56.1 to 60.3 in the afternoon: number triangles, stacked tables, headings
+centred over several columns, columns taken from the rows of numbers, dotted leaders, pages that lie upside down, picture fonts, and page
+images instead of scrambled text layers.
+
+**Speed.** Measured against the reference build on the same machine: scans 1.0 s per page (limit 1.12), scanned math 0.9 s (limit 0.97).
+The formula decoder spent most of its time streaming attention keys from memory; it now shares them between the search beams, keeps them as
+half floats, and multiplies 1-bit weights by table lookup, which is faster for one to three rows. The page network runs beside the first readings.
+
+**Training lesson.** Plain CTC training after reinforcement learning undid its gains. The main cause was BatchNorm: every batch comes from one
+source, so its statistics differ from the average used for reading, and only the RL trainers kept the statistics fixed. Errors after the
+same 300,000 lines, starting from the best RL model:
+
+| Set | Start | Statistics per batch | Statistics fixed |
+|---|---|---|---|
+| Old scans | 3.2 % | 4.7 % | 3.5 % |
+| Tiny text | 6.0 % | 8.8 % | 6.2 % |
+| Real letters | 14.9 % | 14.1 % | 13.0 % |
+
+`research/train_rec.py --freeze-bn --anchor 0.5` is now the way to continue from an RL model. The current round adds 149 letters and signs
+(European Latin letters, section and degree signs, check boxes) that the recognizer could not output at all.
