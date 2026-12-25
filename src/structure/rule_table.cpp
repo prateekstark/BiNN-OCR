@@ -554,6 +554,8 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
         auto has_num = [&](size_t i) { for (const auto& c : lc[i]) if (c.a > 0 && numeric(c.text)) return true; return false; };
         while (li < lines.size() && li < 9 && !has_num(li)) ++li;
         if (li >= 2 && li < std::min<size_t>(9, lines.size())) head_end = li - 1;
+        if (head_y > -1e8f) while (head_end > 0 && lines[head_end].cy() > head_y) --head_end;  // the rule below the heading
+        else if (head_end > 4) head_end = 0;
         for (size_t k = head_end; k-- > 0;) {
             if (lines[k + 1].cy() - lines[k].cy() > 1.3f * h) continue;
             for (auto& c : lc[k]) {
@@ -861,7 +863,7 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
     }
 
     const auto wide_rules = std::count_if(H.begin(), H.end(), [&](const TRule& r) { return r.x1 - r.x0 > 0.6f * W; });
-    out = BuiltTable{X0, Y0, X1, Y1, cuts, lattice && wide_rules >= 3, {}};
+    out = BuiltTable{X0, Y0, X1, Y1, cuts, wide_rules >= 3, {}};
     out.block.role = "table";
     for (size_t r = 0; r < nr; ++r) {
         std::vector<std::string> plain(nc);

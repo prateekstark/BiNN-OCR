@@ -14,7 +14,7 @@ struct TRule { float x0, y0, x1, y1; };
 struct BuiltTable {
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;
     std::vector<float> cuts;  // column borders, left to right
-    bool drawn = false;       // the column borders are drawn
+    bool drawn = false;       // framed by at least three wide rules
     DocBlock block;  // role "table"; table_rows (plain grid) and table_cells (with spans)
 };
 
