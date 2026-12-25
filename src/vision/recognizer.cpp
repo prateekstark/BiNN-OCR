@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <functional>
@@ -929,6 +930,26 @@ bool char_allowed_for_lang(char32_t cp, const std::string& lang) {
     if (lang == "ml") return cp >= 0x0D00 && cp <= 0x0D7F;
     if (lang == "en") return false;  // block Indic scripts when line is confidently English
     return true;
+}
+
+RecResult Recognizer::recognize_twice(const uint8_t* gray, int w, int h, const std::string& force_lang, bool (*skip)(const std::string&)) const {
+    constexpr float kSure = 0.96f;
+    RecResult a = recognize(gray, w, h, force_lang);
+    if (a.confidence >= kSure || a.text.size() < 3 || w < 8 || h < 6 || (skip && skip(a.text))) return a;
+    const int W = static_cast<int>(static_cast<float>(w) * 1.12f + 0.5f);
+    std::vector<uint8_t> wide(static_cast<size_t>(W) * static_cast<size_t>(h));
+    const float step = static_cast<float>(w) / static_cast<float>(W);
+    for (int x = 0; x < W; ++x) {
+        const float at = std::clamp((static_cast<float>(x) + 0.5f) * step - 0.5f, 0.f, static_cast<float>(w - 1));
+        const int i = std::min(static_cast<int>(at), w - 2);
+        const float f = at - static_cast<float>(i);
+        for (int y = 0; y < h; ++y) {
+            const uint8_t* row = gray + static_cast<size_t>(y) * static_cast<size_t>(w) + i;
+            wide[static_cast<size_t>(y) * static_cast<size_t>(W) + static_cast<size_t>(x)] = static_cast<uint8_t>((1.f - f) * row[0] + f * row[1] + 0.5f);
+        }
+    }
+    RecResult b = recognize(wide.data(), W, h, force_lang);
+    return b.confidence > a.confidence + 0.005f ? b : a;
 }
 
 RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::string& force_lang) const {

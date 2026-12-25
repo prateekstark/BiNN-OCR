@@ -522,7 +522,7 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         Cell& c = cells[static_cast<size_t>(k)];
         if (c.read) return;
         GrayImage cr = crop_line(img, c.box, 3);
-        c.text = rec.recognize(cr.px.data(), cr.w, cr.h, c.lang).text;
+        c.text = rec.recognize_twice(cr.px.data(), cr.w, cr.h, c.lang).text;
         if (c.lang == "en") c.text = fix_latin_confusions(c.text);
     });
     for (auto& c : cells) {  // dot leaders
@@ -718,7 +718,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     for (size_t i = 0; i < c.size(); i += step) samples.push_back({set, c[i], {}});
                     parallel_for(static_cast<int>(samples.size()), line_workers, [&](int k) {
                         GrayImage cr = crop_line(img, samples[k].box, 3);
-                        samples[k].read = rec->recognize(cr.px.data(), cr.w, cr.h);
+                        samples[k].read = rec->recognize_twice(cr.px.data(), cr.w, cr.h, "", formula_like);
                     });
                     for (auto& s : samples) {
                         const float n = static_cast<float>(std::min<size_t>(s.read.text.size(), 60));
@@ -1135,7 +1135,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     r = it->second;
                 } else {
                     GrayImage crop = crop_line(img, b, 3);
-                    r = rec->recognize(crop.px.data(), crop.w, crop.h);
+                    r = rec->recognize_twice(crop.px.data(), crop.w, crop.h, "", formula_like);
                 }
                 collapse_spaces(r.text);
             };
@@ -1421,7 +1421,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     for (size_t i = 0; i < nl; ++i) {
                         if (dlines[i].lang != "en" && dlines[i].text.rfind("$$", 0) != 0 && !dlines[i].text.empty()) {
                             GrayImage crop = crop_line(img, boxes[i], 3);
-                            RecResult r2 = rec->recognize(crop.px.data(), crop.w, crop.h, "en");
+                            RecResult r2 = rec->recognize_twice(crop.px.data(), crop.w, crop.h, "en");
                             collapse_spaces(r2.text);
                             dlines[i].text = std::move(r2.text);
                             dlines[i].lang = "en";
@@ -1764,7 +1764,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 std::vector<DocLine> lines(boxes.size());
                                 parallel_for(static_cast<int>(boxes.size()), job->threads, [&](int i) {
                                     GrayImage cr = crop_line(sub, boxes[i], 3);
-                                    RecResult t = rec->recognize(cr.px.data(), cr.w, cr.h);
+                                    RecResult t = rec->recognize_twice(cr.px.data(), cr.w, cr.h);
                                     lines[i].text = std::move(t.text), lines[i].lang = std::move(t.lang);
                                 });
                                 std::vector<char> taken;

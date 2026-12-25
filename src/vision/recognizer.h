@@ -28,6 +28,10 @@ public:
     // Automatically resizes height to 32 if h != 32. Optional force_lang restricts CTC decoding to that script.
     RecResult recognize(const uint8_t* gray, int w, int h, const std::string& force_lang = "") const;
 
+    // Reads a line that recognize() is not sure of a second time, a little wider, and returns the more confident reading.
+    // `skip`: texts for which that is a waste, such as formulas.
+    RecResult recognize_twice(const uint8_t* gray, int w, int h, const std::string& force_lang = "", bool (*skip)(const std::string&) = nullptr) const;
+
     // Raw forward pass on an already 32-px-tall grayscale line crop (width rounded up to multiple of 4).
     // Returns logits of shape [T, n_cls] and script logits of shape [n_lang].
     void forward_logits(const uint8_t* gray, int w, std::vector<float>& logits,
