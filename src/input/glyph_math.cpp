@@ -1868,7 +1868,7 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
 }
 
 // Bars: filled boxes of one thickness that start on a common line and differ in length. Shaded table cells do not differ.
-static std::vector<PdfRule> find_bar_charts(const std::vector<PdfRule>& boxes, const std::vector<PdfRule>& words, float W, float H) {
+std::vector<PdfRule> find_bar_charts(const std::vector<PdfRule>& boxes, const std::vector<PdfRule>& words, float W, float H) {
     std::vector<PdfRule> out;
     if (boxes.size() < 4 || boxes.size() > 4000) return out;
     for (int upright = 0; upright < 2; ++upright) {

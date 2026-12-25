@@ -47,6 +47,9 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& dump);
 // Regions of pictures and drawings. `words` are the boxes of the page's words: a picture behind text is a background.
 std::vector<PdfRule> find_figures(const GlyphPage& page, const std::vector<PdfRule>& words);
 
+// Bar charts drawn as filled boxes, with the labels next to the bars.
+std::vector<PdfRule> find_bar_charts(const std::vector<PdfRule>& boxes, const std::vector<PdfRule>& words, float W, float H);
+
 // pdftotext reports the size of rotated pages before the rotation, and also words outside the visible page. Corrects the
 // sizes and removes those words.
 void correct_page_frames(std::string& bbox_xml, const std::vector<GlyphPage>& pages);

@@ -1423,6 +1423,17 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         // On a scan, a line between two text columns looks like a table grid.
                         if (whole) std::erase_if(built, [](const BuiltTable& t) { return prose_like(t.block.table_rows); });
                         std::erase_if(built, [](const BuiltTable& t) { return newspaper_columns(t.block.table_rows) || sentence_cells(t.block.table_rows) || (!t.drawn && flowing_cells(t.block.table_rows)); });
+                        // The labels of a bar chart line up like a table.
+                        {
+                            std::vector<PdfRule> wr;
+                            for (const auto& w : twords) wr.push_back({w.x0, w.y0, w.x1, w.y1});
+                            const auto charts = find_bar_charts(gp->boxes, wr, bp.width, bp.height);
+                            std::erase_if(built, [&](const BuiltTable& t) {
+                                float in = 0.f;
+                                for (const auto& q : charts) in += std::max(0.f, std::min(t.x1, q.x1) - std::max(t.x0, q.x0)) * std::max(0.f, std::min(t.y1, q.y1) - std::max(t.y0, q.y0));
+                                return in > 0.5f * (t.x1 - t.x0) * (t.y1 - t.y0);
+                            });
+                        }
                         for (auto& t : built) {
                             for (auto& row : t.block.table_rows) for (auto& c : row) c = rtl_line(c);
                             for (auto& row : t.block.table_cells) for (auto& c : row) c.text = rtl_line(c.text);
@@ -1676,7 +1687,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     auto plinks = flow_link_order(p_boxes);
                     Document pdoc = assemble_document(p_lines, plinks, 1);
                     interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, bp.width);
-                    if (gp && job->format == "json" && !is_scanned_page(*gp)) {
+                    // A picture behind the whole page is a scan only if the page has no visible text of its own.
+                    if (gp && job->format == "json" && (!is_scanned_page(*gp) || (gp->hidden < 20 && gp->glyphs.size() > 100))) {
                         std::vector<PdfRule> wr;
                         for (const auto& w : bp.words) wr.push_back({w.x0, w.y0, w.x1, w.y1});
                         std::vector<DocBlock> figs;
