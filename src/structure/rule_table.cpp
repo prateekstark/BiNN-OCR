@@ -588,11 +588,17 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
             std::string &t = lc[li][k].text, &n = lc[li][k + 1].text;
             for (const char* sign : {" $", " \xE2\x82\xAC", " \xC2\xA3", " \xC2\xA5"}) {
                 const size_t m = std::strlen(sign);
+                if (t == sign + 1 && !n.empty() && (std::isdigit(static_cast<unsigned char>(n[0])) || n[0] == '(')) {  // alone, in the label column
+                    n = t + " " + n;
+                    t.clear();
+                    break;
+                }
                 if (t.size() <= m || t.compare(t.size() - m, m, sign) != 0 || n.empty() || !(std::isdigit(static_cast<unsigned char>(n[0])) || n[0] == '(' || n[0] == '-' || static_cast<unsigned char>(n[0]) == 0xE2)) continue;
                 t.resize(t.size() - m);
                 n = std::string(sign + 1) + " " + n;
             }
         }
+        std::erase_if(lc[li], [](const LCell& c) { return c.text.empty(); });
         for (const auto& c : lc[li]) { ++all_cells; long_cells += word_count(c.text) >= 7; }
     }
     if (!lattice && crossing * 10 > lines.size() * 4) return false;

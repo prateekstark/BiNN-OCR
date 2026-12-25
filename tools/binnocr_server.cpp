@@ -512,6 +512,22 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         c.text = rec.recognize(cr.px.data(), cr.w, cr.h, c.lang).text;
         if (c.lang == "en") c.text = fix_latin_confusions(c.text);
     });
+    for (auto& c : cells) {  // dot leaders
+        const size_t n = c.text.find_last_not_of(". ") + 1;
+        if (n > 0 && std::count(c.text.begin() + static_cast<long>(n), c.text.end(), '.') >= 4) c.text.resize(n);
+    }
+    // A dollar sign alone in its cell reads as "S".
+    {
+        std::vector<size_t> hit;
+        for (size_t i = 0; i < cells.size(); ++i) {
+            if (cells[i].text != "S" && cells[i].text != "s") continue;
+            const LineBox& b = cells[i].box;
+            const Cell* next = nullptr;
+            for (const auto& c : cells) if (c.box.x0 > b.x1 - 1 && std::abs(c.box.y0 + c.box.y1 - b.y0 - b.y1) < b.y1 - b.y0 && (!next || c.box.x0 < next->box.x0)) next = &c;
+            if (next && !next->text.empty() && (std::isdigit(static_cast<unsigned char>(next->text[0])) || next->text[0] == '(')) hit.push_back(i);
+        }
+        if (hit.size() >= 2) for (size_t i : hit) cells[i].text = "$";
+    }
     // The builder works in points: scale the long side to a letter page.
     const float k = 792.f / static_cast<float>(std::max(img.w, img.h));
     std::vector<TWord> words;
@@ -562,6 +578,16 @@ std::string fix_latin_confusions(const std::string& s) {
                 for (const auto& [g, c] : kMap) if (s.compare(i, 2, g) == 0) { o.push_back(c); i += 2; done = true; break; }
         }
         if (!done) o.push_back(s[i++]);
+    }
+    // "S7.1 billion", "S298,208": a dollar sign before an amount.
+    for (size_t i = 0; i + 3 < o.size(); ++i) {
+        if (o[i] != 'S' || (i > 0 && o[i - 1] != ' ' && o[i - 1] != '(')) continue;
+        size_t j = i + 1, point = 0, comma = 0;
+        for (; j < o.size() && (std::isdigit(static_cast<unsigned char>(o[j])) || ((o[j] == ',' || o[j] == '.') && j + 1 < o.size() && std::isdigit(static_cast<unsigned char>(o[j + 1])))); ++j) point += o[j] == '.', comma += o[j] == ',' && j + 3 < o.size();
+        if (j == i + 1 || !std::isdigit(static_cast<unsigned char>(o[i + 1])) || point > 1) continue;
+        const bool ends = j == o.size() || std::strchr(" ,.;:)", o[j]);
+        const bool unit = o.compare(j, 8, " million") == 0 || o.compare(j, 8, " billion") == 0 || o.compare(j, 9, " trillion") == 0;
+        if (ends && (comma || unit || (point && j - o.rfind('.', j - 1) == 3))) o[i] = '$';
     }
     for (size_t i = 0; i < o.size(); ++i)
         if (o[i] == 'l' && (i == 0 || o[i - 1] == ' ') && i + 2 < o.size() && o[i + 1] == ' ' && std::islower(static_cast<unsigned char>(o[i + 2]))) o[i] = 'I';
@@ -1628,6 +1654,13 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         std::string ours;
                         for (const auto& l : page_outs[bi].lines) if (l.text.compare(0, 2, "$$") != 0) ours += l.text + "\n";
                         return english_ratio(ours) > theirs - 0.10f;
+                    }
+                    if (noise) {
+                        // Scrambled text can be longer than the page; real words decide.
+                        std::string ours;
+                        for (const auto& l : page_outs[bi].lines) ours += l.text + "\n";
+                        for (const auto& t : page_outs[bi].tables) for (const auto& row : t.block.table_rows) for (const auto& c : row) ours += c + " ";
+                        if (got * 3 > chars && english_ratio(ours) > theirs + 0.3f) return true;
                     }
                     return odd || got > (noise ? chars : silent ? chars * 6 / 10 : weak ? chars * 7 / 10 : 2 * chars + 80);
                 };
