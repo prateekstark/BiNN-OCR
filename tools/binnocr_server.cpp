@@ -896,8 +896,11 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         else for (auto& b : parts) cells.push_back({std::move(b), "", false, lang});
     }
     if (rules.size() < 2 && multi < 3) return {};
+    // Beside formulas, short rules are fraction bars, roots and brackets.
+    const auto formulas = std::count_if(lines.begin(), lines.end(), [](const DocLine& l) { return l.text.compare(0, 2, "$$") == 0; });
+    const auto borders = formulas == 0 ? static_cast<long>(rules.size()) : std::count_if(rules.begin(), rules.end(), [&](const TRule& r) { return std::max(r.x1 - r.x0, r.y1 - r.y0) > 6.f * h; });
     // Without rules, the gaps of at least three rows must stand above each other. In prose they do not.
-    if (rules.size() < 4) {
+    if (borders < 4) {
         std::vector<std::pair<float, int>> ends;  // a gap opens or closes
         for (size_t c = 1; c < cells.size(); ++c)
             if (!cells[c].read && !cells[c - 1].read && std::abs(cells[c].box.y0 - cells[c - 1].box.y0) < 1.f && cells[c].box.x0 > cells[c - 1].box.x1) ends.push_back({cells[c - 1].box.x1, 1}), ends.push_back({cells[c].box.x0, -1});
@@ -913,7 +916,7 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         if (most < 3) return {};
     }
     // The rows of formulas have wide spaces, too, but no ruling lines: nothing to look for, and every cell would be read again.
-    if (rules.size() < 4 && std::count_if(lines.begin(), lines.end(), [](const DocLine& l) { return l.text.compare(0, 2, "$$") == 0; }) >= 3) return {};
+    if (borders < 4 && formulas >= 3) return {};
     parallel_for(static_cast<int>(cells.size()), workers, [&](int k) {
         Cell& c = cells[static_cast<size_t>(k)];
         if (c.read) return;
@@ -2071,12 +2074,14 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
 
         // 1. Fast path for born-digital PDFs when pdf_mode == "auto":
         //    pdftotext -bbox-layout -> exact word/line boxes -> table_detect -> flow_link_order (99.99% F1!)
+        std::vector<std::pair<float, float>> page_sizes;  // in points, when the glyph dump has told them
         if (is_pdf && pdf_mode == "auto") {
             auto glyph_dump = std::async(std::launch::async, [&] { return extract_pdf_glyphs(upload_path.string(), max_pages); });
             std::string xml = extract_pdf_bbox_xml(upload_path.string(), max_pages);
             // Exact math from glyph names and positions, spliced in as $...$ / $$...$$ words.
             auto glyph_pages = parse_glyph_dump(glyph_dump.get());
             const bool has_glyphs = !glyph_pages.empty();
+            for (const auto& g : glyph_pages) page_sizes.emplace_back(g.width, g.height);
             if (has_glyphs) correct_page_frames(xml, glyph_pages);
             if (has_glyphs) restore_lost_letters(xml, glyph_pages);
             if (has_glyphs) join_split_words(xml, glyph_pages);
@@ -2766,7 +2771,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
         // 2. Determine page count
         int num_pages = 1;
         if (is_pdf) {
-            num_pages = get_pdf_page_count(upload_path.string());
+            num_pages = page_sizes.empty() ? get_pdf_page_count(upload_path.string()) : static_cast<int>(page_sizes.size());
             if (num_pages <= 0) { fail("could not read PDF page count (is this a valid PDF?)"); return; }
             if (max_pages > 0 && num_pages > max_pages) num_pages = max_pages;
         }
@@ -2790,7 +2795,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 bool temp_image = false;
                 if (is_pdf) {
                     std::string prefix = (tdir / ("pg_" + std::to_string(pi))).string();
-                    if (!render_pdf_page(upload_path.string(), pi + 1, page_dpi(upload_path.string(), pi + 1, dpi), prefix, img_path)) {
+                    if (!render_pdf_page(upload_path.string(), pi + 1, static_cast<size_t>(pi) < page_sizes.size() ? size_dpi(page_sizes[static_cast<size_t>(pi)].first, page_sizes[static_cast<size_t>(pi)].second, dpi) : page_dpi(upload_path.string(), pi + 1, dpi), prefix, img_path)) {
                         page_outs[pi].err = "failed to render page " + std::to_string(pi + 1);
                         continue;
                     }
@@ -3078,6 +3083,7 @@ void handle_client(int fd, ServerState* st) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    ::setenv("OPJ_NUM_THREADS", "4", 0);  // for pdftoppm: JPEG 2000 pages are half of the time of a scan
 #if defined(__GLIBC__)
     // Keep freed memory for the next page: fetching the large feature maps from the system anew costs more than some layers.
     mallopt(M_MMAP_THRESHOLD, 1 << 28);

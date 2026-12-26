@@ -292,6 +292,10 @@ PageMasks PageNet::predict_masks(const GrayImage& img, int threads) const {
     // 2. Stem: Conv2d(1, c1, 3, stride=2, pad=1) -> NHWC [H/2, W/2, c1]
     const int H1 = H / 2, W1 = W / 2;
     std::vector<float> s0(static_cast<size_t>(H1) * W1 * c1);
+    // Weights by input first: all channels of a pixel are computed side by side.
+    std::vector<float> stem_t(9 * static_cast<size_t>(c1));
+    for (int oc = 0; oc < c1; ++oc) for (int k = 0; k < 9; ++k) stem_t[static_cast<size_t>(k) * static_cast<size_t>(c1) + static_cast<size_t>(oc)] = impl_->stem_w[static_cast<size_t>(oc) * 9 + static_cast<size_t>(k)];
+    const float *stem_bias = impl_->stem_b.data(), *prelu = impl_->stem_prelu.data();
     parallel_rows(H1, nth, [&](int oh_beg, int oh_end) {
         for (int oh = oh_beg; oh < oh_end; ++oh) {
             const int ih0 = oh * 2 - 1;
@@ -317,14 +321,14 @@ PageMasks PageNet::predict_masks(const GrayImage& img, int threads) const {
                     }
                 }
                 float* dst = s0.data() + (static_cast<size_t>(oh) * W1 + ow) * c1;
-                for (int oc = 0; oc < c1; ++oc) {
-                    const float* kw = impl_->stem_w.data() + oc * 9;
-                    float acc = impl_->stem_b[oc]
-                              + kw[0] * p9[0] + kw[1] * p9[1] + kw[2] * p9[2]
-                              + kw[3] * p9[3] + kw[4] * p9[4] + kw[5] * p9[5]
-                              + kw[6] * p9[6] + kw[7] * p9[7] + kw[8] * p9[8];
-                    dst[oc] = acc >= 0.f ? acc : acc * impl_->stem_prelu[oc];
+                std::copy_n(stem_bias, c1, dst);
+                for (int k = 0; k < 9; ++k) {
+                    const float* __restrict kw = stem_t.data() + static_cast<size_t>(k) * static_cast<size_t>(c1);
+                    float* __restrict acc = dst;
+                    const float v = p9[k];
+                    for (int oc = 0; oc < c1; ++oc) acc[oc] += kw[oc] * v;
                 }
+                for (int oc = 0; oc < c1; ++oc) dst[oc] = dst[oc] >= 0.f ? dst[oc] : dst[oc] * prelu[oc];
             }
         }
     });
@@ -349,14 +353,24 @@ PageMasks PageNet::predict_masks(const GrayImage& img, int threads) const {
     const int HW = H1 * W1;
     pm.w = W1; pm.h = H1; pm.n_ch = n_ch;
     pm.masks.assign(static_cast<size_t>(n_ch) * HW, 0);
+    constexpr int kSide = 8;  // channels computed side by side
+    const int groups = (n_ch + kSide - 1) / kSide;
+    std::vector<float> head_t(static_cast<size_t>(groups) * kSide * static_cast<size_t>(c1), 0.f), head_bias(static_cast<size_t>(groups) * kSide, 0.f);
+    for (int k = 0; k < n_ch; ++k) {
+        head_bias[static_cast<size_t>(k)] = impl_->head_b[static_cast<size_t>(k)];
+        for (int c = 0; c < c1; ++c) head_t[(static_cast<size_t>(k / kSide) * static_cast<size_t>(c1) + static_cast<size_t>(c)) * kSide + static_cast<size_t>(k % kSide)] = impl_->head_w[static_cast<size_t>(k) * static_cast<size_t>(c1) + static_cast<size_t>(c)];
+    }
     parallel_rows(HW, nth, [&](int p_beg, int p_end) {
         for (int p = p_beg; p < p_end; ++p) {
             const float* dp = d1.data() + static_cast<size_t>(p) * c1;
-            for (int k = 0; k < n_ch; ++k) {
-                const float* kw = impl_->head_w.data() + k * c1;
-                float acc = impl_->head_b[k];
-                for (int c = 0; c < c1; ++c) acc += kw[c] * dp[c];
-                if (acc > 0.0f) pm.masks[static_cast<size_t>(k) * HW + p] = 1;
+            for (int g = 0; g < groups; ++g) {
+                float acc[kSide];
+                std::copy_n(head_bias.data() + g * kSide, kSide, acc);
+                const float* kw = head_t.data() + static_cast<size_t>(g) * static_cast<size_t>(c1) * kSide;
+                for (int c = 0; c < c1; ++c, kw += kSide)
+                    for (int k = 0; k < kSide; ++k) acc[k] += kw[k] * dp[c];
+                for (int k = g * kSide; k < std::min(n_ch, (g + 1) * kSide); ++k)
+                    if (acc[k - g * kSide] > 0.0f) pm.masks[static_cast<size_t>(k) * HW + p] = 1;
             }
         }
     });

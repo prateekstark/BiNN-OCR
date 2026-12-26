@@ -1405,12 +1405,21 @@ std::vector<MathSpan> extract_glyph_math(const GlyphPage& pg) {
                 i = j;
             }
     }
+    // The measures in reading order, close together in memory: most pairs of a page are only looked at to be passed over.
+    struct Extent { float x0, x1, top, bot, base, size; };
+    std::vector<Extent> ext;
+    ext.reserve(els.size());
+    for (int i : byx) { const El& e = els[static_cast<size_t>(i)]; ext.push_back({e.x0, e.x1, e.top, e.bot, e.base, e.size}); }
     for (int a = 0; a < n; ++a) {
         const El& p = els[byx[a]];
+        const Extent& pe = ext[static_cast<size_t>(a)];
         for (int b = a + 1; b < n; ++b) {
+            const Extent& qe = ext[static_cast<size_t>(b)];
+            if (qe.x0 - pe.x1 > 1.1f * max_sz && qe.x0 > pe.x0 + max_w) break;
+            const float sz = std::max(pe.size, qe.size);
+            // No rule below reaches further than one size up or down, neither between the boxes nor between the baselines.
+            if (std::abs(pe.base - qe.base) > sz && std::max(pe.top, qe.top) - std::min(pe.bot, qe.bot) > sz) continue;
             const El& q = els[byx[b]];
-            if (q.x0 - p.x1 > 1.1f * max_sz && q.x0 > p.x0 + max_w) break;
-            const float sz = std::max(p.size, q.size);
             const float gap = q.x0 - p.x1;
             const float ov = std::min(p.bot, q.bot) - std::max(p.top, q.top);
             const float dbase = std::abs(p.base - q.base);
@@ -2115,6 +2124,12 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
         if (spans.empty() && !drop_rotated && !fixed) { out.append(xml, pos, pe - pos); pos = pe; continue; }
         std::vector<int> owner(pg.glyphs.size(), -1);
         for (size_t s = 0; s < spans.size(); ++s) for (int g : spans[s].glyphs) owner[static_cast<size_t>(g)] = static_cast<int>(s);
+        // Letters by baseline, so that a word only looks at its own line.
+        std::vector<std::pair<float, int>> by_base;
+        by_base.reserve(pg.glyphs.size());
+        float tallest = 0.f;
+        for (size_t g = 0; g < pg.glyphs.size(); ++g) by_base.emplace_back(pg.glyphs[g].base, static_cast<int>(g)), tallest = std::max(tallest, pg.glyphs[g].size);
+        std::sort(by_base.begin(), by_base.end());
         std::vector<bool> emitted(spans.size(), false);
         auto emit_span = [&](size_t s) {
             if (emitted[s]) return;
@@ -2135,13 +2150,15 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
             const float y0 = xml_attr(xml, ws, te, "yMin"), y1 = xml_attr(xml, ws, te, "yMax");
             std::vector<int> in;
             bool hit = false;
-            for (size_t g = 0; g < pg.glyphs.size(); ++g) {
+            for (auto it = std::lower_bound(by_base.begin(), by_base.end(), std::pair<float, int>(y0, -1)); it != by_base.end() && it->first <= y1 + 0.3f * tallest + 0.01f; ++it) {
+                const auto g = static_cast<size_t>(it->second);
                 const auto& q = pg.glyphs[g];
                 const float cx = q.x + 0.5f * q.adv;
                 if (cx < x0 - 0.1f || cx > x1 + 0.1f || q.base < y0 || q.base - 0.3f * q.size > y1) continue;
-                in.push_back(static_cast<int>(g));
+                in.push_back(it->second);
                 hit = hit || owner[g] >= 0 || (q.flags & 2) || up[g];
             }
+            std::sort(in.begin(), in.end());
             out.append(xml, cur, ws - cur);
             bool sideways = false;
             if (drop_rotated && in.empty())
