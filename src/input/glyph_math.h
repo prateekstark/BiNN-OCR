@@ -22,6 +22,7 @@ struct PdfRule { float x0, y0, x1, y1; };
 struct PdfImage : PdfRule { bool photo = false; };
 struct PdfFill { float x0, y0, x1, y1; uint32_t rgb; bool box; };  // filled shape; box: an upright rectangle
 struct PdfLine { uint32_t rgb; float width; std::vector<std::pair<float, float>> p; };       // stroked line
+struct PdfArea { uint32_t rgb; bool curve; std::vector<std::pair<float, float>> p; };        // outline of a filled shape that is no box
 
 struct GlyphPage {
     int page_idx = 0;
@@ -34,6 +35,7 @@ struct GlyphPage {
     std::vector<PdfRule> shapes, boxes;  // drawn shapes with curves or slanted lines; filled boxes
     std::vector<PdfFill> fills;  // every filled shape with its colour, in drawing order
     std::vector<PdfLine> lines;
+    std::vector<PdfArea> areas;
     std::vector<std::string> fonts;
     struct Seat { float x0, x1, base, size; bool space; };
     std::vector<Seat> seats;        // every upright letter in writing order, hidden ones too; space: a typed space follows

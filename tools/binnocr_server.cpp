@@ -2375,8 +2375,16 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             for (const auto& q : gp->fills) fills.push_back({q.x0, q.y0, q.x1, q.y1, q.rgb, q.box});
                             for (const auto& q : gp->lines) strokes.push_back({q.rgb, q.width, q.p});
                             std::vector<ChartLabel> slanted;
-                            for (const auto& q : slanted_text(*gp, false, gp->lost > 0)) {
+                            // Sideways text is taken out of the page's words when there is little of it: then charts get it from here.
+                            size_t aside = 0, seen = 0;
+                            for (const auto& g : gp->rotated) {
+                                if (std::abs(g.dir_y) < 0.9f || g.text.empty() || g.text == " ") continue;
+                                const float mx = g.x + g.dir_y * 0.35f * g.size, my = g.base + g.dir_y * 0.5f * g.adv;
+                                ++aside, seen += std::any_of(twords.begin(), twords.end(), [&](const TWord& w) { return mx > w.x0 && mx < w.x1 && my > w.y0 && my < w.y1; });
+                            }
+                            for (const auto& q : slanted_text(*gp, false, gp->lost > 0 || seen * 4 < aside)) {
                                 ChartLabel l{q.x, q.y, q.text, {}};
+                                for (const auto& c : q.at) l.end = std::max(l.end, c.second + 0.3f * q.size);
                                 for (size_t w = 0; w < twords.size(); ++w)
                                     if (std::any_of(q.at.begin(), q.at.end(), [&](const auto& c) { return c.first > twords[w].x0 && c.first < twords[w].x1 && c.second > twords[w].y0 && c.second < twords[w].y1; })) l.words.push_back(static_cast<int>(w));
                                 slanted.push_back(std::move(l));
@@ -2413,7 +2421,9 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 }
                                 if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                             }
-                            drawn_charts = read_charts(fills, strokes, twords, bp.width, bp.height, slanted);
+                            std::vector<ChartArea> outlines;
+                            for (auto& q : gp->areas) outlines.push_back({q.rgb, q.curve, q.p});
+                            drawn_charts = read_charts(fills, strokes, twords, bp.width, bp.height, slanted, outlines);
                             for (auto& c : picture_charts(upload_path.string(), *gp, [&] { return page_image(bp.page_idx, bi); }, (tdir / ("pc_" + std::to_string(bi))).string(), *rec, n_threads)) drawn_charts.push_back(std::move(c));
                         }
                         auto on_chart = [&](const BuiltTable& t) {
