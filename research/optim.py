@@ -45,7 +45,7 @@ def make(model, kind, lr, lrL):
         o = BayesBiNN2.from_model(model, lr=lr, lr_binary=lrL * 8, lam_max=8.0); return [o], None
     if kind == "ivon":
         # vadam, small uniform noise: the best setting in runs_overnight/ivon_sweep
-        sys.path.insert(0, "/home/stark/Projects/bayesbinn2.0")
+        sys.path.insert(0, os.path.expanduser("~/Projects/bayesbinn2.0"))
         from bayesbinn2.ivon import IVONSign
         o = IVONSign.from_model(model, lr=lr, lr_latent=lrL, estimator="vadam", hess_init=1e-8, latent_weight_decay=1e-6, ess=1e11)
         return [o], o

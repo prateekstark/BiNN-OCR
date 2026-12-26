@@ -42,7 +42,7 @@ def _ensure_bitorch():
     # Sibling repo layout: <workspace>/../BiTorch/python
     repo_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     candidates.append(os.path.join(os.path.dirname(repo_root), "BiTorch", "python"))
-    candidates.append("/home/stark/Projects/BiTorch/python")
+    candidates.append(os.path.expanduser("~/Projects/BiTorch/python"))
 
     for p in candidates:
         if os.path.isdir(os.path.join(p, "bitorch")) and p not in sys.path:
@@ -59,7 +59,7 @@ HAS_BITORCH = _ensure_bitorch()
 if not HAS_BITORCH:
     raise ImportError(
         "BiTorch could not be imported. Install BiTorch or set BITORCH_PATH to "
-        "/home/stark/Projects/BiTorch/python."
+        "~/Projects/BiTorch/python."
     )
 
 import bitorch  # noqa: E402
