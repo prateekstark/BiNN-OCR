@@ -822,6 +822,8 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         else for (auto& b : parts) cells.push_back({std::move(b), "", false, lang});
     }
     if (rules.size() < 2 && multi < 3) return {};
+    // The rows of formulas have wide spaces, too, but no ruling lines: nothing to look for, and every cell would be read again.
+    if (rules.size() < 4 && std::count_if(lines.begin(), lines.end(), [](const DocLine& l) { return l.text.compare(0, 2, "$$") == 0; }) >= 3) return {};
     parallel_for(static_cast<int>(cells.size()), workers, [&](int k) {
         Cell& c = cells[static_cast<size_t>(k)];
         if (c.read) return;
