@@ -1,5 +1,5 @@
 """Small table-structure model (docs/PLAN-2.md, section 12). It copies no text and draws no cells: for the words of one table it says where the
-column borders are and which text line begins a new row. Tokens are the words, 128 places across the table, and the text lines.
+column borders are and which text line begins a new row. Tokens are the words, 192 places across the table, and the text lines.
 Every training sample is made afresh by research/table_aug.py; training goes on from out/last.pt after a stop.
 
     python research/table_net.py --data fintab.jsonl.gz pubtab.jsonl.gz --out research/full/table_v1 [--steps 200000]
@@ -9,7 +9,7 @@ import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ste_layers import STEBinaryLinear, sign_ste
 
-BINS, MAXW, MAXL = 128, 384, 96
+BINS, MAXW, MAXL, FEAT = 192, 512, 96, 24
 
 
 def lines_of(W):
@@ -27,25 +27,29 @@ def text_features(t):
     return [d / n, a / n, float(t[:1].isupper()), float(t[:1].islower()), float(t in ("$", "€", "£", "¥")), float("%" in t), float(t[:1] == "("), float(t[-1:] in ":"), float(t[-1:] == ","), float(t in ("—", "-", "–", "--")), float(bool(re.fullmatch(r"(19|20)\d\d", t))), min(n, 20) / 20]
 
 
-def features(W):
-    """W: words [x0, y0, x1, y1, text]. Returns token features and kinds, or None when the table is too large."""
+def features(W, rules=()):
+    """W: words [x0, y0, x1, y1, text]; rules: ruling lines [x0, y0, x1, y1]. Returns token features and kinds, or None when the table is too large."""
     if not 4 <= len(W) <= MAXW: return None
     x0, x1 = min(w[0] for w in W), max(w[2] for w in W); y0, y1 = min(w[1] for w in W), max(w[3] for w in W); X = max(1.0, x1 - x0)
     h = float(np.median([w[3] - w[1] for w in W])) or 1.0; L = lines_of(W)
     if len(L) > MAXL: return None
     line = {i: n for n, l in enumerate(L) for i in l}; cy = [np.mean([(W[i][1] + W[i][3]) / 2 for i in l]) for l in L]
-    fw = []; hw = []
+    fw = []; hw = []; Hr = [(q[0], q[2], (q[1] + q[3]) / 2) for q in rules if q[2] - q[0] >= q[3] - q[1]]; Vr = [(q[1], q[3], (q[0] + q[2]) / 2) for q in rules if q[2] - q[0] < q[3] - q[1]]
+    up = lambda n: cy[n - 1] if n else cy[0] - 2.5 * h
+    level = lambda a, b: [q for q in Hr if a < q[2] < b]; share = lambda q: min(1.0, sum(max(0.0, min(z, x1) - max(a, x0)) for a, z, _ in q) / X); above = [level(up(n), cy[n]) for n in range(len(L))] + [level(cy[-1], cy[-1] + 2.5 * h)]
+    at = lambda q, c: float(any(a < c < z for a, z, _ in q)); post = lambda a, b, y: float(any(a < v < b and q < y < z for q, z, v in Vr))
     for i, w in enumerate(W):
         l = L[line[i]]; k = l.index(i); left = (w[0] - W[l[k - 1]][2]) / h if k else 9.0; right = (W[l[k + 1]][0] - w[2]) / h if k + 1 < len(l) else 9.0
-        fw.append([(w[0] - x0) / X, (w[2] - x0) / X, line[i] / MAXL, min(4, (w[3] - w[1]) / h) / 2, max(-1, min(9, left)) / 9, max(-1, min(9, right)) / 9, float(k == 0), X / h / 100] + text_features(w[4])); hw.append(hash_word(w[4]))
-    fb = []; e = np.linspace(x0, x1, BINS + 1); a = np.asarray([[w[0], w[2]] for w in W])
-    for b in range(BINS):
-        c = (e[b] + e[b + 1]) / 2; over = (a[:, 0] < c) & (a[:, 1] > c); fb.append([(b + 0.5) / BINS, over.mean(), min(1.0, over.sum() / len(L)), float(not over.any()), X / h / 100] + [0.0] * 15)
+        fw.append([(w[0] - x0) / X, (w[2] - x0) / X, line[i] / MAXL, min(4, (w[3] - w[1]) / h) / 2, max(-1, min(9, left)) / 9, max(-1, min(9, right)) / 9, float(k == 0), X / h / 100] + text_features(w[4]) + [at(above[line[i]], (w[0] + w[2]) / 2), at(above[line[i] + 1], (w[0] + w[2]) / 2), post(W[l[k - 1]][2] - 1 if k else w[0] - 2 * h, w[0] + 1, (w[1] + w[3]) / 2), post(w[2] - 1, W[l[k + 1]][0] + 1 if k + 1 < len(l) else w[2] + 2 * h, (w[1] + w[3]) / 2)]); hw.append(hash_word(w[4]))
+    e = np.linspace(x0, x1, BINS + 1); a = np.asarray([[w[0], w[2]] for w in W]); c = (e[:-1] + e[1:]) / 2; over = (a[:, :1] < c) & (a[:, 1:] > c); fb = np.zeros((BINS, FEAT), np.float32); n = over.sum(0)
+    fb[:, 0] = (np.arange(BINS) + 0.5) / BINS; fb[:, 1] = n / len(W); fb[:, 2] = np.minimum(1.0, n / len(L)); fb[:, 3] = n == 0; fb[:, 4] = X / h / 100; fb[:, 6] = len(Vr) > 0; step = e[1] - e[0]
+    for q, z, v in Vr: fb[(v >= e[:-1] - 0.5 * step) & (v <= e[1:] + 0.5 * step), 5] += max(0.0, min(z, y1) - max(q, y0)) / max(1.0, y1 - y0)
+    fb[:, 5] = np.minimum(1.0, fb[:, 5])
     fl = []
     for n, l in enumerate(L):
         g = (cy[n] - cy[n - 1]) / h if n else 9.0; g2 = (cy[n + 1] - cy[n]) / h if n + 1 < len(L) else 9.0; t = [W[i][4] for i in l]
-        fl.append([n / MAXL, min(9, g) / 9, min(9, g2) / 9, (W[l[0]][0] - x0) / X, (W[l[-1]][2] - x0) / X, len(l) / 30, np.mean([any(c.isdigit() for c in q) for q in t]), len(L) / MAXL] + text_features(t[0]))
-    return dict(word=np.asarray(fw, np.float32), id=np.asarray(hw, np.int64), row=np.asarray([line[i] for i in range(len(W))], np.int64), bin=np.asarray(fb, np.float32), line=np.asarray(fl, np.float32), lines=L, x0=x0, x1=x1)
+        fl.append([n / MAXL, min(9, g) / 9, min(9, g2) / 9, (W[l[0]][0] - x0) / X, (W[l[-1]][2] - x0) / X, len(l) / 30, np.mean([any(c.isdigit() for c in q) for q in t]), len(L) / MAXL] + text_features(t[0]) + [share(above[n]), share(above[n + 1]), min(1.0, len(above[n]) / 8), float(len(Hr) > 0)])
+    return dict(word=np.asarray(fw, np.float32), id=np.asarray(hw, np.int64), row=np.asarray([line[i] for i in range(len(W))], np.int64), bin=fb, line=np.asarray(fl, np.float32), lines=L, x0=x0, x1=x1)
 
 
 def hash_word(t):
@@ -101,7 +105,7 @@ class BitEmbedding(nn.Module):
 class Net(nn.Module):
     """w1a8: all large layers and the word table have 1-bit weights and 8-bit activations; the small layers for the 20 features and the answers do not."""
     def __init__(s, d=128, layers=4, heads=4, w1a8=False):
-        super().__init__(); s.word, s.bin, s.line = nn.Linear(20, d), nn.Linear(20, d), nn.Linear(20, d); s.emb = nn.Embedding(2048, d); s.pos = nn.Embedding(MAXL, d); s.kind = nn.Embedding(3, d); nn.init.normal_(s.emb.weight, std=0.02); nn.init.normal_(s.pos.weight, std=0.02); nn.init.normal_(s.kind.weight, std=0.02)
+        super().__init__(); s.word, s.bin, s.line = nn.Linear(FEAT, d), nn.Linear(FEAT, d), nn.Linear(FEAT, d); s.emb = nn.Embedding(2048, d); s.pos = nn.Embedding(MAXL, d); s.kind = nn.Embedding(3, d); nn.init.normal_(s.emb.weight, std=0.02); nn.init.normal_(s.pos.weight, std=0.02); nn.init.normal_(s.kind.weight, std=0.02)
         s.freq = nn.Parameter(2 ** torch.arange(6).float() * math.pi, requires_grad=False); s.xs = nn.Linear(12, d)
         l = nn.TransformerEncoderLayer(d, heads, 3 * d, 0.05, "gelu", batch_first=True, norm_first=True); s.enc = nn.TransformerEncoder(l, layers, enable_nested_tensor=False); s.norm = nn.LayerNorm(d); s.col, s.new = nn.Linear(d, 1), nn.Linear(d, 1)
         if w1a8: s.enc, s.emb = BitEncoder(d, layers, heads), BitEmbedding(2048, d)
@@ -121,7 +125,7 @@ class Net(nn.Module):
 
 def batch(I, dev):
     n = max(len(i[0]["word"]) for i in I); m = max(len(i[0]["line"]) for i in I); B = len(I)
-    b = dict(word=np.zeros((B, n, 20), np.float32), id=np.zeros((B, n), np.int64), row=np.zeros((B, n), np.int64), bin=np.stack([i[0]["bin"] for i in I]), line=np.zeros((B, m, 20), np.float32), wmask=np.ones((B, n), bool), lmask=np.ones((B, m), bool)); col = np.stack([i[1][0] for i in I]) if I[0][1] else None; new = np.full((B, m), -1, np.float32); word = np.full((B, n, 3), -1, np.int64)
+    b = dict(word=np.zeros((B, n, FEAT), np.float32), id=np.zeros((B, n), np.int64), row=np.zeros((B, n), np.int64), bin=np.stack([i[0]["bin"] for i in I]), line=np.zeros((B, m, FEAT), np.float32), wmask=np.ones((B, n), bool), lmask=np.ones((B, m), bool)); col = np.stack([i[1][0] for i in I]) if I[0][1] else None; new = np.full((B, m), -1, np.float32); word = np.full((B, n, 3), -1, np.int64)
     for k, (f, t) in enumerate(I):
         a, c = len(f["word"]), len(f["line"]); b["word"][k, :a] = f["word"]; b["id"][k, :a] = f["id"]; b["row"][k, :a] = f["row"]; b["line"][k, :c] = f["line"]; b["wmask"][k, :a] = False; b["lmask"][k, :c] = False
         if t: new[k, :c] = t[1]; word[k, :a] = t[2]
@@ -188,7 +192,7 @@ def example(T, g, plain=False):
     import table_aug as A
     for _ in range(6):
         W = [list(w) for w in T[0]] if plain else A.sample(T, g)
-        f = W and features([w[:5] for w in W]); t = f and placed_targets(W, f)
+        f = W and features([w[:5] for w in W], A.draw_rules(W, g)); t = f and placed_targets(W, f)
         if t: return f, t
     return None
 
@@ -247,7 +251,7 @@ def check(net, V, dev):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--data", required=True, nargs="+"); ap.add_argument("--out", required=True); ap.add_argument("--steps", type=int, default=200000); ap.add_argument("--bs", type=int, default=24); ap.add_argument("--lr", type=float, default=6e-4); ap.add_argument("--d", type=int, default=128); ap.add_argument("--layers", type=int, default=4); ap.add_argument("--max", type=int, default=0); ap.add_argument("--workers", type=int, default=3); ap.add_argument("--every", type=int, default=2000); ap.add_argument("--amp", action="store_true"); ap.add_argument("--w1a8", action="store_true"); ap.add_argument("--rule", default="ste", choices=["ste", "ivon", "bayes"], help="how 1-bit weights are learned: straight-through, IVON-sign, BayesBiNN 2.0 (the last two need bayesbinn2.0)"); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--data", required=True, nargs="+"); ap.add_argument("--out", required=True); ap.add_argument("--steps", type=int, default=200000); ap.add_argument("--bs", type=int, default=24); ap.add_argument("--lr", type=float, default=6e-4); ap.add_argument("--d", type=int, default=128); ap.add_argument("--layers", type=int, default=4); ap.add_argument("--max", type=int, default=0); ap.add_argument("--workers", type=int, default=3); ap.add_argument("--every", type=int, default=2000); ap.add_argument("--amp", action="store_true"); ap.add_argument("--w1a8", action="store_true"); ap.add_argument("--warm", default=""); ap.add_argument("--rule", default="ste", choices=["ste", "ivon", "bayes"], help="how 1-bit weights are learned: straight-through, IVON-sign, BayesBiNN 2.0 (the last two need bayesbinn2.0)"); a = ap.parse_args()
     global BAYES; BAYES = a.rule == "bayes"; torch.manual_seed(0)
     os.makedirs(a.out, exist_ok=True); t0 = time.time(); D = read(a.data, a.max); g = random.Random(7); pick = g.sample(D["val"], min(480, len(D["val"])))
     clean = [e for e in (example(unpack(x[1]), g, True) for x in pick) if e]; hard = [e for e in (example(unpack(x[1]), g) for x in pick) if e]
@@ -258,6 +262,10 @@ def main():
         sys.path.insert(0, os.path.expanduser("~/Projects/bayesbinn2.0")); from bayesbinn2.ivon import IVONSign
         opt = torch.optim.AdamW(rest, a.lr, weight_decay=0.02); ivon = IVONSign([dict(params=bits, ivon=True, lr=a.lr, weight_decay=1e-6, ess=1e11, hess_init=1e-8, estimator="vadam")])  # the best setting of its sweep
     first, best = 1, 0; scale = torch.amp.GradScaler(dev, enabled=a.amp, init_scale=1024.0)
+    if a.warm:  # weights of an earlier model; new features begin at zero
+        z = torch.load(a.warm, map_location=dev)["net"]
+        for m in (net, ema):
+            for k, v in m.state_dict().items(): v.zero_() if k in ("word.weight", "bin.weight", "line.weight") else None; q = z[k]; v[tuple(slice(0, n) for n in q.shape)].copy_(q)
     if os.path.exists(a.out + "/last.pt"): z = torch.load(a.out + "/last.pt", map_location=dev); net.load_state_dict(z["raw"]); ema.load_state_dict(z["net"]); opt.load_state_dict(z["opt"]); first, best = z["step"] + 1, z["best"] if z.get("nval") == len(D["val"]) else 0  # other data, other validation tables
     print(f"{len(D['train'])} train, {len(D['val'])} validation tables, {sum(p.numel() for p in net.parameters())} weights, {sum(p.numel() for p in bits)} of them 1-bit, from step {first}, {time.time() - t0:.0f} s", flush=True)
     it = iter(torch.utils.data.DataLoader(Stream(D["train"], a.bs, first), batch_size=None, num_workers=a.workers, prefetch_factor=6 if a.workers else None, pin_memory=dev == "cuda")); t0 = time.time(); total = recent = 0.0

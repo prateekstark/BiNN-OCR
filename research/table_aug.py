@@ -67,6 +67,8 @@ def typeset(T, g):
         if r and c and n in text: L.append([n, min(r), max(r), min(c), max(c), text[n]])
     nc, nr = len(keepc), len(keepr)
     if not L: return None
+    if 3 <= nc <= 9 and g.random() < 0.12:  # very wide tables: the columns after the labels again and again
+        k = nc - 1; rep = g.randint(2, max(2, min(5, 420 // max(1, sum(len(q[5]) for q in L))))); L = [q for q in L if q[3] == 0 and q[4] == 0] + [[q[0] + 100000 * z, q[1], q[2], q[3] + k * z, q[4] + k * z, q[5]] for q in L if q[3] > 0 for z in range(rep)] + [q[:4] + [q[4] + k * (rep - 1), q[5]] for q in L if q[3] == 0 and q[4] == nc - 1 and nc > 1]; nc = 1 + k * rep
     wid = lambda q: sum(width(t, cw) for t in q) + sp * (len(q) - 1); need = [3 * cw] * nc; longest = [2 * cw] * nc
     for n, r0, r1, c0, c1, t in L:
         if c0 == c1: need[c0] = max(need[c0], wid(t)); longest[c0] = max(longest[c0], max(width(x, cw) for x in t))
@@ -146,3 +148,54 @@ def sample(T, g):
         if not S: return None
         W = damage(S[0], g, g.random() < 0.6)
     g.shuffle(W); return W
+
+
+def draw_rules(W, g):
+    """Ruling lines that suit the grid of the words: none, a few below the heading and at the ends, every row, a full grid, underlined
+    headings and totals. Some are missing, some mean nothing. Lines are [x0, y0, x1, y1]."""
+    real = [w for w in W if w[5] is not None]; k = g.random()
+    if k < 0.28 or len(real) < 4: return []
+    rows, cols = {}, {}
+    for w in real:
+        a = rows.setdefault(w[5], [1e9, -1e9]); a[0], a[1] = min(a[0], w[1]), max(a[1], w[3])
+        if w[6] == w[7]: b = cols.setdefault(w[6], [1e9, -1e9]); b[0], b[1] = min(b[0], w[0]), max(b[1], w[2])
+    R, C = sorted(rows), sorted(cols); h = sorted(w[3] - w[1] for w in real)[len(real) // 2]; x0, x1 = min(w[0] for w in real) - g.uniform(0, 0.6) * h, max(w[2] for w in real) + g.uniform(0, 0.6) * h
+    ys = [rows[R[0]][0] - g.uniform(0.1, 0.6) * h]
+    for a, b in zip(R, R[1:]): u, v = max(rows[r][1] for r in R if r <= a), min(rows[r][0] for r in R if r >= b); ys.append((u + v) / 2 if v > u - 0.35 * h else None)
+    ys.append(max(q[1] for q in rows.values()) + g.uniform(0.1, 0.6) * h); xs = [x0]
+    for a, b in zip(C, C[1:]): u, v = max(cols[c][1] for c in C if c <= a), min(cols[c][0] for c in C if c >= b); xs.append((u + v) / 2 if v > u - 0.2 * h else None)
+    xs.append(x1); head = min(len(R) - 1, g.choice([1, 1, 1, 2, 2, 3])); H, V = set(), False
+    if k < 0.62: H = {0, head, len(R)} if g.random() < 0.8 else {head}; H |= {i for i in range(head, len(R)) if g.random() < g.choice([0, 0, 0.1, 0.25])}
+    elif k < 0.76: H = set(range(len(R) + 1))
+    elif k < 0.95: H = set(range(len(R) + 1)) if g.random() < 0.7 else {0, head, len(R)}; V = True
+    else: V = True
+    out = [[x0, ys[i], x1, ys[i]] for i in H if ys[i] is not None and g.random() > 0.04]; pieces = g.random() < 0.3
+    if pieces and len([x for x in xs if x is not None]) > 2:  # drawn cell by cell
+        X = [x for x in xs if x is not None]; out = [[a, y, b, y] for _, y, _, _ in out for a, b in zip(X, X[1:]) if g.random() > 0.03]
+    if V:
+        spans = [(min(q[6] for q in z), max(q[7] for q in z), min(q[1] for q in z), max(q[3] for q in z)) for z in _cells(real).values() if z[0][6] != z[0][7]]
+        for i in range(0 if g.random() < 0.7 else 1, len(xs) - (0 if g.random() < 0.7 else 1)):
+            if xs[i] is None or g.random() < 0.04: continue
+            y = ys[0]
+            for c0, c1, a, b in sorted(spans, key=lambda q: q[2]):  # not through a cell over several columns
+                if 0 < i < len(C) and c0 <= C[i - 1] and c1 >= C[i]:
+                    if a - 0.2 * h > y + h: out.append([xs[i], y, xs[i], a - 0.2 * h])
+                    y = max(y, b + 0.2 * h)
+            if ys[-1] > y + h: out.append([xs[i], y, xs[i], ys[-1]])
+    if not V and g.random() < 0.55:  # headings over several columns are underlined as far as they reach
+        for z in _cells(real).values():
+            c0, c1 = z[0][6], z[0][7]
+            if c0 == c1 or c0 not in cols or c1 not in cols or c1 - c0 + 1 >= len(C): continue
+            y = max(q[3] for q in z) + g.uniform(0.05, 0.3) * h; out.append([cols[c0][0], y, cols[c1][1], y])
+    if g.random() < 0.2:  # sums
+        for z in _cells(real).values():
+            if z[0][6] == z[0][7] and z[0][6] != C[0] and any(c.isdigit() for q in z for c in q[4]) and g.random() < 0.12:
+                y = (max(q[3] for q in z) + 0.1 * h) if g.random() < 0.6 else min(q[1] for q in z) - 0.1 * h; c = cols.get(z[0][6]); out.append([c[0], y, c[1], y])
+    if g.random() < 0.06: q = g.choice(real); out.append([q[0], q[3], q[0] + g.uniform(1, 12) * h, q[3]])
+    j = 0.08 * h; return [[a + g.gauss(0, j), b + e, c + g.gauss(0, j), d + e] if b == d else [a + e, b + g.gauss(0, j), c + e, d + g.gauss(0, j)] for a, b, c, d in out for e in [g.gauss(0, j)]]
+
+
+def _cells(W):
+    out = collections.defaultdict(list)
+    for w in W: out[w[8]].append(w)
+    return out
