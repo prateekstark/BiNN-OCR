@@ -410,7 +410,29 @@ private:
     }
 
     // Values printed in or at the end of the bars.
+    // The numbers inside of the bars may belong to a line that crosses them: then the ones at the ends of the bars agree with the axis.
     size_t printed(std::vector<Column>& c, std::vector<int>& used, std::string& pre, std::string& post, int& decimals, const Axis& ax) {
+        const auto before = c;
+        const auto had = used;
+        const size_t n = printed(c, used, pre, post, decimals, ax, false);
+        if (!n || !ax.ok || ax.log || std::any_of(c.begin(), c.end(), [](const Column& q) { return q.segs.size() > 1; })) return n;
+        auto agrees = [&](const std::vector<Column>& q) {
+            std::vector<float> v;
+            for (const auto& col : q) if (const Seg& s = col.segs[0]; s.printed && s.value && std::abs(s.b.y1 - s.b.y0) > 4) v.push_back(static_cast<float>(std::abs(*s.value) / std::max(1e-9, std::abs(ax.b * (s.b.y1 - s.b.y0)))));
+            return v.size() >= 3 && mid(v) > 0.8f && mid(v) < 1.25f;
+        };
+        if (agrees(c)) return n;
+        auto other = before;
+        auto now = had;
+        std::string a, z;
+        int d = 0;
+        const size_t m = printed(other, now, a, z, d, ax, true);
+        if (m * 10 < n * 8 || !agrees(other)) return n;
+        c = std::move(other), used = std::move(now), pre = a, post = z, decimals = d;
+        return m;
+    }
+
+    size_t printed(std::vector<Column>& c, std::vector<int>& used, std::string& pre, std::string& post, int& decimals, const Axis& ax, bool outside) {
         struct Hit { float d; int w; Seg* s; };
         std::vector<Hit> hits;
         const std::set<int> ticks(ax.words.begin(), ax.words.end());
@@ -423,6 +445,7 @@ private:
                 if (!num_[w] || ticks.count(static_cast<int>(w)) || std::abs(b.cx() - 0.5f * (col.x0 + col.x1)) > std::max(0.45f * (col.x1 - col.x0) + 1.f, flat_ ? 0.f : 0.3f * half)) continue;
                 for (auto& s : col.segs) {
                     const bool in = b.cy() > s.b.y0 - 0.5f && b.cy() < s.b.y1 + 0.5f;
+                    if (in && outside) continue;
                     if (in) hits.push_back({0.1f * std::abs(b.cy() - s.b.cy()), static_cast<int>(w), &s});
                     else if (col.segs.size() == 1 || (s.b.y1 - s.b.y0 < hw)) {
                         const float d = s.b.y1 <= base_ + 1 ? std::min(std::abs(s.b.y0 - b.y1), 1e9f) : std::abs(b.y0 - s.b.y1);
@@ -1500,6 +1523,9 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
             host->used.insert(host->used.end(), lab.begin(), lab.end());
             host->rows[0].push_back(s.empty() ? "Line" : s);
             for (size_t k = 0; k < v.size(); ++k) host->rows[k + 1].push_back(v[k]);
+            const size_t last = host->rows[0].size() - 1;  // drawn twice
+            for (size_t k = 1; k < last; ++k)
+                if (std::all_of(host->rows.begin(), host->rows.end(), [&](const auto& row) { return row.size() > last && row[k] == row[last]; })) { for (auto& row : host->rows) row.pop_back(); break; }
             continue;
         }
         Axis a = axis(b.x0, b.x1, b.y0, b.y1, 200.f, -1);
@@ -1635,6 +1661,9 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
                 out.rows[k + 1].push_back(y > 1e8f ? "" : under < 1e8f ? print(own.b * (y - under), digits, own.pre, own.post) : print(own.at(y), own.log ? std::clamp(2 - static_cast<int>(std::floor(std::log10(std::max(1e-9, own.at(y))))), 0, 6) : digits, own.pre, own.post));
                 filled += y < 1e8f;
             }
+            const size_t last = out.rows[0].size() - 1;  // drawn twice
+            for (size_t k = 1; k < last; ++k)
+                if (std::all_of(out.rows.begin(), out.rows.end(), [&](const auto& row) { return row[k] == row[last]; })) { for (auto& row : out.rows) row.pop_back(); break; }
         }
         if (filled * 2 < g.size() * cat.size()) {
             std::erase_if(nameless, [&](const auto& q) { return std::get<0>(q) == bars.size(); });
@@ -1646,7 +1675,7 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
         bars.push_back(std::move(out));
     }
     for (const auto& [c, k, rgb] : nameless)
-        if (const auto it = legend.find(rgb); it != legend.end() && std::find(bars[c].rows[0].begin(), bars[c].rows[0].end(), it->second) == bars[c].rows[0].end()) bars[c].rows[0][k] = it->second;
+        if (const auto it = legend.find(rgb); it != legend.end() && k < bars[c].rows[0].size() && std::find(bars[c].rows[0].begin(), bars[c].rows[0].end(), it->second) == bars[c].rows[0].end()) bars[c].rows[0][k] = it->second;
 }
 
 }  // namespace
