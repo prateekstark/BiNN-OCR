@@ -2150,13 +2150,14 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         for (auto& t : build_aligned_tables(twords, trules, bp.width, occupied)) if (!on_chart(t)) built.push_back(std::move(t));
                         // On a scan, a line between two text columns looks like a table grid.
                         if (whole) std::erase_if(built, [](const BuiltTable& t) { return prose_like(t.block.table_rows); });
-                        std::erase_if(built, [](const BuiltTable& t) { return (newspaper_columns(t.block.table_rows) && !(t.drawn && t.cuts.size() >= 4)) || sentence_cells(t.block.table_rows) || (!t.drawn && flowing_cells(t.block.table_rows)); });
+                        std::erase_if(built, [&](const BuiltTable& t) { return !ruled_grid(t, trules) && ((newspaper_columns(t.block.table_rows) && !(t.drawn && t.cuts.size() >= 4)) || sentence_cells(t.block.table_rows) || (!t.drawn && flowing_cells(t.block.table_rows))); });
                         // The labels of a bar chart line up like a table.
                         {
                             std::vector<PdfRule> wr;
                             for (const auto& w : twords) wr.push_back({w.x0, w.y0, w.x1, w.y1});
                             const auto charts = find_bar_charts(gp->boxes, wr, bp.width, bp.height);
                             std::erase_if(built, [&](const BuiltTable& t) {
+                                if (ruled_grid(t, trules)) return false;  // shaded cells
                                 float in = 0.f;
                                 for (const auto& q : charts) in += std::max(0.f, std::min(t.x1, q.x1) - std::max(t.x0, q.x0)) * std::max(0.f, std::min(t.y1, q.y1) - std::max(t.y0, q.y0));
                                 return in > 0.5f * (t.x1 - t.x0) * (t.y1 - t.y0);

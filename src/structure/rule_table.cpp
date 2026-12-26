@@ -1006,7 +1006,8 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
     size_t last = 0;
     for (size_t r = 0; r < nr; ++r) last += !g[r][nc - 1].text.empty();
     const bool grouped = nc == 2 && multi >= 3 && last * 10 >= nr * 8;
-    if ((multi < 2 && !(wrapped && nc >= 3 && multi == 1)) || (multi * 10 < nr * 4 && !grouped) || (!lattice && full * 10 < nr * nc * 3)) return false;
+    const bool blank_form = lattice && nc >= 4 && multi >= 3;  // a grid with a label in every row and few entries
+    if ((multi < 2 && !(wrapped && nc >= 3 && multi == 1)) || (multi * 10 < nr * 4 && !grouped && !blank_form) || (!lattice && full * 10 < nr * nc * 3)) return false;
 
     // Rows set apart by rules across the whole width are cells even when they hold sentences.
     size_t across = 0;
@@ -1040,6 +1041,42 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
         out.block.lines.push_back(std::move(d));
     }
     return true;
+}
+
+// Number of rules that run through the whole table from side to side, and from top to bottom.
+std::pair<int, int> drawn_through(const BuiltTable& t, const std::vector<TRule>& rules) {
+    // Rules as wide as the table, and columns ruled from top to bottom, are drawn for tables on purpose.
+    // They are often drawn cell by cell, so pieces at one position count together.
+    auto count = [&](bool hor) {
+        std::vector<std::pair<float, std::pair<float, float>>> seg;  // position, extent
+        const float lo = hor ? t.x0 : t.y0, hi = hor ? t.x1 : t.y1, a0 = (hor ? t.y0 : t.x0) - 6, a1 = (hor ? t.y1 : t.x1) + 6;
+        for (const auto& q : rules) {
+            if (horizontal(q) != hor) continue;
+            const float at = hor ? 0.5f * (q.y0 + q.y1) : 0.5f * (q.x0 + q.x1), u = hor ? q.x0 : q.y0, v = hor ? q.x1 : q.y1;
+            if (at < a0 || at > a1 || v < lo || u > hi || v - u > 1.15f * (hi - lo) + 8) continue;
+            seg.push_back({at, {std::max(u, lo), std::min(v, hi)}});
+        }
+        std::sort(seg.begin(), seg.end());
+        int n = 0;
+        for (size_t i = 0; i < seg.size();) {
+            size_t j = i;
+            std::vector<std::pair<float, float>> e;
+            while (j < seg.size() && seg[j].first - seg[i].first < 3.f) e.push_back(seg[j++].second);
+            std::sort(e.begin(), e.end());
+            float cover = 0, end = lo;
+            for (const auto& [u, v] : e) { cover += std::max(0.f, v - std::max(u, end)); end = std::max(end, v); }
+            n += cover > 0.88f * (hi - lo);
+            i = j;
+        }
+        return n;
+    };
+    return {count(true), count(false)};
+}
+
+// Three inner columns ruled from the top to the bottom, or a closed frame with ruled columns: a grid, whatever its cells hold.
+bool ruled_grid(const BuiltTable& t, const std::vector<TRule>& rules) {
+    const auto [h, v] = drawn_through(t, rules);
+    return v >= 4 || (v >= 3 && h >= 2);
 }
 
 // Evidence for and against a table. Cards, menus and diagrams on designed pages also line up in rows and columns, but
@@ -1150,35 +1187,13 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
     const float fill = static_cast<float>(full) / static_cast<float>(cells), rows = static_cast<float>(dense) / static_cast<float>(R.size());
     const float num = static_cast<float>(nums) / static_cast<float>(full), per = static_cast<float>(wordsn) / static_cast<float>(full);
     const bool mixed = static_cast<float>(odd) > 0.10f * static_cast<float>(hs.size()), text = pairs && runs_on * 4 >= pairs;
-    // Rules as wide as the table, and columns ruled from top to bottom, are drawn for tables on purpose.
-    // They are often drawn cell by cell, so pieces at one position count together.
-    auto drawn_through = [&](bool hor) {
-        std::vector<std::pair<float, std::pair<float, float>>> seg;  // position, extent
-        const float lo = hor ? t.x0 : t.y0, hi = hor ? t.x1 : t.y1, a0 = (hor ? t.y0 : t.x0) - 6, a1 = (hor ? t.y1 : t.x1) + 6;
-        for (const auto& q : rules) {
-            if (horizontal(q) != hor) continue;
-            const float at = hor ? 0.5f * (q.y0 + q.y1) : 0.5f * (q.x0 + q.x1), u = hor ? q.x0 : q.y0, v = hor ? q.x1 : q.y1;
-            if (at < a0 || at > a1 || v < lo || u > hi || v - u > 1.15f * (hi - lo) + 8) continue;
-            seg.push_back({at, {std::max(u, lo), std::min(v, hi)}});
-        }
-        std::sort(seg.begin(), seg.end());
-        int n = 0;
-        for (size_t i = 0; i < seg.size();) {
-            size_t j = i;
-            std::vector<std::pair<float, float>> e;
-            while (j < seg.size() && seg[j].first - seg[i].first < 3.f) e.push_back(seg[j++].second);
-            std::sort(e.begin(), e.end());
-            float cover = 0, end = lo;
-            for (const auto& [u, v] : e) { cover += std::max(0.f, v - std::max(u, end)); end = std::max(end, v); }
-            n += cover > 0.88f * (hi - lo);
-            i = j;
-        }
-        return n;
-    };
     const int bulleted = lists >= 5 && lists * 3 >= full ? 2 : 0;
-    const int full_h = drawn_through(true), full_v = drawn_through(false);
-    const int drawn = (full_h >= 3) + (full_h >= 3 && full_v >= 3);
-    if (ruled) return drawn + 1 + (num >= 0.3f) + (rows >= 0.75f) + (fill >= 0.75f) - text - mixed - (fill < 0.5f) - (rows < 0.35f) - (per > 4.5f) - bulleted;
+    const auto [full_h, full_v] = drawn_through(t, rules);
+    const int drawn = std::max((full_h >= 3) + (full_h >= 3 && full_v >= 3), ruled_grid(t, rules) ? 2 : 0);
+    if (ruled) {
+        const int sum = drawn + 1 + (num >= 0.3f) + (rows >= 0.75f) + (fill >= 0.75f) - text - mixed - (fill < 0.5f) - (rows < 0.35f) - (per > 4.5f) - bulleted;
+        return full_v >= 4 ? std::max(sum, 1) : sum;  // nobody rules four lines from top to bottom around anything else
+    }
     // The same entry again and again in one column ("The Nasdaq Stock Market LLC"): prose does not do that.
     size_t again = 0;
     if (cols >= 3)
