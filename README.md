@@ -83,7 +83,7 @@ The recognizer was trained on the official `train` split of all 11 Mozhi languag
 | `baseline` | `1,394` | **`99.7`** | `98.9` | `99.3` |
 | **Overall (8-category mean)** | `8,413` | **`69.4`** | `59.0` | `61.3` |
 
-Scored with [`eval/official/score.py`](eval/official/score.py), a reimplementation of the official rules (KaTeX rendering, fuzzy matching, HTML tables with spans, `baseline` category). It is not the official code: it gives OCRia-nano-1 `59.0`, against `60.9` in its technical report. Per-test results: [`eval/olmocr_official_full.json`](eval/olmocr_official_full.json).
+Scored with [`eval/official/score.py`](eval/official/score.py), a reimplementation of the official rules (KaTeX rendering, fuzzy matching, HTML tables with spans, `baseline` category). The official scorer (`olmocr 0.4.27`) gives this release `69.5` ([`eval/olmocr_official_scorer.json`](eval/olmocr_official_scorer.json)). For OCRia-nano-1 our scorer gives `59.0`, against `60.9` in its technical report. Per-test results: [`eval/olmocr_official_full.json`](eval/olmocr_official_full.json).
 
 **How sure is the lead?** The paired bootstrap 95% interval for the `10.4`-point difference is `[8.3, 12.6]`.
 
@@ -94,6 +94,8 @@ Scored with [`eval/official/score.py`](eval/official/score.py), a reimplementati
 ### 3. `llamaindex/ParseBench-2`: full suite, official scorer
 
 All 13 subsets (`4,317` cases), scored by the unmodified `parse-bench 2.3.0` package through [`eval/parsebench_provider.py`](eval/parsebench_provider.py). The other systems are the published numbers from the [OCRia-nano-1 report](https://arxiv.org/abs/2611.38018), not our runs.
+
+The leaderboard entry on [Hugging Face](https://huggingface.co/starkprateek1/BiNN-OCR) is `67.6`: the same pages, scored again with dataset v2.19 and `parse-bench 2.4.0`, which changed the references of the forms.
 
 | Dimension | BiNN-OCR | LiteParse + OCRia-nano-1 | Indra 1.1.2 | LiteParse (Tesseract) |
 | :--- | :---: | :---: | :---: | :---: |

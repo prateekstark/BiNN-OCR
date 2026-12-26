@@ -123,5 +123,19 @@
    "layout": 49.4,
    "forms": 68.5
   }
+ },
+ "rescored": {
+  "dataset": "v2.19 (cf973ecc2d1b)",
+  "scorer": "parse-bench 2.4.0",
+  "overall": 67.63049251625284,
+  "dimensions": {
+   "text": 62.94486667218747,
+   "formatting": 83.43930629438007,
+   "tables": 60.144280591217736,
+   "charts": 52.62776305850946,
+   "layout": 72.30308021365624,
+   "forms": 74.32365826756606
+  },
+  "note": "the same parsed pages; only Forms references and rules changed. These are the numbers on the Hugging Face leaderboard."
  }
 }
