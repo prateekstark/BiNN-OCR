@@ -32,6 +32,7 @@
 #include <sstream>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <unordered_set>
 #include <vector>
 
@@ -2379,7 +2380,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 letters.push_back({q.x0, q.y0, q.x1, q.y1, q.rgb, q.box});
                                 curved += !q.box && h > 2.f;
                             }
-                            // They matter only on pages with bars or curves; reading them takes a large image of the page.
+                            // They matter only on pages with bars, curves or rows of marks; reading them takes a large image of the page.
                             bool plotted = false;
                             if (curved >= 30 && letters.size() >= 20 && letters.size() < 8000) {
                                 std::vector<PdfRule> bars;
@@ -2390,6 +2391,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                     const auto [xa, xb] = std::minmax_element(l.p.begin(), l.p.end());
                                     plotted = xb->first - xa->first > 80.f;
                                 }
+                                std::map<std::tuple<uint32_t, int, int>, int> marks;  // a row of equal round marks: a dot plot
+                                for (const auto& f : gp->fills) if (const float w = f.x1 - f.x0, h = f.y1 - f.y0; !f.box && f.rgb != 0xFFFFFF && w > 2.5f && w < 9.f && std::abs(w - h) < 0.3f) plotted = plotted || ++marks[{f.rgb, static_cast<int>(w * 4), static_cast<int>(h * 4)}] >= 15;
                             }
                             if (plotted) {
                                 std::string path;

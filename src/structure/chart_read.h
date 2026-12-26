@@ -11,7 +11,8 @@
 namespace binnocr {
 
 struct ChartFill { float x0, y0, x1, y1; uint32_t rgb; bool box; };  // filled shape; box: an upright rectangle
-struct ChartLine { uint32_t rgb; float width; std::vector<std::pair<float, float>> p; };
+struct ChartLine { uint32_t rgb; float width; std::vector<std::pair<float, float>> p; bool dots = false;  // separate marks: nothing between them
+};
 
 struct ChartLabel { float x, y; std::string text; std::vector<int> words; };  // name at an angle, by its end at the axis; words: what is under it
 

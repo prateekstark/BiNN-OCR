@@ -146,6 +146,9 @@ public:
         return out;
     }
 
+    // Charts of separate marks over a row of names: every kind of mark is a series.
+    std::vector<ChartLine> dot_series(const std::vector<ChartLine>& lines, const std::vector<ReadChart>& have);
+
     // Lines over a common scale: new charts, or further series of the bar charts in `bars`.
     void lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bars);
 
@@ -156,7 +159,7 @@ private:
     bool flat_;
     std::vector<Box> box_;
     std::vector<std::optional<Number>> num_;
-    std::vector<Fill> fills_, marks_;
+    std::vector<Fill> fills_, marks_, dots_;
     float base_ = 0;
     std::vector<Box> grid_, upright_;
     std::vector<std::pair<float, std::string>> labels_;  // categories of earlier panels
@@ -844,14 +847,79 @@ float height_at(const ChartLine& l, float x, float slot) {
     float best = 1e9f, y = 0;
     for (const auto& [px, py] : l.p) if (std::abs(px - x) < best) best = std::abs(px - x), y = py;
     if (best < 0.12f * slot || best < 0.6f) return y;
+    if (l.dots) return best < 0.3f * slot ? y : 1e9f;
     for (size_t k = 1; k < l.p.size(); ++k)
         if (l.p[k - 1].first <= x && l.p[k].first >= x && l.p[k].first > l.p[k - 1].first)
             return l.p[k - 1].second + (l.p[k].second - l.p[k - 1].second) * (x - l.p[k - 1].first) / (l.p[k].first - l.p[k - 1].first);
     return best < 0.45f * slot ? y : 1e9f;
 }
 
+std::vector<ChartLine> Reader::dot_series(const std::vector<ChartLine>& lines, const std::vector<ReadChart>& have) {
+    std::vector<ChartLine> out;
+    if (flat_ || marks_.size() > 4000) return out;
+    const auto pale = [](uint32_t c) { return ((c >> 16) & 255) > 244 && ((c >> 8) & 255) > 244 && (c & 255) > 244; };
+    dots_.clear();
+    for (const auto& f : marks_) if (!pale(f.rgb)) dots_.push_back(f);
+    for (const auto& f : fills_) if (f.box && !pale(f.rgb) && f.b.x1 - f.b.x0 > 3.f && f.b.x1 - f.b.x0 < 12.f && f.b.y1 - f.b.y0 < 1.8f && f.b.y1 - f.b.y0 > 0.4f) dots_.push_back(f);  // dashes
+    for (const auto& l : lines)
+        if (l.p.size() == 2 && !pale(l.rgb) && l.width > 0.6f && l.width < 3.f && std::abs(l.p[0].second - l.p[1].second) < 0.1f && std::abs(l.p[0].first - l.p[1].first) > 3.f && std::abs(l.p[0].first - l.p[1].first) < 12.f)
+            dots_.push_back({{std::min(l.p[0].first, l.p[1].first), l.p[0].second - 0.5f, std::max(l.p[0].first, l.p[1].first), l.p[0].second + 0.5f}, l.rgb, false});
+    // Every scale of the page with the marks beside it.
+    struct Kind { uint32_t rgb; float w, h; std::vector<std::pair<float, float>> at; };
+    std::vector<Axis> scales;
+    for (const auto& f : dots_) {
+        if (std::any_of(have.begin(), have.end(), [&](const ReadChart& c) { return f.b.cx() > c.x0 && f.b.cx() < c.x1 && f.b.cy() > c.y0 && f.b.cy() < c.y1; })) continue;
+        if (std::any_of(scales.begin(), scales.end(), [&](const Axis& a) { return a.x < f.b.x0 && f.b.x0 - a.x < 600 && f.b.cy() > a.y0 - 4 && f.b.cy() < a.y1 + 4; })) continue;
+        const auto keep = known_;
+        if (const Axis a = axis(f.b.x0 - 1, f.b.x0 - 1, f.b.cy() - 1, f.b.cy() + 1, 600.f, -1); a.ok && a.x < f.b.x0 && std::none_of(scales.begin(), scales.end(), [&](const Axis& o) { return std::abs(o.x - a.x) < 2 && std::abs(o.y0 - a.y0) < 2; })) scales.push_back(a);
+        known_ = keep;
+        if (scales.size() > 40) return out;
+    }
+    for (const auto& a : scales) {
+        // The marks over the bars of a chart are its series already.
+        if (std::any_of(have.begin(), have.end(), [&](const ReadChart& c) { return c.x0 < a.x + 30 && c.x1 > a.x + 60 && std::min(c.y1, a.y1) - std::max(c.y0, a.y0) > 0.5f * (a.y1 - a.y0); })) continue;
+        std::vector<Kind> kinds;
+        for (const auto& f : dots_) {
+            if (f.b.cy() < a.y0 - 4 || f.b.cy() > a.y1 + 4 || f.b.x0 < a.x || std::any_of(scales.begin(), scales.end(), [&](const Axis& o) { return o.x > a.x + 20 && o.x < f.b.x0 && f.b.cy() > o.y0 - 4 && f.b.cy() < o.y1 + 4; })) continue;
+            const float w = f.b.x1 - f.b.x0, h = f.b.y1 - f.b.y0;
+            auto it = std::find_if(kinds.begin(), kinds.end(), [&](const Kind& k) { return k.rgb == f.rgb && std::abs(k.w - w) < 0.5f && std::abs(k.h - h) < 0.5f; });
+            if (it == kinds.end()) kinds.push_back({f.rgb, w, h, {}}), it = kinds.end() - 1;
+            it->at.emplace_back(f.b.cx(), f.b.cy());
+        }
+        std::vector<Kind> good;
+        for (auto& k : kinds) {
+            std::sort(k.at.begin(), k.at.end());
+            k.at.erase(std::unique(k.at.begin(), k.at.end(), [](const auto& p, const auto& q) { return std::abs(p.first - q.first) < 0.4f && std::abs(p.second - q.second) < 0.4f; }), k.at.end());
+            if (k.at.size() < 5) continue;
+            size_t twice = 0;  // one mark over each name; a scatter plot has them anywhere
+            std::vector<float> gap;
+            for (size_t i = 1; i < k.at.size(); ++i) { const float d = k.at[i].first - k.at[i - 1].first; if (d < 1.f) ++twice; else gap.push_back(d); }
+            if (twice * 8 > k.at.size() || gap.size() < 4) continue;
+            const float step = mid(gap);
+            size_t even = 0;
+            for (float d : gap) { const float m = d / step; even += std::abs(m - std::round(m)) < 0.12f && m > 0.5f; }
+            if (even * 10 < gap.size() * 8 || step < 4.f) continue;
+            good.push_back(k);
+        }
+        for (size_t i = 0; i < good.size(); ++i) {
+            bool again = false;  // the outline of another kind
+            for (size_t j = 0; j < i && !again; ++j) {
+                size_t same = 0;
+                for (const auto& p : good[i].at) same += std::any_of(good[j].at.begin(), good[j].at.end(), [&](const auto& q) { return std::abs(p.first - q.first) < 0.6f && std::abs(p.second - q.second) < 0.6f; });
+                again = same * 10 > good[i].at.size() * 7;
+            }
+            if (again) continue;
+            ChartLine l;
+            l.rgb = good[i].rgb, l.width = good[i].w, l.dots = true;
+            for (const auto& p : good[i].at) if (l.p.empty() || p.first - l.p.back().first > 1.f) l.p.push_back(p);
+            out.push_back(std::move(l));
+        }
+    }
+    return out;
+}
+
 void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bars) {
-    auto ln = joined(in);
+    auto ln = !in.empty() && in[0].dots ? in : joined(in);
     if (ln.empty() || ln.size() > 400) return;
     // Short strokes of a legend.
     auto name_of = [&](const ChartLine& l, const Box& plot, std::vector<int>& used) {
@@ -868,6 +936,8 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
             for (const auto& [x, y] : q.p) r = {std::min(r.x0, x), std::min(r.y0, y), std::max(r.x1, x), std::max(r.y1, y)};
             if (r.x1 - r.x0 > 3 && r.x1 - r.x0 < 45 && r.y1 - r.y0 < 1) offer(r);
         }
+        if (l.dots) for (const auto& f : dots_) if (f.rgb == l.rgb && std::abs(f.b.x1 - f.b.x0 - l.width) < 0.5f) offer(f.b);
+        if (l.dots && !best.empty()) { std::string s; for (int w : best) s += (s.empty() ? "" : " ") + words_[static_cast<size_t>(w)].text; used.insert(used.end(), best.begin(), best.end()); return s; }
         for (const auto& f : fills_) if (f.rgb == l.rgb && f.b.x1 - f.b.x0 < 45 && f.b.y1 - f.b.y0 < 14) offer(f.b);
         if (best.empty()) {  // written at the right end of the line
             const auto [x, y] = l.p.back();
@@ -1162,6 +1232,7 @@ std::vector<ReadChart> read_charts(const std::vector<ChartFill>& all, const std:
         if (keep) out.push_back(std::move(f));
     }
     upright.lines(lines, out);
+    if (const auto dots = upright.dot_series(lines, out); !dots.empty()) upright.lines(dots, out);
     // Shaded cells of a table look like bars, but a chart leaves few numbers inside of it unexplained.
     std::erase_if(out, [&](const ReadChart& c) {
         size_t left = 0;
