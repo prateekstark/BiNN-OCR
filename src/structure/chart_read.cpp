@@ -563,24 +563,38 @@ private:
             have += !names[k].empty();
         }
         if (have * 10 < groups.size() * 7 && !flat_ && groups.size() >= 6) {  // only every second, third or fifth year has a label
-            std::vector<std::pair<double, double>> known;  // place in the row of bars, year
-            std::vector<int> years;
+            // Years in one row that grow evenly with their place: every bar gets the year of its own place.
+            std::map<int, std::vector<int>> rows;
             for (int w : band) {
                 const std::string& t = words_[static_cast<size_t>(w)].text;
-                if (t.size() != 4 || (t[0] != '1' && t[0] != '2') || !std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isdigit(ch); })) continue;
-                size_t near = 0;
-                for (size_t k = 1; k < at.size(); ++k) if (std::abs(at[k] - box_[static_cast<size_t>(w)].cx()) < std::abs(at[near] - box_[static_cast<size_t>(w)].cx())) near = k;
-                known.push_back({static_cast<double>(near), std::atof(t.c_str())}), years.push_back(w);
+                if (t.size() == 4 && (t[0] == '1' || t[0] == '2') && std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isdigit(ch); })) rows[static_cast<int>(std::lround(box_[static_cast<size_t>(w)].cy() / 2))].push_back(w);
             }
-            if (known.size() >= 3) {
-                std::sort(known.begin(), known.end());
-                const double per = (known.back().second - known.front().second) / std::max(1.0, known.back().first - known.front().first);
-                const bool fits = std::abs(per - 1) < 0.01 && std::all_of(known.begin(), known.end(), [&](const auto& q) { return std::abs(q.second - q.first - known[0].second + known[0].first) < 0.5; });
-                if (fits) {
-                    have = names.size();
-                    for (size_t k = 0; k < names.size(); ++k) names[k] = std::to_string(static_cast<int>(std::lround(known[0].second + static_cast<double>(k) - known[0].first))), cat[k].clear();
-                    cat[0] = years;
+            for (auto it = rows.begin(); it != rows.end(); ++it) {
+                std::vector<int> row = it->second;
+                if (const auto next = std::next(it); next != rows.end() && next->first == it->first + 1) row.insert(row.end(), next->second.begin(), next->second.end());
+                if (row.size() < 3) continue;
+                double sx = 0, sy = 0, sxx = 0, sxy = 0;
+                const double n = static_cast<double>(row.size());
+                const auto X = [&](int w) { return static_cast<double>(box_[static_cast<size_t>(w)].cx()); };
+                const auto V = [&](int w) { return std::atof(words_[static_cast<size_t>(w)].text.c_str()); };
+                for (int w : row) sx += X(w), sy += V(w), sxx += X(w) * X(w), sxy += X(w) * V(w);
+                const double det = n * sxx - sx * sx;
+                if (det <= 0) continue;
+                const double per = (n * sxy - sx * sy) / det, zero = (sy - per * sx) / n;
+                if (per <= 0 || !std::all_of(row.begin(), row.end(), [&](int w) { return std::abs(zero + per * X(w) - V(w)) < 0.35; })) continue;
+                std::vector<double> year;
+                float off = 0;
+                for (float x : at) year.push_back(zero + per * x), off += static_cast<float>(year.back() - std::round(year.back()));
+                off /= static_cast<float>(at.size());
+                bool fits = std::abs(off) < 0.35f;
+                for (size_t k = 0; k < year.size() && fits; ++k) {
+                    fits = std::abs(year[k] - off - std::round(year[k] - off)) < 0.25 && (k == 0 || std::lround(year[k] - off) > std::lround(year[k - 1] - off));
                 }
+                if (!fits) continue;
+                have = names.size();
+                for (size_t k = 0; k < names.size(); ++k) names[k] = std::to_string(std::lround(year[k] - off)), cat[k].clear();
+                cat[0] = row;
+                break;
             }
         }
         if (have * 10 < groups.size() * 7 || have < 2) {  // panels in a row share the labels of the first one
