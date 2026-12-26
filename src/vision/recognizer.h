@@ -57,5 +57,6 @@ std::vector<uint8_t> line_input(const uint8_t* gray, int w, int h);
 
 // Share of the words of three or more Latin letters that are in the English lexicon; 1 when there are fewer than four.
 float english_ratio(const std::string& text);
+bool english_word(const std::string& lower_case);  // in the word list
 
 }  // namespace binnocr

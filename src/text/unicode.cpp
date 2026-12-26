@@ -140,6 +140,22 @@ std::u32string nfc(std::u32string_view s) {
   return out;
 }
 
+char32_t base_letter(char32_t c) {
+  switch (c) {
+    case 0x131: return U'i';
+    case 0x142: return U'l';
+    case 0x141: return U'L';
+    case 0xF8: return U'o';
+    case 0xD8: return U'O';
+    case 0x111: return U'd';
+    case 0x110: return U'D';
+    default: break;
+  }
+  std::u32string d;
+  decompose(c, d);
+  return d.empty() ? c : d[0];
+}
+
 std::u32string squeeze_space(std::u32string_view s) {
   std::u32string o;
   for (uint32_t c : s) {

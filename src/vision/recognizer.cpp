@@ -1460,6 +1460,17 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
     return res;
 }
 
+bool english_word(const std::string& w) {
+    const EnLexModel& m = en_lex_model();
+    int32_t node = 0;
+    for (char c : w) {
+        if (c < 'a' || c > 'z') return false;
+        node = m.trie[static_cast<size_t>(node)][static_cast<size_t>(c - 'a')];
+        if (node <= 0) return false;
+    }
+    return node > 0 && m.is_word[static_cast<size_t>(node)] != 0;
+}
+
 float english_ratio(const std::string& text) {
     const EnLexModel& m = en_lex_model();
     size_t words = 0, known = 0;

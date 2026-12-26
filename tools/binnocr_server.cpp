@@ -494,6 +494,45 @@ void take_margin_notes(std::vector<LineBox>& p_boxes, std::vector<DocLine>& p_li
     }
 }
 
+// On an English page, accents inside of English words and single letters of other scripts are misreadings of worn print.
+void clean_english_page(std::vector<DocLine>& lines) {
+    std::string all;
+    for (const auto& l : lines) if (l.text.compare(0, 2, "$$") != 0) all += l.text + "\n";
+    if (all.size() < 300 || english_ratio(all) < 0.5f) return;
+    size_t latin = 0, marked = 0;
+    for (char32_t c : decode_utf8(all)) latin += c < 128 && std::isalpha(static_cast<int>(c)), marked += c >= 0xC0 && c < 0x250;
+    if (marked * 50 > latin) return;  // some other language with English in it
+    for (auto& l : lines) {
+        if (l.text.compare(0, 2, "$$") == 0 || std::none_of(l.text.begin(), l.text.end(), [](char c) { return static_cast<unsigned char>(c) >= 0x80; })) continue;
+        const std::u32string u = decode_utf8(l.text);
+        size_t foreign = 0, letters = 0;
+        for (char32_t c : u) foreign += c >= 0x900 && c < 0xD80, letters += c < 0x250 && (c >= 0xC0 || std::isalpha(static_cast<int>(c)));
+        std::u32string o;
+        for (size_t a = 0; a < u.size();) {
+            if (u[a] == U' ') { o += u[a++]; continue; }
+            size_t b = a;
+            while (b < u.size() && u[b] != U' ') ++b;
+            std::u32string t = u.substr(a, b - a);
+            a = b;
+            if (foreign * 4 < letters) std::erase_if(t, [](char32_t c) { return (c >= 0x900 && c < 0xD80) || c == 0x200C || c == 0x200D; });
+            if (t.empty()) { if (!o.empty() && o.back() == U' ') o.pop_back(); continue; }
+            for (size_t k = 0; k < t.size(); ++k) if (t[k] == 0x2030 && (t.size() == 1 || (k && t[k - 1] < 128 && std::isdigit(static_cast<int>(t[k - 1]))))) t[k] = U'%';
+            if (std::any_of(t.begin(), t.end(), [](char32_t c) { return c >= 0xC0 && c < 0x250; })) {
+                std::u32string plain;
+                std::string word;
+                for (char32_t c : t) {
+                    const char32_t q = c >= 0xC0 && c < 0x250 ? base_letter(c) : c;
+                    plain += q;
+                    if (q < 128 && std::isalpha(static_cast<int>(q))) word += static_cast<char>(std::tolower(static_cast<int>(q)));
+                }
+                if ((word.size() >= 3 && english_word(word)) || t.size() == 1) t = plain;
+            }
+            o += t;
+        }
+        l.text = encode_utf8(o);
+    }
+}
+
 // Pictures on a page image, in pixels: whole ones, and bar charts put together from their bars.
 std::vector<PdfRule> pictures_on(const GrayImage& img, const std::vector<PictureBox>& text, const std::vector<PictureBox>& tables) {
     std::vector<PdfRule> out, bars, words;
@@ -674,6 +713,7 @@ bool legible(const std::vector<std::vector<std::string>>& rows) {
             ++cells;
             if (c.empty()) continue;
             ++filled;
+            if (c == "$" || c == "-" || c == "\xE2\x82\xAC" || c == "\xC2\xA3" || c == "\xE2\x80\x93" || c == "\xE2\x80\x94" || c == "%") { ++good; continue; }  // a column of signs
             size_t alnum = 0, other = 0;
             for (unsigned char ch : c) { alnum += std::isalnum(ch) != 0; other += ch > ' ' && !std::isalnum(ch); }
             good += alnum >= 1 && alnum >= other && (alnum >= 2 || std::isdigit(static_cast<unsigned char>(c[0])));
@@ -740,6 +780,9 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
     {
         auto under = [&](const TRule& r, bool part) {
             if (r.x1 - r.x0 < 4.f * (r.y1 - r.y0)) return false;
+            // The border of a cell meets the lines at its sides; an underline ends in the open.
+            const float ry = 0.5f * (r.y0 + r.y1);
+            if (std::any_of(rules.begin(), rules.end(), [&](const TRule& v) { return v.y1 - v.y0 > 4.f * (v.x1 - v.x0) && v.x1 > r.x0 - 4 && v.x0 < r.x1 + 4 && v.y0 < ry + 4 && v.y1 > ry - 4; })) return false;
             for (size_t i = 0; i < boxes.size(); ++i) {
                 const LineBox& b = boxes[i];
                 const float y = 0.5f * (r.y0 + r.y1);
@@ -781,7 +824,7 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
     {
         std::vector<size_t> hit;
         for (size_t i = 0; i < cells.size(); ++i) {
-            if (cells[i].text != "S" && cells[i].text != "s") continue;
+            if (cells[i].text != "S" && cells[i].text != "s" && cells[i].text != "\xC2\xA7") continue;
             const LineBox& b = cells[i].box;
             const Cell* next = nullptr;
             for (const auto& c : cells) if (c.box.x0 > b.x1 - 1 && std::abs(c.box.y0 + c.box.y1 - b.y0 - b.y1) < b.y1 - b.y0 && (!next || c.box.x0 < next->box.x0)) next = &c;
@@ -858,6 +901,31 @@ std::string fix_latin_confusions(const std::string& s) {
                 for (const auto& [g, c] : kMap) if (s.compare(i, 2, g) == 0) { o.push_back(c); i += 2; done = true; break; }
         }
         if (!done) o.push_back(s[i++]);
+    }
+    // One Indian letter among Latin ones is a speck or a point.
+    {
+        size_t latin = 0, indic = 0, at = 0;
+        for (size_t i = 0; i < o.size(); ++i) {
+            const auto c = static_cast<unsigned char>(o[i]);
+            latin += std::isalnum(c) != 0;
+            if (c == 0xE0 && i + 2 < o.size() && static_cast<unsigned char>(o[i + 1]) >= 0xA4) ++indic, at = i;
+        }
+        if (indic == 1 && latin >= 2) {
+            const bool point = at + 3 < o.size() && std::isdigit(static_cast<unsigned char>(o[at + 3])) && (at == 0 || o[at - 1] == ' ' || std::isdigit(static_cast<unsigned char>(o[at - 1])));
+            o.replace(at, 3, point ? "." : "");
+        }
+    }
+    // "§500,000": the section sign has an amount behind it, never thousands or cents.
+    for (size_t i = o.find("\xC2\xA7"); i != std::string::npos; i = o.find("\xC2\xA7", i + 1)) {
+        size_t j = i + 2, digits = 0, since = 0;
+        bool amount = false;
+        while (j < o.size() && o[j] == ' ' && j < i + 3) ++j;
+        for (; j < o.size() && (std::isdigit(static_cast<unsigned char>(o[j])) || o[j] == ',' || o[j] == '.'); ++j) {
+            if (std::isdigit(static_cast<unsigned char>(o[j]))) ++digits, ++since, amount = amount || (since == 3 && digits > 3 && o[j - 3] == ',');
+            else since = 0;
+        }
+        const bool cents = since == 2 && digits > 2 && o[j - 3] == '.' && (j == o.size() || !std::isdigit(static_cast<unsigned char>(o[j])));
+        if (amount || cents || o.compare(j, 8, " million") == 0 || o.compare(j, 8, " billion") == 0) o.replace(i, 2, "$");
     }
     // "S7.1 billion", "S298,208": a dollar sign before an amount.
     for (size_t i = 0; i + 3 < o.size(); ++i) {
@@ -1736,6 +1804,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             }
             for (auto& dl : dlines) if (dl.lang == "en" && dl.text.compare(0, 2, "$$") != 0) dl.text = fix_latin_confusions(dl.text);
             for (auto& dl : dlines) if (dl.lang == "ml") dl.text = modern_malayalam(dl.text);
+            clean_english_page(dlines);
             for (auto& dl : dlines) if (dl.lang == "en") dl.text = wrap_inline_equations(dl.text);
             if (!exercises.empty()) {
                 // Some room for exponents, but never into the row above or below.

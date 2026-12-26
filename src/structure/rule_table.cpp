@@ -1205,6 +1205,35 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
     return (again >= 4) + (lines >= 3) + (num >= 0.25f) + (num >= 0.45f) + (fill >= 0.9f && rows >= 0.9f) - text - mixed - (per > 3.5f) - (fill < 0.6f) - bulleted;
 }
 
+// Section headings above a table ("A. Historical Experience") and notes below it ("* Includes ...") are no rows of it.
+void trim_outer_rows(BuiltTable& t) {
+    auto& R = t.block.table_rows;
+    auto& C = t.block.table_cells;
+    auto& L = t.block.lines;
+    auto only = [](const std::vector<std::string>& r) -> const std::string* {
+        const std::string* one = nullptr;
+        for (const auto& c : r) if (!c.empty()) { if (one) return nullptr; one = &c; }
+        return one;
+    };
+    auto section = [](const std::string& x) {  // "A. Words", "II. Words"
+        const size_t p = x.find(". ");
+        return p != std::string::npos && p >= 1 && p <= 3 && std::all_of(x.begin(), x.begin() + static_cast<long>(p), [](unsigned char c) { return std::isupper(c); }) && word_count(x) >= 2 && word_count(x) <= 9 && !std::any_of(x.begin(), x.end(), [](unsigned char c) { return std::isdigit(c); });
+    };
+    auto plain = [&](size_t r) { return r < C.size() && std::all_of(C[r].begin(), C[r].end(), [](const TableCell& c) { return c.rowspan == 1; }); };
+    while (R.size() > 3 && L.size() > 3 && plain(0)) {
+        const auto* x = only(R.front());
+        if (!x || !section(*x) || L.front().text != *x) break;
+        R.erase(R.begin()), C.erase(C.begin()), L.erase(L.begin());
+        t.y0 = std::max(t.y0, L.front().y0 - 1);
+    }
+    while (R.size() > 3 && L.size() > 3 && plain(R.size() - 1)) {
+        const auto* x = only(R.back());
+        if (!x || !(section(*x) || (x->size() > 8 && (*x)[0] == '*' && std::isalpha(static_cast<unsigned char>((*x)[(*x)[1] == ' ' ? 2 : 1])))) || L.back().text != *x) break;
+        R.pop_back(), C.pop_back(), L.pop_back();
+        t.y1 = std::min(t.y1, L.back().y1 + 1);
+    }
+}
+
 std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, const std::vector<TRule>& rules, float page_w, const std::vector<BuiltTable>& taken) {
     std::vector<BuiltTable> out;
     std::vector<int> free;
@@ -1304,6 +1333,7 @@ std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, co
     }
     std::erase_if(out, [&](const BuiltTable& t) { return table_evidence(t, words, rules, false) < 1; });
     take_in_headings(out, words);
+    for (auto& t : out) trim_outer_rows(t);
     return out;
 }
 
@@ -1622,6 +1652,7 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
             break;
         }
     }
+    for (auto& t : out) trim_outer_rows(t);
     return out;
 }
 
