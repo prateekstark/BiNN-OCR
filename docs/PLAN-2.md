@@ -432,3 +432,18 @@ after the last three of its word. The recognizer uses it only for lines below a 
 | Mozhi line pages, character accuracy | 94.96 % | 95.76 % |
 
 Every language gains on every set. The printed lines come from the same generator as the training texts, so their gain is flattered.
+
+## 18. Table-structure model: float test (running since 2026-12-26)
+
+Question: does a small model find columns and rows clearly better than the rules? If not, this part stops here.
+
+- **Model** (`research/table_net.py`): 0.95 million weights, float for now. It sees the words of one table (place, shape, hashed text), 128 places across the table and the text lines. It answers where the column borders are and which line begins a new row. It copies no text.
+- **Data**: FinTabNet.c and a third of PubTables-1M (both CDLA-Permissive 2.0), word boxes and structure only. A tenth of the companies and papers is kept for validation and never trained on; the official test part is left out.
+- **Augmentation** (`research/table_aug.py`): every sample is made afresh. About 60 % are set again from the cell contents with other widths, alignments, line breaks, spacing, and some of the rows and columns. Most samples then get the damage of scans and OCR: skew, waves, uneven boxes, joined and split words, misread letters, lost words, specks. It works on word boxes, not on pixels: the model never sees the image.
+- **Label repair**: the boxes of FinTabNet.c cut through leader dots, so part of the dots counted as numbers. Leader dots are removed before training, and must be removed before the model is asked.
+- **Rules on 749 validation tables of FinTabNet.c** (no ruling lines given, so this is a little unfair to them):
+
+| | relation F1 | table exactly right | columns | rows |
+|---|---|---|---|---|
+| as printed | 0.873 | 0.491 | 0.908 | 0.724 |
+| augmented | 0.710 | 0.280 | 0.712 | 0.511 |
