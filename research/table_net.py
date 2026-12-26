@@ -57,6 +57,7 @@ class Net(nn.Module):
         super().__init__(); s.word, s.bin, s.line = nn.Linear(20, d), nn.Linear(20, d), nn.Linear(20, d); s.emb = nn.Embedding(2048, d); s.pos = nn.Embedding(MAXL, d); s.kind = nn.Embedding(3, d); nn.init.normal_(s.emb.weight, std=0.02); nn.init.normal_(s.pos.weight, std=0.02); nn.init.normal_(s.kind.weight, std=0.02)
         s.freq = nn.Parameter(2 ** torch.arange(6).float() * math.pi, requires_grad=False); s.xs = nn.Linear(12, d)
         l = nn.TransformerEncoderLayer(d, heads, 3 * d, 0.05, "gelu", batch_first=True, norm_first=True); s.enc = nn.TransformerEncoder(l, layers, enable_nested_tensor=False); s.norm = nn.LayerNorm(d); s.col, s.new = nn.Linear(d, 1), nn.Linear(d, 1)
+        s.ask, s.at, s.up, s.top = nn.Linear(d, 96), nn.Linear(d, 48), nn.Linear(d, 48), nn.Linear(d, 48)  # every word points at the place of its first and last column and at the first line of its row
 
     def wave(s, x): a = x[..., None] * s.freq; return s.xs(torch.cat([a.sin(), a.cos()], -1))
 
@@ -65,47 +66,41 @@ class Net(nn.Module):
         c = s.bin(b["bin"]) + s.wave(b["bin"][..., 0]) + s.kind.weight[1]; l = s.line(b["line"]) + s.pos.weight[:b["line"].shape[1]] + s.wave(b["line"][..., 3]) + s.kind.weight[2]
         B = len(c); mask = torch.cat([b["wmask"], torch.zeros(B, BINS, dtype=torch.bool, device=c.device), b["lmask"]], 1)
         z = s.norm(s.enc(torch.cat([w, c, l], 1), src_key_padding_mask=mask)); n = w.shape[1]
-        return s.col(z[:, n:n + BINS])[..., 0], s.new(z[:, n + BINS:])[..., 0]
+        w, c, l = z[:, :n], z[:, n:n + BINS], z[:, n + BINS:]; q = s.ask(w); k = s.at(c).transpose(1, 2) / 7
+        up = (s.up(w) @ s.top(l).transpose(1, 2) / 7).float().masked_fill(b["lmask"][:, None], -1e4)
+        return s.col(c)[..., 0], s.new(l)[..., 0], q[..., :48] @ k, q[..., 48:] @ k, up
 
 
 def batch(I, dev):
     n = max(len(i[0]["word"]) for i in I); m = max(len(i[0]["line"]) for i in I); B = len(I)
-    b = dict(word=np.zeros((B, n, 20), np.float32), id=np.zeros((B, n), np.int64), row=np.zeros((B, n), np.int64), bin=np.stack([i[0]["bin"] for i in I]), line=np.zeros((B, m, 20), np.float32), wmask=np.ones((B, n), bool), lmask=np.ones((B, m), bool)); col = np.stack([i[1][0] for i in I]) if I[0][1] else None; new = np.full((B, m), -1, np.float32)
+    b = dict(word=np.zeros((B, n, 20), np.float32), id=np.zeros((B, n), np.int64), row=np.zeros((B, n), np.int64), bin=np.stack([i[0]["bin"] for i in I]), line=np.zeros((B, m, 20), np.float32), wmask=np.ones((B, n), bool), lmask=np.ones((B, m), bool)); col = np.stack([i[1][0] for i in I]) if I[0][1] else None; new = np.full((B, m), -1, np.float32); word = np.full((B, n, 3), -1, np.int64)
     for k, (f, t) in enumerate(I):
         a, c = len(f["word"]), len(f["line"]); b["word"][k, :a] = f["word"]; b["id"][k, :a] = f["id"]; b["row"][k, :a] = f["row"]; b["line"][k, :c] = f["line"]; b["wmask"][k, :a] = False; b["lmask"][k, :c] = False
-        if t: new[k, :c] = t[1]
+        if t: new[k, :c] = t[1]; word[k, :a] = t[2]
     b = {k: torch.as_tensor(v, device=dev) for k, v in b.items()}
-    return b, (torch.as_tensor(col, device=dev) if col is not None else None), torch.as_tensor(new, device=dev)
+    return b, (torch.as_tensor(col, device=dev) if col is not None else None), torch.as_tensor(new, device=dev), torch.as_tensor(word, device=dev)
 
 
-def grid(W, f, pc, pn):
-    """The table as rows of cell texts, from the two answers."""
-    X = f["x1"] - f["x0"]; cuts = []; b = 0
+def borders(W, f, pc):
+    """Column borders: the emptiest place of every run of places that were called a gap."""
+    X = f["x1"] - f["x0"]; cuts = []; b = 0; xs = np.asarray([[w[0], w[2]] for w in W])
     while b < BINS:
         if pc[b] < 0.5: b += 1; continue
         e = b
         while e < BINS and pc[e] >= 0.5: e += 1
-        a, z = f["x0"] + b / BINS * X, f["x0"] + e / BINS * X; best = None  # the emptiest place of the run
-        for x in np.linspace(a, z, 4 * (e - b) + 1): n = sum(w[0] < x < w[2] for w in W); d = min([min(abs(x - w[0]), abs(x - w[2])) for w in W]); best = min(best, (n, -d, x)) if best else (n, -d, x)
-        cuts.append(best[2]); b = e
-    R = []
-    for n, l in enumerate(f["lines"]):
-        if n == 0 or pn[n] >= 0.5 or not R: R.append([])
-        R[-1].append(l)
-    G = []
-    for r in R:
-        c = [[] for _ in range(len(cuts) + 1)]
-        for l in r:
-            run = []
-            for i in l:  # words closer than a space belong together, also across a border: a heading over several columns
-                if run and W[i][0] - W[run[-1]][2] > 0.6 * (W[i][3] - W[i][1]) or run and any(W[run[-1]][2] <= x <= W[i][0] for x in cuts): c[place(W, run, cuts)] += run; run = []
-                run.append(i)
-            if run: c[place(W, run, cuts)] += run
-        G.append([" ".join(W[i][4] for i in q) for q in c])
-    return G
+        x = np.linspace(f["x0"] + b / BINS * X, f["x0"] + e / BINS * X, 4 * (e - b) + 1); over = ((xs[:, :1] < x) & (xs[:, 1:] > x)).sum(0); far = np.minimum(abs(xs[:, :1] - x), abs(xs[:, 1:] - x)).min(0)
+        cuts.append(float(x[np.lexsort((-far, over))[0]])); b = e
+    return [c for c in cuts if (xs.mean(1) < c).any() and (xs.mean(1) > c).any()]
 
 
-def place(W, run, cuts): return int(np.searchsorted(cuts, W[run[0]][0] + 0.5 * (W[run[0]][2] - W[run[0]][0])))
+def grid(W, f, pc, pn, left, right, up):
+    """The table as rows of cell texts, and its spans as (row, first column, last column). left, right, up: for every word the shares of the places and lines."""
+    X = f["x1"] - f["x0"]; cuts = borders(W, f, pc); n = len(cuts) + 1; col = np.searchsorted(cuts, f["x0"] + (np.arange(BINS) + 0.5) / BINS * X); L = f["lines"]
+    start = [i for i in range(len(L)) if i == 0 or pn[i] >= 0.5]; S = lambda q: np.stack([q[:, col == c].sum(1) for c in range(n)], 1)
+    a, z, r = S(left).argmax(1), S(right).argmax(1), up[:, start].argmax(1); G = [["" for _ in range(n)] for _ in start]; spans = set()
+    for l in L:
+        for i in l: G[r[i]][a[i]] += (" " if G[r[i]][a[i]] else "") + W[i][4]; spans |= {(int(r[i]), int(a[i]), int(z[i]))} if z[i] > a[i] else set()
+    return G, spans
 
 
 def placed_targets(W, f):
@@ -129,7 +124,16 @@ def placed_targets(W, f):
         v = [W[i][5] for i in l if W[i][5] is not None]
         if not v: new[n] = -1; continue
         r = max(set(v), key=v.count); new[n] = float(r > last); last = max(last, r)
-    return col, new
+    # for every word: middle of its first and last column, first line of its row; -1 where it cannot be said
+    mid = {c: min(BINS - 1, max(0, int(((lo[c] + hi[c]) / 2 - f["x0"]) / X * BINS))) for c in C}; first = {}; word = np.full((len(W), 3), -1, np.int64)
+    for n, l in enumerate(f["lines"]):
+        if new[n] == 1: v = [W[i][5] for i in l if W[i][5] is not None]; first[max(set(v), key=v.count)] = n
+    for i, w in enumerate(W):
+        if w[5] is None: continue
+        a, b = [c for c in C if c >= w[6]], [c for c in C if c <= w[7]]
+        if a and b and a[0] <= b[-1]: word[i, :2] = mid[a[0]], mid[b[-1]]
+        word[i, 2] = first.get(w[5], -1)
+    return col, new, word
 
 
 def example(T, g, plain=False):
@@ -178,34 +182,40 @@ class Stream(torch.utils.data.IterableDataset):
 
 
 def check(net, V, dev):
-    """Share of tables whose columns, rows and both are entirely right."""
-    net.eval(); ok = np.zeros(3); runs = lambda q: (q[:, 1:] > q[:, :-1]).sum(1) + (q[:, 0] > 0)
+    """Share of tables whose columns, rows, and words with their columns and rows are entirely right; last the share of right words."""
+    net.eval(); ok = np.zeros(4); words = 0; runs = lambda q: (q[:, 1:] > q[:, :-1]).sum(1) + (q[:, 0] > 0)
     with torch.no_grad():
         for i in range(0, len(V), 24):
-            b, col, new = batch(V[i:i + 24], dev); pc, pn = net(b); a, t = (pc > 0).int(), (col > 0.5).int()
-            meets = ((a > 0) & (t > 0)).int(); c = (runs(a) == runs(t)) & (runs(meets) == runs(t)); r = (((pn > 0) == (new > 0.5)) | (new < 0)).all(1); ok += [c.sum().item(), r.sum().item(), (c & r).sum().item()]
-    net.train(); return ok / max(1, len(V))
+            b, col, new, word = batch(V[i:i + 24], dev); pc, pn, *pw = net(b); a, t = (pc > 0).int(), (col > 0.5).int()
+            meets = ((a > 0) & (t > 0)).int(); c = (runs(a) == runs(t)) & (runs(meets) == runs(t)); r = (((pn > 0) == (new > 0.5)) | (new < 0)).all(1)
+            seg = torch.cat([torch.zeros_like(t[:, :1]), ((t[:, 1:] > t[:, :-1]).int()).cumsum(1)], 1); known = word >= 0; w = torch.ones_like(word[..., 0], dtype=torch.bool)
+            for k in range(3):
+                g, y = pw[k].argmax(-1), word[..., k].clamp(min=0); w &= ((g == y) if k == 2 else seg.gather(1, g) == seg.gather(1, y)) | ~known[..., k]
+            m = known.any(-1); ok += [c.sum().item(), r.sum().item(), (c & r & w.all(1)).sum().item(), (w & m).sum().item()]; words += m.sum().item()
+    net.train(); return ok / np.asarray([len(V) or 1] * 3 + [words or 1])
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--data", required=True, nargs="+"); ap.add_argument("--out", required=True); ap.add_argument("--steps", type=int, default=200000); ap.add_argument("--bs", type=int, default=24); ap.add_argument("--lr", type=float, default=6e-4); ap.add_argument("--d", type=int, default=128); ap.add_argument("--layers", type=int, default=4); ap.add_argument("--max", type=int, default=0); ap.add_argument("--workers", type=int, default=3); ap.add_argument("--every", type=int, default=2000); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--data", required=True, nargs="+"); ap.add_argument("--out", required=True); ap.add_argument("--steps", type=int, default=200000); ap.add_argument("--bs", type=int, default=24); ap.add_argument("--lr", type=float, default=6e-4); ap.add_argument("--d", type=int, default=128); ap.add_argument("--layers", type=int, default=4); ap.add_argument("--max", type=int, default=0); ap.add_argument("--workers", type=int, default=3); ap.add_argument("--every", type=int, default=2000); ap.add_argument("--amp", action="store_true"); a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); t0 = time.time(); D = read(a.data, a.max); g = random.Random(7); pick = g.sample(D["val"], min(480, len(D["val"])))
     clean = [e for e in (example(unpack(x[1]), g, True) for x in pick) if e]; hard = [e for e in (example(unpack(x[1]), g) for x in pick) if e]
-    dev = "cuda" if torch.cuda.is_available() else "cpu"; net = Net(a.d, a.layers).to(dev); ema = Net(a.d, a.layers).to(dev); ema.load_state_dict(net.state_dict()); opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=0.02); first, best = 1, 0
+    dev = "cuda" if torch.cuda.is_available() else "cpu"; net = Net(a.d, a.layers).to(dev); ema = Net(a.d, a.layers).to(dev); ema.load_state_dict(net.state_dict()); opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=0.02); first, best = 1, 0; scale = torch.amp.GradScaler(dev, enabled=a.amp, init_scale=1024.0)
     if os.path.exists(a.out + "/last.pt"): z = torch.load(a.out + "/last.pt", map_location=dev); net.load_state_dict(z["raw"]); ema.load_state_dict(z["net"]); opt.load_state_dict(z["opt"]); first, best = z["step"] + 1, z["best"] if z.get("nval") == len(D["val"]) else 0  # other data, other validation tables
     print(f"{len(D['train'])} train, {len(D['val'])} validation tables, {sum(p.numel() for p in net.parameters())} weights, from step {first}, {time.time() - t0:.0f} s", flush=True)
     it = iter(torch.utils.data.DataLoader(Stream(D["train"], a.bs, first), batch_size=None, num_workers=a.workers, prefetch_factor=6 if a.workers else None, pin_memory=dev == "cuda")); t0 = time.time(); total = recent = 0.0
     for step in range(first, a.steps + 1):
         for q in opt.param_groups: q["lr"] = a.lr * min(1, step / 1000) * (0.02 + 0.98 * 0.5 * (1 + math.cos(math.pi * step / a.steps)))
-        b, col, new = next(it); b = {k: v.to(dev, non_blocking=True) for k, v in b.items()}; col, new = col.to(dev), new.to(dev); pc, pn = net(b); m = new >= 0
-        loss = F.binary_cross_entropy_with_logits(pc, col) + F.binary_cross_entropy_with_logits(pn[m], new[m]); opt.zero_grad(set_to_none=True); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step(); total += loss.detach(); recent += loss.detach()
+        b, col, new, word = next(it); b = {k: v.to(dev, non_blocking=True) for k, v in b.items()}; col, new, word = col.to(dev), new.to(dev), word.to(dev); m = new >= 0
+        with torch.autocast(dev, dtype=torch.float16, enabled=a.amp): pc, pn, *pw = net(b)
+        loss = F.binary_cross_entropy_with_logits(pc.float(), col) + F.binary_cross_entropy_with_logits(pn.float()[m], new[m]) + 0.3 * sum(F.cross_entropy(q.float().flatten(0, 1), word[..., k].flatten(), ignore_index=-1) for k, q in enumerate(pw))
+        opt.zero_grad(set_to_none=True); scale.scale(loss).backward(); scale.unscale_(opt); nn.utils.clip_grad_norm_(net.parameters(), 1.0); scale.step(opt); scale.update(); total += loss.detach(); recent += loss.detach()
         with torch.no_grad():
             k = min(0.9995, step / (step + 100))
             for p, q in zip(ema.parameters(), net.parameters()): p.lerp_(q, 1 - k) if p.is_floating_point() else None
         if step % 100 == 0: v = (time.time() - t0) / (step - first + 1); print(f"{time.strftime('%H:%M:%S')}  {step:,} of {a.steps:,} ({100 * step / a.steps:.1f} %)  loss {float(recent) / min(100, step - first + 1):.4f}  {v:.2f} s/step  {(a.steps - step) * v / 3600:.1f} h left", flush=True); recent = 0.0
         if step % a.every == 0 or step == a.steps:
             c, h = check(ema, clean, dev), check(ema, hard, dev); v = float(c[2] + h[2]) / 2
-            print(f"step {step} loss {float(total) / a.every:.4f} | as printed: columns {c[0]:.3f} rows {c[1]:.3f} both {c[2]:.3f} | augmented: columns {h[0]:.3f} rows {h[1]:.3f} both {h[2]:.3f} | {(time.time() - t0) / (step - first + 1):.3f} s/step", flush=True); total = 0.0
+            print(f"step {step} loss {float(total) / a.every:.4f} | as printed: columns {c[0]:.3f} rows {c[1]:.3f} all {c[2]:.3f} words {c[3]:.4f} | augmented: columns {h[0]:.3f} rows {h[1]:.3f} all {h[2]:.3f} words {h[3]:.4f} | {(time.time() - t0) / (step - first + 1):.3f} s/step", flush=True); total = 0.0
             z = dict(net=ema.state_dict(), d=a.d, layers=a.layers, step=step, both=v)
             if v >= best: best = v; torch.save(z, a.out + "/best.pt")
             torch.save(dict(z, raw=net.state_dict(), opt=opt.state_dict(), best=best, nval=len(D["val"])), a.out + "/last.tmp"); os.replace(a.out + "/last.tmp", a.out + "/last.pt")
