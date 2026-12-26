@@ -406,3 +406,13 @@ Behind OCRia: old scans (22.2 against 24.3), ParseBench-2 text (62.9 against 68.
 Lower than before: Mozhi lines in Kannada and Telugu, 0.9 points each.
 
 Next: a small network for tables without rules, handwriting, the text score on scans, and the speed of scanned math.
+
+## 17. After the release
+
+**Charts.** Tuning half 56.8 -> 63.5, check half 47.5 -> 51.9. The gains came from pages with a score of zero: years under some of the bars, scales that
+run downwards or are logarithmic, lines that are clipped at the plot, panels that share a legend, bars drawn as thick strokes, dot plots. Tables did not change.
+One page of the check half was looked at by mistake while the rule for thick strokes was made.
+
+**Handwriting.** `src/vision/hand_lines.cpp` finds whole lines by their even pitch. The lines are nearly perfect on the pages that were looked at, but the olmOCR tests
+stay the same (90 of 352): the recognizer reads "portunity to send a line by him to you" as "fohonly to ere a berie by hen to gore". The letters it was
+trained on were cut by the old finders, which chop words and merge lines. Next: cut the Library of Congress letters again with the new finder, then train.

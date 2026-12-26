@@ -31,7 +31,9 @@ int main(int argc, char** argv) {
             orient_page(img, rec);
             deskew_image(img);
             float top = -1.f;
-            for (auto& set : {detect_text_lines(img), detect_printed_lines(img)}) {  // the finder with the more confident readings wins
+            std::vector<std::vector<LineBox>> sets = {detect_text_lines(img), detect_printed_lines(img)};
+            for (size_t k = 0; k < sets.size(); ++k) {  // the finder with the more confident readings wins
+                const auto set = sets[k];
                 std::vector<LineBox> s = set;
                 std::sort(s.begin(), s.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
                 if (s.size() > 40) s.resize(std::max<size_t>(40, s.size() / 2));
@@ -43,7 +45,9 @@ int main(int argc, char** argv) {
                     conf += r.confidence * n;
                     len += n;
                 }
-                if (conf / len > top && (best.empty() || set.size() >= 4)) top = conf / len, best = set;
+                // Handwriting is read badly whatever the lines are, so there its own finder only has to be nearly as good.
+                if (conf / len > top - (k == 2 ? 0.05f : 0.f) && (best.empty() || set.size() >= 4)) top = conf / len, best = set;
+                if (k == 1 && top < 0.82f) sets.push_back(detect_hand_lines(img));
             }
         }
         u32(path.size());

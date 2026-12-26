@@ -1169,6 +1169,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::map<std::array<float, 7>, RecResult> already_read;
             // Two line finders; the recognizer decides which one crops this page better.
             std::vector<LineBox> boxes;
+            bool hand = false;  // a handwritten page
             auto printed = detect_printed_lines(img, pi, "p" + std::to_string(pi));
             if (printed.size() < 4) {
                 boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
@@ -1176,7 +1177,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 // Read samples of the printed set, which is kept unless the other one reads better: a few lines of that one are
                 // enough, and none when the printed set reads well. All readings are kept for the page itself.
                 struct Sample { int set; LineBox box; RecResult read; };
-                float conf[2] = {0.f, 0.f}, len[2] = {1e-3f, 1e-3f};
+                float conf[3] = {0.f, 0.f, 0.f}, len[3] = {1e-3f, 1e-3f, 1e-3f};
                 auto sample = [&](std::vector<LineBox> c, int set, size_t parts) {
                     std::sort(c.begin(), c.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
                     if (c.size() > 40) c.resize(std::max<size_t>(40, c.size() / 2));
@@ -1202,6 +1203,15 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 const float q_old = boxes.empty() ? 0.f : conf[0] / len[0], q_new = conf[1] / len[1];
                 if (q_new > q_old - 0.015f) boxes = std::move(printed);  // it keeps margin notes and columns apart
                 std::fprintf(stderr, "[lines] printed %.3f vs strips %.3f\n", q_new, q_old);
+                // Neither reads: it may be handwriting, which has a finder of its own.
+                if (const float q = std::max(q_old, q_new); q < 0.82f) {
+                    auto lines = detect_hand_lines(img, pi, "p" + std::to_string(pi));
+                    if (lines.size() >= 3) {
+                        sample(lines, 2, 10);
+                        std::fprintf(stderr, "[lines] handwriting %.3f with %zu lines\n", conf[2] / len[2], lines.size());
+                        if (conf[2] / len[2] > q + 0.02f) boxes = std::move(lines), hand = true;
+                    }
+                }
             }
             // 8-head BiPageUNet-Multi neural layout:
             //   ch 7 (gutter): split lines that accidentally bridged a column gutter
@@ -1209,7 +1219,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             //   ch 6 (math), ch 3 (hf), ch 2 (head): semantic routing & tagging
             std::vector<bool> neural_math;
             std::vector<bool> neural_table;
-            if (use_net && !boxes.empty()) {
+            if (use_net && !boxes.empty() && !hand) {
                 PageMasks pm = masks.get();
                 // Columns of a line that hold ink; kept, because neighbouring lines ask for them again.
                 std::map<std::array<float, 7>, std::vector<char>> ink_cache;

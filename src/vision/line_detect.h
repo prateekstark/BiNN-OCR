@@ -33,6 +33,9 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx = 0,
 // baselines, so tightly set lines are not merged. Not meant for cursive writing.
 std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx = 0, const std::string& page_id = "p0");
 
+// Line finder for handwritten pages: whole lines at an even pitch, also on two pages side by side.
+std::vector<LineBox> detect_hand_lines(const GrayImage& img, int page_idx = 0, const std::string& page_id = "p0");
+
 // High-resolution (ds=1, tight inter-cell gap) line/cell detector inside a table ROI.
 std::vector<LineBox> detect_text_lines_table_roi(const GrayImage& img, const LineBox& roi,
                                                  int page_idx = 0, const std::string& page_id = "p0_t");
