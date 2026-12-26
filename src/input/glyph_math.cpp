@@ -2066,6 +2066,34 @@ MarginNotice margin_notice(const GlyphPage& pg) {
     return n;
 }
 
+// Footnote marks and exponents: small digits that stand higher than the letter before them.
+std::vector<char> raised_digits(const GlyphPage& pg) {
+    const auto& v = pg.glyphs;
+    std::vector<char> up(v.size(), 0);
+    auto digit = [&](size_t k) { return v[k].uni >= '0' && v[k].uni <= '9'; };
+    auto small = [&](size_t k, const PdfGlyph& p) { return v[k].size < 0.82f * p.size && p.base - v[k].base > 0.18f * p.size && p.base - v[k].base < 0.75f * p.size; };
+    for (size_t k = 1; k < v.size(); ++k) {
+        if (up[k] || !digit(k)) continue;
+        const auto& p = v[k - 1];
+        const float gap = v[k].x - p.x - p.adv;
+        if (!small(k, p) || gap < -0.25f * p.size || gap > 0.35f * p.size || p.text.empty()) continue;
+        const uint32_t c = p.uni;
+        if (!(c >= 0x80 || std::isalnum(static_cast<int>(c)) || c == '.' || c == ',' || c == ')' || c == '"' || c == '\'' || c == '%' || c == ':' || c == ';')) continue;
+        size_t e = k;  // the whole mark: "12", "1,2", "1-3"
+        while (e < v.size() && small(e, p) && v[e].x - v[e - 1].x - v[e - 1].adv < 0.35f * p.size && v[e].x > v[e - 1].x && (digit(e) || (e + 1 < v.size() && digit(e + 1) && small(e + 1, p) && (v[e].uni == ',' || v[e].uni == '-' || v[e].uni == 0x2013)))) ++e;
+        if (e < v.size() && v[e].x > v[e - 1].x && v[e].x - v[e - 1].x - v[e - 1].adv < 0.3f * p.size && std::abs(v[e].base - p.base) < 0.8f * p.size) {
+            const uint32_t n = v[e].uni;
+            if (n == '/' || n == 0x2044 || n == 0x2215 || (small(e, p) && n < 0x80 && std::isalpha(static_cast<int>(n)))) continue;  // a fraction, or "1st" with a raised tail
+        }
+        // Prices with raised cents.
+        size_t a = k - 1;
+        while (a > 0 && std::abs(v[a - 1].base - p.base) < 0.1f * p.size && v[a].x - v[a - 1].x - v[a - 1].adv < 0.15f * p.size && v[a].x > v[a - 1].x && (digit(a) || v[a].uni == '.' || v[a].uni == ',')) --a;
+        if (v[a].uni == '$' || v[a].uni == 0x20AC || v[a].uni == 0xA3) continue;
+        for (size_t q = k; q < e; ++q) up[q] = 1;
+    }
+    return up;
+}
+
 std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPage>& pages) {
     std::string out;
     out.reserve(xml.size() + 4096);
@@ -2078,7 +2106,8 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
         const auto spans = extract_glyph_math(pg);
         // A few sideways words on an upright page are margin stamps ("arXiv:...", "Downloaded from ...").
         const bool drop_rotated = !pg.rotated.empty() && pg.rotated.size() * (margin_notice(pg).text.empty() ? 5 : 3) < pg.glyphs.size() + pg.hidden;
-        const bool fixed = std::any_of(pg.glyphs.begin(), pg.glyphs.end(), [](const PdfGlyph& q) { return q.flags & 2; });
+        const auto up = raised_digits(pg);
+        const bool fixed = std::any_of(pg.glyphs.begin(), pg.glyphs.end(), [](const PdfGlyph& q) { return q.flags & 2; }) || std::any_of(up.begin(), up.end(), [](char q) { return q != 0; });
         if (spans.empty() && !drop_rotated && !fixed) { out.append(xml, pos, pe - pos); pos = pe; continue; }
         std::vector<int> owner(pg.glyphs.size(), -1);
         for (size_t s = 0; s < spans.size(); ++s) for (int g : spans[s].glyphs) owner[static_cast<size_t>(g)] = static_cast<int>(s);
@@ -2107,7 +2136,7 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
                 const float cx = q.x + 0.5f * q.adv;
                 if (cx < x0 - 0.1f || cx > x1 + 0.1f || q.base < y0 || q.base - 0.3f * q.size > y1) continue;
                 in.push_back(static_cast<int>(g));
-                hit = hit || owner[g] >= 0 || (q.flags & 2);
+                hit = hit || owner[g] >= 0 || (q.flags & 2) || up[g];
             }
             out.append(xml, cur, ws - cur);
             bool sideways = false;
@@ -2124,7 +2153,10 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
                     if (owner[static_cast<size_t>(g)] >= 0) { flush(); emit_span(static_cast<size_t>(owner[static_cast<size_t>(g)])); continue; }
                     const auto& q = pg.glyphs[static_cast<size_t>(g)];
                     if (t.empty()) tx0 = q.x;
-                    t += q.text;
+                    if (up[static_cast<size_t>(g)]) {
+                        static const char* const kUp[] = {"\xE2\x81\xB0", "\xC2\xB9", "\xC2\xB2", "\xC2\xB3", "\xE2\x81\xB4", "\xE2\x81\xB5", "\xE2\x81\xB6", "\xE2\x81\xB7", "\xE2\x81\xB8", "\xE2\x81\xB9"};
+                        t += q.uni >= '0' && q.uni <= '9' ? kUp[q.uni - '0'] : q.uni == '-' || q.uni == 0x2013 ? "\xE2\x81\xBB" : q.text;
+                    } else t += q.text;
                     tx1 = q.x + q.adv;
                 }
                 flush();

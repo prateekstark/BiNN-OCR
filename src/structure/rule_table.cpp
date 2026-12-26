@@ -1044,7 +1044,7 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
 }
 
 // Number of rules that run through the whole table from side to side, and from top to bottom.
-std::pair<int, int> drawn_through(const BuiltTable& t, const std::vector<TRule>& rules) {
+std::pair<int, int> drawn_through(const BuiltTable& t, const std::vector<TRule>& rules, std::vector<float>* columns = nullptr) {
     // Rules as wide as the table, and columns ruled from top to bottom, are drawn for tables on purpose.
     // They are often drawn cell by cell, so pieces at one position count together.
     auto count = [&](bool hor) {
@@ -1066,6 +1066,7 @@ std::pair<int, int> drawn_through(const BuiltTable& t, const std::vector<TRule>&
             float cover = 0, end = lo;
             for (const auto& [u, v] : e) { cover += std::max(0.f, v - std::max(u, end)); end = std::max(end, v); }
             n += cover > 0.88f * (hi - lo);
+            if (cover > 0.88f * (hi - lo) && !hor && columns) columns->push_back(seg[i].first);
             i = j;
         }
         return n;
@@ -1074,9 +1075,14 @@ std::pair<int, int> drawn_through(const BuiltTable& t, const std::vector<TRule>&
 }
 
 // Three inner columns ruled from the top to the bottom, or a closed frame with ruled columns: a grid, whatever its cells hold.
-bool ruled_grid(const BuiltTable& t, const std::vector<TRule>& rules) {
-    const auto [h, v] = drawn_through(t, rules);
-    return v >= 4 || (v >= 3 && h >= 2);
+bool ruled_grid(const BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules) {
+    std::vector<float> x;
+    const auto [h, v] = drawn_through(t, rules, &x);
+    if (v < 4 && !(v >= 3 && h >= 2)) return false;
+    // Frames side by side, such as slides on a handout, have an empty strip between them.
+    for (size_t k = 1; k < x.size(); ++k)
+        if (std::none_of(words.begin(), words.end(), [&](const TWord& w) { const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1); return cx > x[k - 1] && cx < x[k] && cy > t.y0 && cy < t.y1; })) return false;
+    return true;
 }
 
 // Evidence for and against a table. Cards, menus and diagrams on designed pages also line up in rows and columns, but
@@ -1189,10 +1195,10 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
     const bool mixed = static_cast<float>(odd) > 0.10f * static_cast<float>(hs.size()), text = pairs && runs_on * 4 >= pairs;
     const int bulleted = lists >= 5 && lists * 3 >= full ? 2 : 0;
     const auto [full_h, full_v] = drawn_through(t, rules);
-    const int drawn = std::max((full_h >= 3) + (full_h >= 3 && full_v >= 3), ruled_grid(t, rules) ? 2 : 0);
+    const int drawn = std::max((full_h >= 3) + (full_h >= 3 && full_v >= 3), ruled_grid(t, words, rules) ? 2 : 0);
     if (ruled) {
         const int sum = drawn + 1 + (num >= 0.3f) + (rows >= 0.75f) + (fill >= 0.75f) - text - mixed - (fill < 0.5f) - (rows < 0.35f) - (per > 4.5f) - bulleted;
-        return full_v >= 4 ? std::max(sum, 1) : sum;  // nobody rules four lines from top to bottom around anything else
+        return full_v >= 4 && ruled_grid(t, words, rules) ? std::max(sum, 1) : sum;  // nobody rules three columns from top to bottom around anything else
     }
     // The same entry again and again in one column ("The Nasdaq Stock Market LLC"): prose does not do that.
     size_t again = 0;

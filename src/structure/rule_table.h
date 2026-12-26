@@ -40,7 +40,7 @@ std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, co
                                              const std::vector<BuiltTable>& taken);
 
 // Enough signs of a table (numbers, full rows, lines) and few of a card or running text: 1 or more. For tables without a frame.
-bool ruled_grid(const BuiltTable& t, const std::vector<TRule>& rules);  // columns ruled from top to bottom
+bool ruled_grid(const BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules);  // columns ruled from top to bottom
 int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules, bool ruled);
 
 // Builds one table from the words inside a known region. Returns false when no grid of >= 2x2 emerges.
