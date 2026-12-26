@@ -1387,6 +1387,20 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 for (const auto& mb : mboxes) {
                     const float mw = mb.x1 - mb.x0, mh = mb.y1 - mb.y0;
                     if (mw < 36.f || mh < 22.f || mh > 0.25f * img.h || mw > 14.0f * mh) continue;
+                    // Numbers above each other in a table: every one has further entries beside it, on a row of its own.
+                    {
+                        std::vector<float> rows;
+                        for (const auto& b : boxes) {
+                            const float cx = 0.5f * (b.x0 + b.x1), cy = 0.5f * (b.y0 + b.y1), bh = b.y1 - b.y0;
+                            if (cx < mb.x0 - 8.f || cx > mb.x1 + 8.f || cy < mb.y0 - 8.f || cy > mb.y1 + 8.f) continue;
+                            const auto beside = std::count_if(boxes.begin(), boxes.end(), [&](const LineBox& o) {
+                                const float ox = 0.5f * (o.x0 + o.x1);
+                                return (ox < mb.x0 - 8.f || ox > mb.x1 + 8.f) && std::abs(0.5f * (o.y0 + o.y1) - cy) < 0.35f * bh && o.y1 - o.y0 < 1.6f * bh && bh < 1.6f * (o.y1 - o.y0) && o.x1 - o.x0 < 14.f * bh;
+                            });
+                            if (beside >= 2 && std::none_of(rows.begin(), rows.end(), [&](float y) { return std::abs(y - cy) < 0.7f * bh; })) rows.push_back(cy);
+                        }
+                        if (rows.size() >= 2) continue;
+                    }
                     LineBox u = mb;
                     int hits = 0;
                     for (size_t i = 0; i < boxes.size(); ++i) {
