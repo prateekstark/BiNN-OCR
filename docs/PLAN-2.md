@@ -338,3 +338,37 @@ same 300,000 lines, starting from the best RL model:
 
 `research/train_rec.py --freeze-bn --anchor 0.5` is now the way to continue from an RL model. The current round adds 149 letters and signs
 (European Latin letters, section and degree signs, check boxes) that the recognizer could not output at all.
+
+## 15. Progress on 26 December
+
+The recognizer of the release is `rec_retnet_13lang_d384_v16`, the larger model after a round on European Latin letters and a long RL round.
+A further round on letter-spaced and faint print (v17) changed nothing on whole pages (olmOCR old scans 25.9 against 26.1, scanned math 38.4
+against 40.0, ParseBench-2 scans 19.9 against 20.0), so more data of the same kinds is no longer the way forward. Colab: 74.5 of 100 units used.
+
+ParseBench-2 with the build of the evening before: 64.2 overall (OCRia 59.2). Parts measured one by one since then:
+
+| Part | 25 December | 26 December | OCRia |
+|---|---|---|---|
+| Text | 61.9 | 63.0 | 68.5 |
+| Layout | 69.7 | 72.2 | 72.4 |
+| Charts | 37.5 | 52.5 | 3.1 |
+
+Every chart rule was made on the tuning half of the pages. The other half rose from 32.9 to 47.5.
+
+**Faults that lost text without a sign**
+
+- Lines wider than 480 pixels are read in pieces. The cut went to the whitest column, and in clean print the gap between two letters is as
+  white as a word space, so words were split. The cut now needs a gap as wide as a word space.
+- The page network outlined a table too narrowly, and the lines were cut at that outline. The area now covers whole lines.
+- One box that reached past the page edge made the layout scorer misread every box of the page. Boxes are now clipped to the page.
+
+**Text layers that lie**
+
+- Composite fonts whose table calls several letters a space: the glyph number less 29 is the ASCII letter in most TrueType fonts.
+- Indic text with impossible vowel signs is read from the image.
+- Pieces of words with no typed space between them are joined, pieces of lines in the text layers of scans too.
+
+**Charts**
+
+- Names at an angle, letters drawn as shapes, marks over the bars, years under every third bar, shaded bars, and bar charts that are pictures.
+- What is left: line charts that are pictures, scatter plots, pies, logarithmic scales, dashed lines.
