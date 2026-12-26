@@ -372,3 +372,37 @@ Every chart rule was made on the tuning half of the pages. The other half rose f
 
 - Names at an angle, letters drawn as shapes, marks over the bars, years under every third bar, shaded bars, and bar charts that are pictures.
 - What is left: line charts that are pictures, scatter plots, pies, logarithmic scales, dashed lines.
+
+**Speed**
+
+The features of the last days had made some pages several times slower. Measured side by side with the previous release:
+
+- Poppler decodes a JPEG 2000 image completely to learn its colour format. The glyph dump now shows it an empty image of the same size.
+- A page is rendered once, not up to three times. The text layer of a scan is judged from its words first: on 33 development pages
+  the look at the image had changed the result 3 times, and all three had visibly poor text.
+- Ruling lines of a scan are looked for only where rows look like a table. Beside formulas, short rules are fraction bars.
+- `pdftotext` and the glyph dump run at the same time.
+- Two shortcuts cost accuracy and were taken back: ignoring letters drawn as shapes when six numbers stand nearby (charts 56.8 -> 53.0),
+  and trusting the first line finder at a confidence of 0.88 instead of 0.90 (four formulas of one page).
+
+Scanned math stays about a quarter slower than in the previous release, because the larger recognizer reads every line. The release
+gate reports such a group with `--allow-slower` and keeps the old time as the reference.
+
+## 16. Release of 26 December
+
+All numbers come from one build and one set of models, on every page of both benchmarks.
+
+| | Previous release | This release | OCRia |
+|---|---|---|---|
+| olmOCR-bench, all PDFs | 61.3 | 69.4 | 59.0 |
+| olmOCR-bench, held-out PDFs | 62.8 | 69.5 | 65.9 |
+| ParseBench-2, overall | 48.9 | 67.5 | 59.2 |
+| ParseBench-2, mean without charts | 57.9 | 70.5 | 70.5 |
+| Mozhi words, mean of six scripts | 91.0 | 97.5 | |
+| Mozhi lines, mean of six scripts | 91.4 | 95.0 | 83.7 |
+| Scanned-math hold-out | 10.1 | 45.3 | 0.6 |
+
+Behind OCRia: old scans (22.2 against 24.3), ParseBench-2 text (62.9 against 68.5), held-out multi-column pages (68.2 against 73.0).
+Lower than before: Mozhi lines in Kannada and Telugu, 0.9 points each.
+
+Next: a small network for tables without rules, handwriting, the text score on scans, and the speed of scanned math.

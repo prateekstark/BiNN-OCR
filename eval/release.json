@@ -1,6 +1,6 @@
 {
- "tag": "s1b",
- "model_mb": 2.969308,
+ "tag": "release-2026-12-26",
+ "model_mb": 3.850792,
  "speed_ms": {
   "old_scans": 899,
   "old_scans_math": 777,
@@ -9,37 +9,66 @@
   "tables": 41
  },
  "mozhi": {
-  "hindi": 94.24011103400416,
-  "bengali": 94.67140319715807,
-  "tamil": 82.69728331177232,
-  "kannada": 95.05016722408027,
-  "telugu": 96.95732838589981,
-  "malayalam": 82.31476473769605,
-  "mean": 90.98850964843511
+  "hindi": 96.25260235947259,
+  "bengali": 95.61870929544108,
+  "tamil": 99.38551099611902,
+  "kannada": 97.09030100334448,
+  "telugu": 97.58812615955473,
+  "malayalam": 98.94537587885344,
+  "mean": 97.48010428213088
  },
- "mozhi_ms_per_word": 17.472875614960987,
+ "mozhi_ms_per_word": 14.368559718132019,
  "olmocr": {
   "all": {
-   "arxiv_math": 76.73385719166382,
-   "headers_footers": 91.97368421052632,
-   "long_tiny_text": 65.61085972850678,
-   "multi_column": 68.21266968325791,
-   "old_scans": 14.258555133079849,
-   "old_scans_math": 11.790393013100436,
-   "tables": 62.720156555772995,
-   "baseline": 99.28263988522238,
-   "overall": 61.32285192514131
+   "arxiv_math": 76.76802186539119,
+   "headers_footers": 91.84210526315789,
+   "long_tiny_text": 78.95927601809954,
+   "multi_column": 71.49321266968326,
+   "old_scans": 22.24334600760456,
+   "old_scans_math": 40.17467248908297,
+   "tables": 73.67906066536203,
+   "baseline": 99.71305595408896,
+   "overall": 69.3590938665588
   },
   "dev": {
    "arxiv_math": 78.24296499656829,
    "headers_footers": 90.93198992443325,
-   "long_tiny_text": 81.37254901960785,
-   "multi_column": 68.37294332723948,
-   "old_scans": 16.193181818181817,
-   "old_scans_math": 11.790393013100436,
-   "tables": 62.11180124223603,
-   "baseline": 99.2619926199262,
-   "overall": 63.53472699516167
+   "long_tiny_text": 84.640522875817,
+   "multi_column": 73.49177330895795,
+   "old_scans": 25.568181818181817,
+   "old_scans_math": 40.17467248908297,
+   "tables": 76.7080745341615,
+   "baseline": 99.6309963099631,
+   "overall": 71.17364703214574
+  }
+ },
+ "ctest": true,
+ "ocria": {
+  "all": 58.96265073689597,
+  "dev": 59.415101937992425
+ },
+ "speed_measured_ms": {
+  "old_scans": 1560.911661499631,
+  "old_scans_math": 1764.3184750004366,
+  "long_tiny_text": 1840.9441285002686,
+  "arxiv_math": 66.3151309991008,
+  "tables": 103.15930900014791
+ },
+ "speed_side_by_side_ms": {
+  "note": "quiet machine, 26 December, mean of two runs of the same pages; the gate itself ran on a busy one (speed_measured_ms)",
+  "previous": {
+   "old_scans": 904,
+   "old_scans_math": 788,
+   "long_tiny_text": 837,
+   "arxiv_math": 54,
+   "tables": 45
+  },
+  "now": {
+   "old_scans": 873,
+   "old_scans_math": 981,
+   "long_tiny_text": 859,
+   "arxiv_math": 32,
+   "tables": 48
   }
  }
 }

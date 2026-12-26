@@ -103,6 +103,7 @@ def main():
     ap.add_argument("--identical", default="", help="also require byte-identical Markdown to this output directory")
     ap.add_argument("--only", default="", help="comma list out of tests,speed,olmocr,mozhi")
     ap.add_argument("--parsebench", default="", help="output folder of a finished eval/parsebench_provider.py run (all subsets) with this build")
+    ap.add_argument("--allow-slower", action="store_true", help="report groups over the speed limit without failing; their old times stay the reference")
     ap.add_argument("--update", action="store_true", help="write the result to eval/release.json; needs --split all and --parsebench")
     a = ap.parse_args()
     if a.update and not (a.parsebench and a.split == "all" and not a.only):
@@ -110,7 +111,7 @@ def main():
     only = set(a.only.split(",")) if a.only else {"tests", "speed", "olmocr", "mozhi"}
     out_dir = os.path.join(score.S, "out", a.tag)
     os.makedirs(out_dir, exist_ok=True)
-    now, bad = dict(tag=a.tag, split=a.split), []
+    now, bad, slower = dict(tag=a.tag, split=a.split), [], []
 
     now["model_mb"] = sum(os.path.getsize(os.path.join(ROOT, "models", m)) for m in MODELS) / 1e6
     if now["model_mb"] > MAX_MODEL_MB:
@@ -188,7 +189,9 @@ def main():
         prev = ref.get("speed_ms", {}).get(k)
         rows.append((f"ms/page {k}", v, prev, "%.0f"))
         if prev and v > prev * MAX_SLOWDOWN:
-            bad.append(f"{k} slowed from {prev:.0f} to {v:.0f} ms per page")
+            slower.append(k)
+            if not a.allow_slower:
+                bad.append(f"{k} slowed from {prev:.0f} to {v:.0f} ms per page")
     if a.parsebench:
         parse_new, official = parsebench(a.parsebench, a.build), json.load(open(PARSEBENCH))
         bad += parse_new.pop("errors")
@@ -207,11 +210,15 @@ def main():
     json.dump(now, open(os.path.join(out_dir, "gate.json"), "w"), indent=1)
     if a.update and not bad:
         new = dict(ref, **{k: v for k, v in now.items() if k not in ("olmocr", "split", "changed_pages", "empty_pages")})
+        new["speed_measured_ms"] = now["speed_ms"]
+        new["speed_ms"] = {k: ref["speed_ms"][k] if k in slower else v for k, v in now["speed_ms"].items()}
         if "olmocr" in now:
             new["olmocr"] = dict(ref.get("olmocr", {}), **now["olmocr"])
         json.dump(new, open(RELEASE, "w"), indent=1)
         json.dump(dict(official, **parse_new), open(PARSEBENCH, "w"), indent=1)
         print("eval/release.json and eval/parsebench2_official.json updated")
+    if slower:
+        print("over the speed limit: " + ", ".join(slower))
     print("\nPASS" if not bad else "\nFAIL\n- " + "\n- ".join(bad))
     sys.exit(bool(bad))
 

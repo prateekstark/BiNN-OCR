@@ -1,95 +1,95 @@
 {
  "system": "BiNN-OCR",
  "scorer": "parse-bench 2.3.0, --dataset parsebench-2",
- "overall": 48.89455058231806,
+ "overall": 67.4940736700267,
  "dimensions": {
-  "text": 57.22581091358768,
-  "formatting": 67.23345909785778,
-  "tables": 47.98321982445083,
-  "charts": 3.6594981736792564,
-  "layout": 44.26989796663645,
-  "forms": 72.99541751769635
+  "text": 62.94486667218747,
+  "formatting": 83.43930629438007,
+  "tables": 60.144280591217736,
+  "charts": 52.62776305850946,
+  "layout": 72.30308021365624,
+  "forms": 73.50514519020912
  },
  "subsets": {
   "text": {
    "text": {
     "metric": "text_next",
-    "score": 57.22581091358768,
+    "score": 62.94486667218747,
     "documents": 508
    }
   },
   "formatting": {
    "text": {
     "metric": "formatting_v2",
-    "score": 72.60403082135406,
+    "score": 82.8208027146635,
     "documents": 508
    },
    "headings": {
     "metric": "formatting_v2",
-    "score": 85.21223785473785,
+    "score": 90.36097111072918,
     "documents": 100
    },
    "strikeout": {
     "metric": "formatting_v2",
-    "score": 14.0625,
+    "score": 72.33667328103498,
     "documents": 128
    },
    "underline": {
     "metric": "formatting_v2",
-    "score": 20.0,
+    "score": 88.1206526316261,
     "documents": 125
    }
   },
   "tables": {
    "tables": {
     "metric": "table_next",
-    "score": 55.43675042946913,
+    "score": 69.73481402704978,
     "documents": 500
    },
    "complex_table_headers": {
     "metric": "table_next",
-    "score": 12.816451479297308,
+    "score": 17.09905382226474,
     "documents": 149
    },
    "financial_tables": {
     "metric": "table_next",
-    "score": 39.4537243346255,
+    "score": 52.22432907854168,
     "documents": 319
    },
    "insurance_filing_tables": {
     "metric": "table_next",
-    "score": 51.73389341640827,
+    "score": 69.53451279853302,
     "documents": 412
    },
    "dense_tables": {
     "metric": "table_next",
-    "score": 58.11468764739905,
+    "score": 63.35709292220335,
     "documents": 373
    }
   },
   "charts": {
    "charts": {
     "metric": "chart_next",
-    "score": 3.6594981736792564,
+    "score": 52.62776305850946,
     "documents": 568
    }
   },
   "layout": {
    "layout": {
     "metric": "layout_grounding_pass_rate",
-    "score": 44.26989796663645,
+    "score": 72.30308021365624,
     "documents": 535
    }
   },
   "forms": {
    "forms": {
     "metric": "forms_v2",
-    "score": 70.82785552135242,
+    "score": 71.36313666240368,
     "documents": 500
    },
    "fillable_forms": {
     "metric": "forms_v2",
-    "score": 88.16835149210381,
+    "score": 88.49920488484723,
     "documents": 100
    }
   }
