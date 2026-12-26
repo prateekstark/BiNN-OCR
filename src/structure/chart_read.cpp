@@ -103,9 +103,18 @@ public:
     std::vector<ReadChart> run(float page_len) {
         std::vector<ReadChart> out;
         std::vector<Seg> bars;
+        // Bars with round ends: four or more shapes of one width that stand on one line, some of them long.
+        auto round_bar = [&](const Fill& f) {
+            const float t = f.b.x1 - f.b.x0;
+            if (t < 3.f || f.b.y1 - f.b.y0 < t) return false;
+            int same = 0, tall = 0;
+            for (const auto& o : fills_)
+                if (!o.box && std::abs(o.b.x1 - o.b.x0 - t) < 0.15f + 0.01f * t && (std::abs(o.b.y1 - f.b.y1) < 0.5f || std::abs(o.b.y0 - f.b.y0) < 0.5f)) ++same, tall += o.b.y1 - o.b.y0 > std::max(30.f, 2.f * t);
+            return same >= 4 && tall >= 2;
+        };
         for (const auto& f : fills_) {
             const float t = f.b.x1 - f.b.x0, len = f.b.y1 - f.b.y0;
-            if (!f.box || t < 1.2f || t > 90.f || len > 0.8f * page_len) continue;
+            if (t < 1.2f || t > 90.f || len > 0.8f * page_len || (!f.box && (fills_.size() > 3000 || !round_bar(f)))) continue;
             if (((f.rgb >> 16) & 255) > 250 && ((f.rgb >> 8) & 255) > 250 && (f.rgb & 255) > 250) continue;
             bool again = false;  // drawn twice, or filled anew
             for (size_t k = bars.size(); k-- > 0 && bars.size() - k < 400;) {
@@ -263,16 +272,23 @@ private:
             if ((only <= 0 && b.x1 < left + 3 && b.x1 > left - reach) || (only >= 0 && b.x0 > right - 3 && b.x0 < right + reach)) in.push_back(static_cast<int>(w));
         }
         for (int side = 0; side < 3; ++side) {
-            auto at = [&](int w) { const Box& b = box_[static_cast<size_t>(w)]; return side == 0 ? b.x1 : side == 1 ? b.x0 : b.cx(); };
+            auto at = [&](int w) {
+                const Box& b = box_[static_cast<size_t>(w)];
+                if (side == 0 && !flat_ && words_[static_cast<size_t>(w)].text.back() == ')') return b.x1 - 0.3f * (b.y1 - b.y0);  // the parenthesis of a negative number hangs out
+                return side == 0 ? b.x1 : side == 1 ? b.x0 : b.cx();
+            };
             std::sort(in.begin(), in.end(), [&](int a, int b) { return at(a) < at(b); });
             for (size_t i = 0; i < in.size();) {
                 size_t j = i + 1;
-                while (j < in.size() && at(in[j]) - at(in[j - 1]) < 0.9f && at(in[j]) - at(in[i]) < 3.f) ++j;
+                while (j < in.size() && at(in[j]) - at(in[j - 1]) < (side == 0 && words_[static_cast<size_t>(in[j])].text.back() == ')' ? 1.8f : 0.9f) && at(in[j]) - at(in[i]) < 3.f) ++j;
                 std::vector<int> g(in.begin() + static_cast<long>(i), in.begin() + static_cast<long>(j));
                 i = j;
                 if (g.size() < 3) continue;
                 std::sort(g.begin(), g.end(), [&](int a, int b) { return box_[static_cast<size_t>(a)].cy() < box_[static_cast<size_t>(b)].cy(); });
-                if (Axis a = fit(g); a.ok) {
+                Axis a = fit(g);
+                // Best at the top: a scale that grows downwards, taken only when all of a longer row of numbers agrees.
+                if (!a.ok && !flat_ && g.size() >= 5) if (Axis d = fit(g, true); d.ok && d.words.size() == g.size()) a = d;
+                if (a.ok) {
                     const float d = std::min(std::abs(a.x - left), std::abs(a.x - right)), bd = std::min(std::abs(best.x - left), std::abs(best.x - right));
                     if (!best.ok || a.words.size() > best.words.size() + 1 || (a.words.size() + 1 >= best.words.size() && d < bd)) best = a;
                 }
@@ -310,7 +326,7 @@ private:
         a.y0 += best, a.y1 += best;
     }
 
-    Axis fit(const std::vector<int>& all) const {
+    Axis fit(const std::vector<int>& all, bool down = false) const {
         // The longest run of evenly spaced numbers.
         Axis best;
         for (size_t s = 0; s + 2 < all.size(); ++s) {
@@ -318,7 +334,7 @@ private:
             const auto Y = [&](int w) { return static_cast<double>(box_[static_cast<size_t>(w)].cy()); };
             const auto V = [&](int w) { return num_[static_cast<size_t>(w)]->v; };
             const double dy = Y(all[s + 1]) - Y(all[s]), dv = V(all[s + 1]) - V(all[s]);
-            if (dy < 5 || dv >= 0) continue;
+            if (dy < 5 || (down ? dv <= 0 : dv >= 0)) continue;
             const double b = dv / dy;
             for (size_t k = s + 1; k < all.size(); ++k) if (std::abs(V(all[s]) + b * (Y(all[k]) - Y(all[s])) - V(all[k])) < 0.09 * std::abs(dv)) g.push_back(all[k]);
             if (g.size() < 3 || g.size() <= best.words.size()) continue;
@@ -434,7 +450,8 @@ private:
     }
 
     std::optional<ReadChart> chart(std::vector<Column>& c) {
-        if (c.size() < 3) return std::nullopt;
+        if (c.size() < 2) return std::nullopt;
+        const bool pair = c.size() == 2;
         float lo = 1e9f, hi = -1e9f, longest = 0;
         std::set<int> lens;
         std::map<uint32_t, size_t> colours;
@@ -445,7 +462,7 @@ private:
                 lens.insert(static_cast<int>(std::lround((s.b.y1 - s.b.y0) * 1.2f)));
                 ++colours[s.rgb], ++segs;
             }
-        if (lens.size() < 3 || longest < 12.f || hi - lo < 15.f) return std::nullopt;  // cells of a table, or marks
+        if (lens.size() < (pair ? 2u : 3u) || longest < (pair ? 25.f : 12.f) || hi - lo < 15.f) return std::nullopt;  // cells of a table, or marks
 
         ReadChart out;
         std::string pre, post;
@@ -466,6 +483,7 @@ private:
                     else s.value = -ax.b * (s.b.y1 - s.b.y0) * (s.b.y1 > base_ + 0.8f && s.b.y0 >= base_ - 0.8f ? -1 : 1);
                 }
         }
+        if (pair && !ax.ok) return std::nullopt;  // two boxes with numbers in them are not enough
         out.used.insert(out.used.end(), ax.words.begin(), ax.words.end());
 
         // --- groups of columns that share a category
@@ -604,7 +622,7 @@ private:
                 for (const auto& [x, s] : labels_) if (std::abs(x - at[k]) < 0.25f * slot + 0.5f) { names[k] = s, ++have; break; }
             }
         } else for (size_t k = 0; k < names.size(); ++k) if (!names[k].empty()) labels_.push_back({at[k], names[k]});
-        if (have * 10 < groups.size() * 7 || have < 2) return std::nullopt;
+        if (have * 10 < groups.size() * 7 || have < 2 || (pair && (names[0] == names[1] || cat[0].empty() || cat[1].empty()))) return std::nullopt;
 
         // --- legend
         const bool single = order.empty();
