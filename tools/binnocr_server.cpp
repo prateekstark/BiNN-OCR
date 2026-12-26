@@ -525,7 +525,21 @@ void clean_english_page(std::vector<DocLine>& lines) {
                     plain += q;
                     if (q < 128 && std::isalpha(static_cast<int>(q))) word += static_cast<char>(std::tolower(static_cast<int>(q)));
                 }
-                if ((word.size() >= 3 && english_word(word)) || t.size() == 1) t = plain;
+                // Inside a French or German phrase the accent is right: the words beside it must be English as well.
+                auto beside = [&](bool next) {
+                    std::string w;
+                    if (next) {
+                        size_t k = a;
+                        while (k < u.size() && u[k] == U' ') ++k;
+                        for (; k < u.size() && u[k] != U' '; ++k) if (u[k] >= 0x80) return false; else if (std::isalpha(static_cast<int>(u[k]))) w += static_cast<char>(std::tolower(static_cast<int>(u[k])));
+                    } else {
+                        size_t k = o.size();
+                        while (k > 0 && o[k - 1] == U' ') --k;
+                        for (; k > 0 && o[k - 1] != U' '; --k) if (o[k - 1] >= 0x80) return false; else if (std::isalpha(static_cast<int>(o[k - 1]))) w.insert(w.begin(), static_cast<char>(std::tolower(static_cast<int>(o[k - 1]))));
+                    }
+                    return w.size() < 2 || english_word(w);
+                };
+                if ((word.size() >= 3 && english_word(word) && beside(false) && beside(true)) || t.size() == 1) t = plain;
             }
             o += t;
         }

@@ -2089,6 +2089,9 @@ std::vector<char> raised_digits(const GlyphPage& pg) {
         size_t a = k - 1;
         while (a > 0 && std::abs(v[a - 1].base - p.base) < 0.1f * p.size && v[a].x - v[a - 1].x - v[a - 1].adv < 0.15f * p.size && v[a].x > v[a - 1].x && (digit(a) || v[a].uni == '.' || v[a].uni == ',')) --a;
         if (v[a].uni == '$' || v[a].uni == 0x20AC || v[a].uni == 0xA3) continue;
+        // Lists of references ("2-4", "11,13") are commonly written out as plain numbers; only a mark after a digit would change it.
+        const bool plain = std::isdigit(static_cast<int>(std::min<uint32_t>(c, 127))) == 0;
+        if (plain && !std::all_of(v.begin() + static_cast<long>(k), v.begin() + static_cast<long>(e), [](const PdfGlyph& g) { return g.uni >= '0' && g.uni <= '9'; })) { k = e - 1; continue; }
         for (size_t q = k; q < e; ++q) up[q] = 1;
     }
     return up;
