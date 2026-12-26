@@ -62,13 +62,13 @@ std::string print(double v, int decimals, const std::string& pre, const std::str
     return (neg ? "-" : "") + pre + s.substr(neg) + post;
 }
 
-struct Axis { double a = 0, b = 0; double step = 0; std::string pre, post; int decimals = 0; std::vector<int> words; bool ok = false; float x = 0, y0 = 0, y1 = 0; };  // value = a + b * y
+struct Axis { double a = 0, b = 0; double step = 0; std::string pre, post; int decimals = 0; std::vector<int> words; bool ok = false; float x = 0, y0 = 0, y1 = 0; bool log = false; double at(double y) const { return log ? std::pow(10.0, a + b * y) : a + b * y; } };  // value = a + b * y, or its power of ten
 
 class Reader {
 public:
     Reader(const std::vector<ChartFill>& f, const std::vector<ChartLine>& lines, const std::vector<TWord>& w, bool flat, const std::vector<ChartLabel>& slanted) : words_(w), slanted_(slanted), flat_(flat) {
         // Grid lines and tick marks: level strokes, also when drawn as thin boxes.
-        auto level = [&](const Box& b) { if (b.y1 - b.y0 < 1.3f && b.x1 - b.x0 > 1.8f && b.x1 - b.x0 > 3 * (b.y1 - b.y0)) grid_.push_back({b.x0, b.cy(), b.x1, b.cy()}); };
+        auto level = [&](const Box& b) { if (b.y1 - b.y0 < 1.3f && b.x1 - b.x0 > 1.8f && b.x1 - b.x0 > 3 * (b.y1 - b.y0)) grid_.push_back({b.x0, b.cy(), b.x1, b.cy()}); else if (b.x1 - b.x0 < 1.3f && b.y1 - b.y0 > 1.2f && b.y1 - b.y0 > 3 * (b.x1 - b.x0)) upright_.push_back({b.cx(), b.y0, b.cx(), b.y1}); };
         for (const auto& l : lines) {
             if (l.p.size() > 40) continue;
             for (size_t k = 1; k < l.p.size(); ++k)
@@ -157,7 +157,7 @@ private:
     std::vector<std::optional<Number>> num_;
     std::vector<Fill> fills_, marks_;
     float base_ = 0;
-    std::vector<Box> grid_;
+    std::vector<Box> grid_, upright_;
     std::vector<std::pair<float, std::string>> labels_;  // categories of earlier panels
     std::vector<Axis> known_;  // axes of earlier panels, for panels that share one
 
@@ -262,7 +262,7 @@ private:
     }
 
     // Numbers in a line beside the plot whose positions and values fit one scale.
-    Axis axis(float left, float right, float lo, float hi, float slack = 0.f, int only = 0) {
+    Axis axis(float left, float right, float lo, float hi, float slack = 0.f, int only = 0, bool log = false) {
         Axis best;
         const float reach = flat_ ? 60.f : 130.f;
         std::vector<int> in;
@@ -288,6 +288,7 @@ private:
                 Axis a = fit(g);
                 // Best at the top: a scale that grows downwards, taken only when all of a longer row of numbers agrees.
                 if (!a.ok && !flat_ && g.size() >= 5) if (Axis d = fit(g, true); d.ok && d.words.size() == g.size()) a = d;
+                if (log && !a.ok) a = fit_log(g);
                 if (a.ok) {
                     const float d = std::min(std::abs(a.x - left), std::abs(a.x - right)), bd = std::min(std::abs(best.x - left), std::abs(best.x - right));
                     if (!best.ok || a.words.size() > best.words.size() + 1 || (a.words.size() + 1 >= best.words.size() && d < bd)) best = a;
@@ -324,6 +325,27 @@ private:
         if (n * 10 < a.words.size() * 6 || n < 2) return;
         a.a -= a.b * best;
         a.y0 += best, a.y1 += best;
+    }
+
+    // A logarithmic scale: 100, 1000, 10000 or 1000, 2000, 5000, 10000. All numbers of the row have to agree.
+    Axis fit_log(const std::vector<int>& g) const {
+        Axis a;
+        if (g.size() < 3) return a;
+        double sy = 0, sv = 0, syy = 0, syv = 0;
+        const double n = static_cast<double>(g.size());
+        const auto Y = [&](int w) { return static_cast<double>(box_[static_cast<size_t>(w)].cy()); };
+        const auto V = [&](int w) { return num_[static_cast<size_t>(w)]->v; };
+        for (int w : g) { if (V(w) <= 0) return a; const double l = std::log10(V(w)); sy += Y(w), sv += l, syy += Y(w) * Y(w), syv += Y(w) * l; }
+        const double det = n * syy - sy * sy;
+        if (det <= 0) return a;
+        a.b = (n * syv - sy * sv) / det, a.a = (sv - a.b * sy) / n;
+        const double height = Y(g.back()) - Y(g.front());
+        if (a.b >= 0 || height < 20 || -a.b * height < 0.9) return a;
+        for (int w : g) if (std::abs(a.a + a.b * Y(w) - std::log10(V(w))) > 0.02 * -a.b * height) return a;
+        a.log = a.ok = true, a.words = g, a.step = V(g[g.size() - 2]) - V(g.back());
+        a.y0 = box_[static_cast<size_t>(g.front())].cy(), a.y1 = box_[static_cast<size_t>(g.back())].cy(), a.x = box_[static_cast<size_t>(g[0])].cx();
+        for (int w : g) { const auto& q = *num_[static_cast<size_t>(w)]; if (!q.pre.empty()) a.pre = q.pre; if (!q.post.empty()) a.post = q.post; }
+        return a;
     }
 
     Axis fit(const std::vector<int>& all, bool down = false) const {
@@ -894,6 +916,7 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
         }
         Axis a = axis(b.x0, b.x1, b.y0, b.y1, 200.f, -1);
         if (!a.ok) a = axis(b.x0, b.x1, b.y0, b.y1, 200.f, 1);
+        if (!a.ok) a = axis(b.x0, b.x1, b.y0, b.y1, 200.f, -1, true);
         const double tick = a.ok ? (a.y1 - a.y0) / static_cast<double>(std::max<size_t>(1, a.words.size() - 1)) : 0;
         std::vector<int> unused;
         if (b.y1 - b.y0 < 0.8f && name_of(l, b, unused).empty()) continue;
@@ -972,18 +995,26 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
                 if (all.size() >= cat.size()) cat = all, slot = static_cast<float>(per);
             }
         }
-        if (!tilted.empty()) {  // names at an angle end a little beside their points
-            std::vector<float> off;
-            for (const auto& [t, x] : cat) {
-                float best = 0.6f * slot;
-                for (const Item* q : g) for (const auto& pt : q->l->p) if (std::abs(pt.first - x) < std::abs(best)) best = pt.first - x;
-                if (std::abs(best) < 0.55f * slot) off.push_back(best);
-            }
+        if (!tilted.empty()) {  // names at an angle end a little beside their points: the corners of the lines, their marks, or the ticks show where
             size_t points = 0;
             for (const Item* q : g) points = std::max(points, q->l->p.size());
-            if (off.size() * 10 >= cat.size() * 8 && points < 3 * cat.size()) {
+            std::vector<std::vector<float>> anchors(3);
+            if (points < 3 * cat.size()) for (const Item* q : g) for (const auto& pt : q->l->p) anchors[0].push_back(pt.first);
+            for (const auto& f : marks_) if (f.b.cx() > u.x0 - 3 && f.b.cx() < u.x1 + 3 && f.b.cy() > u.y0 - 3 && f.b.cy() < u.y1 + 3) anchors[1].push_back(f.b.cx());
+            for (const auto& f : upright_) if (f.x0 > u.x0 - slot && f.x0 < u.x1 + slot && f.y1 > ax.y0 && f.y0 < ax.y1 + 12) anchors[2].push_back(f.x0);
+            for (const auto& xs : anchors) {
+                if (xs.size() < 3) continue;
+                std::vector<float> off;
+                for (const auto& [t, x] : cat) {
+                    float best = 0.6f * slot;
+                    for (float q : xs) if (std::abs(q - x) < std::abs(best)) best = q - x;
+                    if (std::abs(best) < 0.55f * slot) off.push_back(best);
+                }
+                if (off.size() * 10 < cat.size() * 8) continue;
                 const float m = mid(off);
-                if (static_cast<size_t>(std::count_if(off.begin(), off.end(), [&](float d) { return std::abs(d - m) < 0.1f * slot; })) * 10 >= off.size() * 8) for (auto& q : cat) q.second += m;
+                if (static_cast<size_t>(std::count_if(off.begin(), off.end(), [&](float d) { return std::abs(d - m) < 0.1f * slot; })) * 10 < off.size() * 8) continue;
+                for (auto& q : cat) q.second += m;
+                break;
             }
         }
         const int dec = std::clamp(static_cast<int>(std::ceil(-std::log10(ax.step * 0.02))), 0, 6);
@@ -996,7 +1027,7 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
             out.rows[0].push_back(s.empty() ? (g.size() == 1 ? "Value" : "Series " + std::to_string(out.rows[0].size())) : s);
             for (size_t k = 0; k < cat.size(); ++k) {
                 const float y = height_at(*q->l, cat[k].second, slot);
-                out.rows[k + 1].push_back(y > 1e8f ? "" : print(ax.a + ax.b * y, dec, ax.pre, ax.post));
+                out.rows[k + 1].push_back(y > 1e8f ? "" : print(ax.at(y), ax.log ? std::clamp(2 - static_cast<int>(std::floor(std::log10(std::max(1e-9, ax.at(y))))), 0, 6) : dec, ax.pre, ax.post));
                 filled += y < 1e8f;
             }
         }
