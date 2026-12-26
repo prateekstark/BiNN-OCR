@@ -415,4 +415,8 @@ One page of the check half was looked at by mistake while the rule for thick str
 
 **Handwriting.** `src/vision/hand_lines.cpp` finds whole lines by their even pitch. The lines are nearly perfect on the pages that were looked at, but the olmOCR tests
 stay the same (90 of 352): the recognizer reads "portunity to send a line by him to you" as "fohonly to ere a berie by hen to gore". The letters it was
-trained on were cut by the old finders, which chop words and merge lines. Next: cut the Library of Congress letters again with the new finder, then train.
+trained on were cut by the old finders, which chop words and merge lines.
+Cutting 200 pages of Library of Congress letters again with the new finder gave only 3 to 8 % more usable text (2,418 lines against 2,358, and 3,014 against
+2,851), nearly all of it typed. The transcripts keep the line breaks on 16 of 200 pages, so lines cannot be matched by their number, and keeping lines by
+their position between two good ones adds about 1 to 3 %, some of them wrong. The line finding of section 11 is done, without a gain in the score. Old handwriting
+needs a recognizer trained for it (stage 6, about 40 Colab units).
