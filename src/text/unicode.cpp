@@ -1,5 +1,7 @@
 #include "text/unicode.h"
 
+#include <utility>
+#include <cctype>
 #include <algorithm>
 #include <cstdint>
 #include <iterator>
@@ -138,6 +140,22 @@ std::u32string nfc(std::u32string_view s) {
   return out;
 }
 
+char32_t base_letter(char32_t c) {
+  switch (c) {
+    case 0x131: return U'i';
+    case 0x142: return U'l';
+    case 0x141: return U'L';
+    case 0xF8: return U'o';
+    case 0xD8: return U'O';
+    case 0x111: return U'd';
+    case 0x110: return U'D';
+    default: break;
+  }
+  std::u32string d;
+  decompose(c, d);
+  return d.empty() ? c : d[0];
+}
+
 std::u32string squeeze_space(std::u32string_view s) {
   std::u32string o;
   for (uint32_t c : s) {
@@ -162,6 +180,54 @@ std::vector<std::u32string> clusters(std::u32string_view s) {
     if (join) v.back().push_back(c); else v.emplace_back(1, c);
   }
   return v;
+}
+
+namespace {
+bool rtl_letter(char32_t c) { return (c >= 0x590 && c < 0x8FF) || (c >= 0xFB1D && c < 0xFDFE) || (c >= 0xFE70 && c < 0xFEFD); }
+bool rtl_mark(char32_t c) { return (c >= 0x591 && c <= 0x5C7 && c != 0x5BE && c != 0x5C0 && c != 0x5C3) || (c >= 0x610 && c <= 0x61A) || (c >= 0x64B && c <= 0x65F) || c == 0x670 || (c >= 0x6D6 && c <= 0x6ED); }
+bool rtl_text(std::u32string_view s) {
+    size_t r = 0, l = 0;
+    for (char32_t c : s) { r += rtl_letter(c); l += (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= 0xC0 && c < 0x590); }
+    return r > l;
+}
+}  // namespace
+
+std::string rtl_word(const std::string& seen) {
+    const std::u32string s = decode_utf8(seen);
+    if (!rtl_text(s)) return seen;
+    std::u32string o;
+    for (size_t i = s.size(); i > 0;) {
+        // Digits inside the word keep their order; marks stay behind their letter.
+        size_t a = i - 1;
+        if ((s[a] >= '0' && s[a] <= '9') || (s[a] >= 0x660 && s[a] <= 0x669)) while (a > 0 && ((s[a - 1] >= '0' && s[a - 1] <= '9') || (s[a - 1] >= 0x660 && s[a - 1] <= 0x669))) --a;
+        else while (a > 0 && rtl_mark(s[a]) && i - a < 5) --a;
+        o.append(s, a, i - a);
+        i = a;
+    }
+    // The ligature lam-alef is stored in reading order already, so it came out turned round. After the article it is certain.
+    for (size_t i = 0; i + 2 < o.size(); ++i)
+        if (o[i] == 0x627 && (o[i + 1] == 0x627 || o[i + 1] == 0x623 || o[i + 1] == 0x625 || o[i + 1] == 0x622) && o[i + 2] == 0x644) std::swap(o[i + 1], o[i + 2]);
+    return encode_utf8(o);
+}
+
+std::string rtl_line(const std::string& words) {
+    if (!rtl_text(decode_utf8(words))) return words;
+    std::vector<std::string> t;
+    for (size_t a = 0; a <= words.size();) {
+        size_t b = words.find(' ', a);
+        if (b == std::string::npos) b = words.size();
+        if (b > a) t.push_back(words.substr(a, b - a));
+        a = b + 1;
+    }
+    std::string o;
+    for (size_t i = t.size(); i > 0;) {
+        size_t a = i - 1;
+        auto latin = [&](size_t k) { for (unsigned char c : t[k]) if (c < 0x80 && std::isalpha(c)) return true; return false; };
+        if (latin(a)) while (a > 0 && latin(a - 1)) --a;  // a run of Latin words reads left to right
+        for (size_t k = a; k < i; ++k) o += (o.empty() ? "" : " ") + t[k];
+        i = a;
+    }
+    return o;
 }
 
 }  // namespace binnocr

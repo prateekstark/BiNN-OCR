@@ -1,0 +1,127 @@
+{
+ "system": "BiNN-OCR",
+ "scorer": "parse-bench 2.3.0, --dataset parsebench-2",
+ "overall": 67.4940736700267,
+ "dimensions": {
+  "text": 62.94486667218747,
+  "formatting": 83.43930629438007,
+  "tables": 60.144280591217736,
+  "charts": 52.62776305850946,
+  "layout": 72.30308021365624,
+  "forms": 73.50514519020912
+ },
+ "subsets": {
+  "text": {
+   "text": {
+    "metric": "text_next",
+    "score": 62.94486667218747,
+    "documents": 508
+   }
+  },
+  "formatting": {
+   "text": {
+    "metric": "formatting_v2",
+    "score": 82.8208027146635,
+    "documents": 508
+   },
+   "headings": {
+    "metric": "formatting_v2",
+    "score": 90.36097111072918,
+    "documents": 100
+   },
+   "strikeout": {
+    "metric": "formatting_v2",
+    "score": 72.33667328103498,
+    "documents": 128
+   },
+   "underline": {
+    "metric": "formatting_v2",
+    "score": 88.1206526316261,
+    "documents": 125
+   }
+  },
+  "tables": {
+   "tables": {
+    "metric": "table_next",
+    "score": 69.73481402704978,
+    "documents": 500
+   },
+   "complex_table_headers": {
+    "metric": "table_next",
+    "score": 17.09905382226474,
+    "documents": 149
+   },
+   "financial_tables": {
+    "metric": "table_next",
+    "score": 52.22432907854168,
+    "documents": 319
+   },
+   "insurance_filing_tables": {
+    "metric": "table_next",
+    "score": 69.53451279853302,
+    "documents": 412
+   },
+   "dense_tables": {
+    "metric": "table_next",
+    "score": 63.35709292220335,
+    "documents": 373
+   }
+  },
+  "charts": {
+   "charts": {
+    "metric": "chart_next",
+    "score": 52.62776305850946,
+    "documents": 568
+   }
+  },
+  "layout": {
+   "layout": {
+    "metric": "layout_grounding_pass_rate",
+    "score": 72.30308021365624,
+    "documents": 535
+   }
+  },
+  "forms": {
+   "forms": {
+    "metric": "forms_v2",
+    "score": 71.36313666240368,
+    "documents": 500
+   },
+   "fillable_forms": {
+    "metric": "forms_v2",
+    "score": 88.49920488484723,
+    "documents": 100
+   }
+  }
+ },
+ "published": {
+  "source": "arXiv 2611.38018, Table 4",
+  "LiteParse + OCRia-nano-1": {
+   "overall": 59.2,
+   "text": 68.5,
+   "formatting": 82.2,
+   "tables": 59.5,
+   "charts": 3.1,
+   "layout": 72.4,
+   "forms": 69.8
+  },
+  "Indra 1.1.2": {
+   "overall": 55.1,
+   "text": 68.4,
+   "formatting": 76.1,
+   "tables": 47.6,
+   "charts": 3.1,
+   "layout": 65.2,
+   "forms": 70.2
+  },
+  "LiteParse (Tesseract)": {
+   "overall": 48.7,
+   "text": 58.8,
+   "formatting": 78.0,
+   "tables": 36.2,
+   "charts": 1.2,
+   "layout": 49.4,
+   "forms": 68.5
+  }
+ }
+}

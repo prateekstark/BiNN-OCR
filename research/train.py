@@ -54,7 +54,7 @@ def main():
     def evaluate(split="val"):
         """BatchNorm statistics re-estimated on augmented training lines, then greedy CER on val."""
         if c.w == "bayes":
-            from bayesbinn2.layers import set_mode; set_mode(net, "map")
+            from bitorch_backend import set_mode; set_mode(net, "map")
         bns = [m for m in net.modules() if isinstance(m, torch.nn.modules.batchnorm._BatchNorm)]; old = [m.momentum for m in bns]
         net.train()
         for m in bns: m.reset_running_stats(); m.momentum = None

@@ -26,11 +26,13 @@ OUT_PPTX = "docs/BiNN-OCR_Multilingual_OCR_Presentation.pptx"
 
 
 def load_bench_summary():
-    dev = json.load(open("eval/olmocr_bench_results.json"))
-    bld = json.load(open("eval/olmocr_bench_blind.json"))
-    full = json.load(open("eval/olmocr_bench_full.json"))
-    pb = json.load(open("eval/parsebench2_results.json"))
-    return dev, bld, full, pb
+    """Scores under the official olmOCR-bench rules (eval/official/score.py), ParseBench-2 from its own scorer."""
+    full = json.load(open("eval/olmocr_official_full.json"))
+    pb = json.load(open("eval/parsebench2_official.json"))
+    mozhi = json.load(open("eval/mozhi_vs_ocria.json"))
+    release = json.load(open("eval/release.json"))
+    size = {k: os.path.getsize(f"models/{k}.binn") for k in ("best", "math_1bit", "pagenet_multi_1bit")}
+    return full, pb, mozhi, release["mozhi"], f"{sum(size.values()) / 1e6:.2f} MB", f"{size['best'] / 1000:,.0f} KB"
 
 
 def new_slide(prs, title, subtitle="", section_tag=""):
@@ -145,8 +147,10 @@ def add_img(slide, path, x, y, w=None, h=None):
 
 
 def build():
-    dev, bld, full, pb = load_bench_summary()
-    pb_line = f"ParseBench-2: {pb['mean_token_f1']:.1f} F1 @ {pb['docs_per_sec']:.2f} docs/s CPU"
+    full, pb, mozhi, words, total, rec = load_bench_summary()
+    tess = 93.22  # Tesseract 5, mean of the six scripts
+    pb_line = f"ParseBench-2: {pb['overall']:.1f} vs OCRia {pb['published']['LiteParse + OCRia-nano-1']['overall']:.1f}"
+    lines = {k: sum(v[k]["ca"] for v in mozhi.values()) / len(mozhi) for k in ("binn", "ocria")}
     prs = Presentation()
     prs.slide_width = Inches(13.333)
     prs.slide_height = Inches(7.5)
@@ -162,13 +166,13 @@ def build():
     p.text = "Multilingual OCR, Math Recognition\n& Document Parsing"
     p.font.size = Pt(42); p.font.bold = True; p.font.color.rgb = TXT_MAIN; p.font.name = "DejaVu Sans"
     p2 = tf.add_paragraph()
-    p2.text = "From First Principles (Tokenization, Losses, Decoding & Parsing) to the Complete 2.83 MB Pure C++20 1-Bit BiNN-OCR Implementation"
+    p2.text = f"From First Principles (Tokenization, Losses, Decoding & Parsing) to the Complete {total} Pure C++20 1-Bit BiNN-OCR Implementation"
     p2.font.size = Pt(18); p2.font.color.rgb = CYAN; p2.font.name = "DejaVu Sans"; p2.space_before = Pt(14)
 
-    add_card(s, 0.8, 4.3, 3.7, 2.2, "3-Model 1-Bit Stack (2.83 MB)", [
-        "Rec-RetNet v10: 597.8 KB (13 langs + cursive)",
-        "PageNet-Multi v4: 181.9 KB (8 layout heads)",
-        "BiMathNet v3: 2.07 MB (2D Vision-to-LaTeX)",
+    add_card(s, 0.8, 4.3, 3.7, 2.2, f"3-Model 1-Bit Stack ({total})", [
+        f"Rec-RetNet v16: {rec} (13 langs + cursive)",
+        "PageNet-Multi v4: 186 KB (8 layout heads)",
+        "BiMathNet v7: 2.17 MB (2D Vision-to-LaTeX)",
     ], accent=GREEN, body_pt=11.5)
     add_card(s, 4.8, 4.3, 3.7, 2.2, "Pure C++20 / AVX2 Engine", [
         "Zero Python runtime, zero GPU in prod",
@@ -176,8 +180,9 @@ def build():
         "Live KaTeX Web UI (:8080) + CLI + CTest",
     ], accent=PURPLE, body_pt=11.5)
     add_card(s, 8.8, 4.3, 3.7, 2.2, "Verified Public Benchmarks", [
-        "Mozhi Indic: 95.25% (+2.65% vs Tesseract)",
-        f"olmOCR full 1,403 PDFs: {full['binn_overall']:.1f} vs OCRia {full['ocria_overall']:.1f}",
+        f"Mozhi words, 6 scripts: {words['mean']:.1f}% (Tesseract {tess:.1f}%)",
+        f"Mozhi lines, 6 scripts: {lines['binn']:.1f}% vs OCRia {lines['ocria']:.1f}%",
+        f"olmOCR full 1,403 PDFs: {full['overall']['binn']:.1f} vs OCRia {full['overall']['ocria']:.1f}",
         pb_line,
     ], accent=AMBER, body_pt=11.5)
 
@@ -216,7 +221,7 @@ def build():
     s = new_slide(prs, "Tokenization Fundamentals: Multilingual & Indic Scripts", "Why character-level Unicode NFC beats subword BPE for 13-script visual CTC recognition", "Part I • Tokenization")
     add_img(s, f"{FIG_DIR}/fig02_tokenization.png", 0.55, 1.42, w=12.2)
     add_card(s, 0.55, 5.95, 12.2, 1.05, "Key Takeaway", [
-        "BiNN-OCR normalizes all 13 scripts to canonical Unicode NFC (src/text/unicode.cpp) and uses a compact 724-char CTC alphabet + 512-token LaTeX regex vocab.",
+        "BiNN-OCR normalizes all 13 scripts to canonical Unicode NFC (src/text/unicode.cpp) and uses a compact 932-class CTC alphabet + 512-token LaTeX regex vocab.",
     ], accent=CYAN, body_pt=11.5)
 
     # ---- SLIDE 5: MATH TOKENIZATION DEEP DIVE ----
@@ -244,12 +249,12 @@ def build():
         "Sub/Superscript Geometry: detects small adjacent tokens shifted vertically (±0.18*sh) and wraps into _{...} / ^{...}.",
         "Equation-Tag Separation: right-aligned (1), (2.3), (A.1) separated by > 0.25*med_h stay independent LineBoxes.",
     ], accent=CYAN, body_pt=12)
-    add_card(s, 6.8, 1.5, 5.95, 5.3, "Born-Digital Display Math Grouping", [
-        "is_likely_math_line flags display equations (operators, Unicode math, tall aspect, or pure 's =' prefixes with >=2 non-space chars).",
-        "Excludes headers, page numbers (unless has_math_op is true on bottom-of-page equations!), titles, and eq_tags (13)-(17).",
-        "MathGroup absorbs nearby fraction numerators/denominators/limits while rejecting multi-word prose (count_prose_words <= 1).",
-        "Stacked multi-line align equations (>= 2 vertically separated relation lines with =, <=, >=) split row-by-row cleanly.",
-        "Renders single math page at 200 DPI (empirically beat 260 DPI: 50.0 vs 47.5 on Dev arxiv_math) and routes crops to BiMathNet v3.",
+    add_card(s, 6.8, 1.5, 5.95, 5.3, "Exact Math & Tables From the PDF Itself", [
+        "binnocr-pdfglyphs (separate GPL Poppler helper) dumps every glyph name, baseline, size and ruling line.",
+        "glyph_math.cpp rebuilds LaTeX from positions: scripts, fractions, roots, limits, accents and matrices. No neural net.",
+        "rule_table.cpp builds tables from ruling lines, then from white-space alignment, with merged cells and header rows.",
+        "chart_read.cpp turns bar and line charts drawn as shapes into tables; the scale comes from the axis labels.",
+        "Text layers that contradict the page are replaced by our own reading of the page image.",
     ], accent=GREEN, body_pt=12)
 
     # ---- SLIDE 7: VISUAL PREPROCESSING ----
@@ -260,7 +265,7 @@ def build():
     ], accent=AMBER, body_pt=11.2)
 
     # ---- SLIDE 8: PAGENET-MULTI ARCHITECTURE ----
-    s = new_slide(prs, "Neural Layout Segmentation: PageNet-Multi v4 (181.9 KB)", "A single 1-bit shared-backbone U-Net predicting 8 dense semantic layout masks simultaneously", "Part II • Layout Architecture")
+    s = new_slide(prs, "Neural Layout Segmentation: PageNet-Multi v4 (186 KB)", "A single 1-bit shared-backbone U-Net predicting 8 dense semantic layout masks simultaneously", "Part II • Layout Architecture")
     add_img(s, f"{FIG_DIR}/fig04_pagenet_unet.png", 0.55, 1.45, w=12.2)
     add_card(s, 0.55, 6.05, 12.2, 0.95, "Runtime Integration in binnocr-server", [
         "ch=7 splits multi-column lines across gutters; ch=4+5 triggers high-res table ROI cell detection; ch=6 extracts 2D display math (guarded by aspect <= 14.0 against wide cursive lines); ch=2/3 tag headings & headers/footers.",
@@ -290,10 +295,10 @@ def build():
     ], accent=AMBER, body_pt=12)
 
     # ---- SLIDE 11: REC-RETNET & BIMATHNET ARCHITECTURES ----
-    s = new_slide(prs, "Sequence Recognition: 1D Rec-RetNet vs 2D BiMathNet v3", "Matching model inductive bias to 1D monotonic text vs 2D hierarchical equations", "Part II • Recognition Models")
+    s = new_slide(prs, "Sequence Recognition: 1D Rec-RetNet vs 2D BiMathNet", "Matching model inductive bias to 1D monotonic text vs 2D hierarchical equations", "Part II • Recognition Models")
     add_img(s, f"{FIG_DIR}/fig06_rec_vs_math.png", 0.55, 1.48, w=12.2)
-    add_card(s, 0.55, 5.95, 12.2, 1.05, "Why Both Models Stay Under 2.7 MB Combined", [
-        "Rec-RetNet replaces O(T^2) attention with linear-time RetNet retention (597.8 KB); BiMathNet v3 uses dynamic 2D sin/cos positional embeddings (no fixed-width table!) allowing W_max=576 wide equations in 2.07 MB.",
+    add_card(s, 0.55, 5.95, 12.2, 1.05, "Why Both Models Stay Under 4 MB Combined", [
+        f"Rec-RetNet replaces O(T^2) attention with linear-time RetNet retention ({rec}); BiMathNet uses dynamic 2D sin/cos positional embeddings (no fixed-width table!) allowing W_max=576 wide equations in 2.17 MB.",
     ], accent=CYAN, body_pt=11.3)
 
     # ---- SLIDE 12: BIMATHNET V3 WIDE EQUATIONS & VINTAGE MATH ----
@@ -304,7 +309,7 @@ def build():
         "Simply raising runtime W_max to 576 on v2 without retraining *hurt* Dev arxiv_math (42.5 -> 35.0) — proving the need for wide training data.",
     ], accent=PINK, body_pt=12)
     add_card(s, 6.8, 1.5, 5.95, 5.3, "BiMathNet v3 3-Stage Local Recipe (940MX 4 GB)", [
-        "Architecture: Kept D=384, L=6, V=512 (2.07 MB -> total stack 2.83 MB < 3 MB) so we warm-start from 50k-step v2_grpo.",
+        "Architecture: Kept D=384, L=6, V=512 (2.17 MB) so we warm-start from 50k-step v2_grpo.",
         "Stage 1 SFT (2,400 steps): 48% UniMER (W<=576) + 30% vintage pdflatex + 22% math_train -> UniMER 183.3% -> 27.9%, vintage 65.9% -> 0.0%.",
         "Stage 1b Balanced SFT (1,200 steps): 48% math_train + selective KL anchor ONLY on clean math_train -> joint CER 11.16%.",
         "Stage 2 GRPO + 0.15x SFT Anchor (300 steps): joint CER 10.60%, UniMER 24.50% (46.2% cEM), m_scan 10.15%, Dev arxiv_math 42.5 -> 50.0!",
@@ -392,16 +397,16 @@ def build():
     add_table(s, 0.55, 1.48, 12.2, 4.7,
               ["Model", "Dataset Split", "Train / Val Samples", "Data Source & Role"],
               [
-                  ["Rec-RetNet v10", "train13_v2 / val13", "13-lang base / 2,600", "Printed & scanned multi-font English + 12 Indic scripts"],
-                  ["Rec-RetNet v10", "mozhi_train", "Official train splits", "Real Indic book word crops (hi, bn, te, kn; ta/ml 0-shot)"],
-                  ["Rec-RetNet v10", "old_scans_train / val", "~50,000 / 800", "Historical degraded serif, typewriter & aged paper scans"],
-                  ["Rec-RetNet v10", "fin_tables_train", "~40,000", "Financial/scientific table cells, currency & decimals"],
-                  ["Rec-RetNet v10", "cursive_train / val", "13,727 / 1,083", "Real IAM + Bentham + jhofff + Z003 cursive handwriting"],
+                  ["Rec-RetNet", "train13_v2 / val13", "13-lang base / 2,600", "Printed & scanned multi-font English + 12 Indic scripts"],
+                  ["Rec-RetNet", "mozhi_train", "Official train splits", "Real Indic book word crops, 11 languages, train split only"],
+                  ["Rec-RetNet", "old_scans_train / val", "~50,000 / 800", "Historical degraded serif, typewriter & aged paper scans"],
+                  ["Rec-RetNet", "fin_tables_train", "~40,000", "Financial/scientific table cells, currency & decimals"],
+                  ["Rec-RetNet", "cursive_train / val", "13,727 / 1,083", "Real IAM + Bentham + jhofff + Z003 cursive handwriting"],
                   ["PageNet v4", "pages_multi_v3", "1,200 / 120", "Synthetic multi-col, table, math, tgrid & gutter (8 ch)"],
                   ["PageNet v4", "doclaynet_train / val", "4,700 / 650", "Real DocLayNet-v1.2 (5 collections, bitpacked masks)"],
-                  ["BiMathNet v3", "math_train / val", "44,914 / 2,000", "linxy/LaTeX_OCR + OleehyO/latex-formulas (H=64)"],
-                  ["BiMathNet v3", "unimer_train / val", "24,000 / 800", "Real alephpi/UniMER-Train up to W_max=576 (4,149 wide)"],
-                  ["BiMathNet v3", "vintage_train / val", "5,600 / 400", "Local pdflatex+dvipng (CM/Times/Palatino) integrals & ODEs"],
+                  ["BiMathNet", "math_train / val", "44,914 / 2,000", "linxy/LaTeX_OCR + OleehyO/latex-formulas (H=64)"],
+                  ["BiMathNet", "unimer_train / val", "24,000 / 800", "Real alephpi/UniMER-Train up to W_max=576 (4,149 wide)"],
+                  ["BiMathNet", "vintage_train / val", "5,600 / 400", "Local pdflatex+dvipng (CM/Times/Palatino) integrals & ODEs"],
               ], font_pt=10.0)
     add_card(s, 0.55, 6.25, 12.2, 0.78, "Local PC Engineering Discipline (NVIDIA GeForce 940MX 4 GB, ~7 GB Free Disk)", [
         "Streamed 1 Parquet shard at a time (deleted immediately), packed uint8 memmaps & bitpacked masks, and enforced 93°C/80°C GPU thermal guard.",
@@ -416,33 +421,32 @@ def build():
 
     # ---- SLIDE 23: PUBLIC BENCHMARKS (MOZHI + OLMOCR + PARSEBENCH) ----
     s = new_slide(prs, "Public Benchmarks: olmOCR, ParseBench-2 & Mozhi",
-                  f"olmOCR 1,403 PDFs: BiNN {full['binn_overall']:.1f} vs OCRia {full['ocria_overall']:.1f}  |  {pb_line}  |  Mozhi 4-Lang: 95.25%",
+                  f"olmOCR 1,403 PDFs: BiNN {full['overall']['binn']:.1f} vs OCRia {full['overall']['ocria']:.1f}  |  {pb_line}  |  Mozhi 6 scripts: {words['mean']:.1f}%",
                   "Part V • Public Benchmarks")
     add_img(s, "docs/benchmark_comparison.png", 0.45, 1.48, w=12.4)
-    cats = ["headers_footers", "long_tiny_text", "multi_column", "tables", "arxiv_math", "old_scans", "old_scans_math"]
+    cats = ["headers_footers", "long_tiny_text", "multi_column", "tables", "arxiv_math", "old_scans", "old_scans_math", "baseline"]
     fc = full["cats"]
     add_table(s, 0.55, 5.58, 12.2, 1.42,
-              ["Benchmark", "Headers/HF", "Long Tiny", "Multi-Col", "Tables", "ArXiv Math", "Old Scans", "Old Math", "Overall"],
+              ["Benchmark", "Headers/HF", "Long Tiny", "Multi-Col", "Tables", "ArXiv Math", "Old Scans", "Old Math", "Baseline", "Overall"],
               [
-                  ["BiNN, full suite (1,403 PDFs)"] + [f"{fc[c]['binn']:.1f}" for c in cats] + [f"{full['binn_overall']:.1f}"],
-                  ["OCRia-nano-1, full suite"] + [f"{fc[c]['ocria']:.1f}" for c in cats] + [f"{full['ocria_overall']:.1f}"],
-                  ["BiNN, blind slice (70 PDFs)"] + [f"{bld['categories'][c]['binn']:.1f}" for c in cats] + [f"{bld['binn_overall']:.1f}"],
+                  [label] + [f"{fc[c][k]:.1f}" for c in cats] + [f"{full['overall'][k]:.1f}"]
+                  for label, k in [(f"BiNN-OCR ({total})", "binn"), ("OCRia-nano-1 (30 MB)", "ocria"), ("Previous release", "binn_before")]
               ], font_pt=9.2)
 
     # ---- SLIDE 24: PRODUCTION DEPLOYMENT & ROADMAP ----
-    s = new_slide(prs, "Production C++20 Deployment & Next Research Frontier", "Running locally today at http://127.0.0.1:8080 with 4/4 passing CTest", "Part V • Conclusion")
+    s = new_slide(prs, "Production C++20 Deployment & Next Research Frontier", "Running locally today at http://127.0.0.1:8080 with 6/6 passing CTest", "Part V • Conclusion")
     add_img(s, "docs/size_vs_accuracy.png", 0.55, 1.48, w=6.8)
     add_card(s, 7.55, 1.48, 5.2, 2.55, "Production System Highlights", [
         "Single native binary (binnocr-server) with 2-level page/line threadpool.",
         "Live drag-and-drop Web UI with real-time KaTeX math rendering.",
-        "CTest 4/4 passing (kernels, text, recognizer, parser) in 0.55s.",
-        "Beats Tesseract 5 (~150 MB) on Mozhi 4-trained Indic (+2.65%) in 598 KB.",
+        "CTest 6/6 passing (kernels, thread pool, text, recognizer, parser, glyph math).",
+        f"Beats Tesseract 5 (~150 MB) on Mozhi words: {words['mean']:.1f}% against {tess:.1f}%, with {rec}.",
     ], accent=GREEN, body_pt=11.0)
     add_card(s, 7.55, 4.2, 5.2, 2.65, "Next High-Impact Frontier", [
-        "Ruled-paper line removal & ±5° deskew for 1914 archival cursive letters.",
-        "Inline math cropping on born-digital bold vector formulas (pg.inline_math).",
-        "Cross-attention K/V pre-caching optimization for 3x faster CPU math.",
-        "Larger multi-collection DocLayNet + scientific Formula val splits.",
+        "Small structure network for tables without rules.",
+        "Handwriting: finding the lines, then reading them.",
+        "Line charts that are pictures, scatter plots and pies.",
+        "Plan and gates: docs/PLAN-2.md.",
     ], accent=CYAN, body_pt=11.0)
 
     os.makedirs(os.path.dirname(OUT_PPTX), exist_ok=True)

@@ -1,9 +1,9 @@
 """Zero-shot / fine-tuned benchmark on the official public Mozhi Indian-language OCR dataset
 (`darknight054/indic-mozhi-ocr` on Hugging Face) using our pure C++20 `./build/rec_batch`.
 
-Streams/downloads one language test parquet (~20 MB) at a time into /tmp, evaluates N samples,
-prints Character Accuracy (CA = 100*(1-CER)) & Word/Sequence Accuracy (SA), and deletes the
-temp parquet immediately.
+Downloads one language test parquet (~20 MB) at a time, keeps only the first N words in
+~/.cache/binn-olmocr-bench/mozhi, and prints Character Accuracy (CA = 100*(1-CER)) and
+Word/Sequence Accuracy (SA).
 
 Usage:
   ~/anaconda3/envs/starkml/bin/python -u eval/bench_mozhi.py \
@@ -14,6 +14,7 @@ import numpy as np
 from PIL import Image
 import pyarrow.parquet as pq
 
+CACHE = os.path.expanduser("~/.cache/binn-olmocr-bench/mozhi")
 HF_BASE = "https://huggingface.co/datasets/darknight054/indic-mozhi-ocr/resolve/main"
 
 # Published Mozhi Character Accuracy (%) baselines from Mathew et al. (IIIT Hyderabad)
@@ -53,27 +54,22 @@ def prep_gray(raw_bytes: bytes) -> np.ndarray:
     return out
 
 
-def eval_lang(lang: str, model_path: str, limit: int):
-    url = f"{HF_BASE}/{lang}/test-00000-of-00001.parquet"
+def load_crops(lang: str, limit: int):
+    """First `limit` test words as a rec_batch file plus their references, cached after the first download."""
+    os.makedirs(CACHE, exist_ok=True)
+    crops_path, refs_path = os.path.join(CACHE, f"{lang}_{limit}.crops"), os.path.join(CACHE, f"{lang}_{limit}.json")
+    if os.path.exists(refs_path):
+        return crops_path, json.load(open(refs_path, encoding="utf-8"))
+    refs, kept = {}, 0
     with tempfile.TemporaryDirectory() as td:
         pq_path = os.path.join(td, f"{lang}_test.parquet")
-        subprocess.check_call(["curl", "-fsSL", "--retry", "4", "-o", pq_path, url])
-
-        pf = pq.ParquetFile(pq_path)
-        img_col, txt_col = "image", "text"
-
-        crops_path = os.path.join(td, "crops.bin")
-        refs = {}
-        kept = 0
+        subprocess.check_call(["curl", "-fsSL", "--retry", "4", "-o", pq_path,
+                               f"{HF_BASE}/{lang}/test-00000-of-00001.parquet"])
         with open(crops_path, "wb") as f:
-            for batch in pf.iter_batches(batch_size=256, columns=[img_col, txt_col]):
-                ims = batch.column(img_col).to_pylist()
-                txs = batch.column(txt_col).to_pylist()
-                for im_d, tx in zip(ims, txs):
-                    if not tx:
-                        continue
+            for batch in pq.ParquetFile(pq_path).iter_batches(batch_size=256, columns=["image", "text"]):
+                for im_d, tx in zip(batch.column("image").to_pylist(), batch.column("text").to_pylist()):
                     raw = im_d["bytes"] if isinstance(im_d, dict) else im_d
-                    if not raw:
+                    if not tx or not raw:
                         continue
                     try:
                         arr = prep_gray(raw)
@@ -82,44 +78,46 @@ def eval_lang(lang: str, model_path: str, limit: int):
                     lid = f"{lang}_{kept}"
                     refs[lid] = unicodedata.normalize("NFC", str(tx).strip())
                     id_b = lid.encode("utf-8")
-                    f.write(struct.pack("<I", len(id_b)))
-                    f.write(id_b)
-                    f.write(struct.pack("<II", arr.shape[0], arr.shape[1]))
-                    f.write(arr.tobytes())
+                    f.write(struct.pack("<I", len(id_b)) + id_b + struct.pack("<II", *arr.shape) + arr.tobytes())
                     kept += 1
                     if kept >= limit:
                         break
                 if kept >= limit:
                     break
+    json.dump(refs, open(refs_path, "w", encoding="utf-8"), ensure_ascii=False)
+    return crops_path, refs
 
-        t0 = time.time()
-        out = subprocess.check_output(["./build/rec_batch", model_path, crops_path], text=True)
-        dt = time.time() - t0
 
-        ed_sum = ref_sum = exact = n_seen = 0
-        samples = []
-        for line in out.splitlines():
-            parts = line.split("\t")
-            if len(parts) < 2:
-                continue
-            lid, hyp = parts[0], unicodedata.normalize("NFC", parts[1].strip())
-            if lid not in refs:
-                continue
-            ref = refs[lid]
-            d = edit_dist(hyp, ref)
-            ed_sum += d
-            ref_sum += max(len(ref), 1)
-            if hyp == ref:
-                exact += 1
-            n_seen += 1
-            if len(samples) < 3:
-                samples.append((ref, hyp))
+def eval_lang(lang: str, model_path: str, limit: int, rec_batch: str = "./build/rec_batch"):
+    crops_path, refs = load_crops(lang, limit)
+    t0 = time.time()
+    out = subprocess.check_output([rec_batch, model_path, crops_path], text=True)
+    dt = time.time() - t0
 
-        cer = ed_sum / max(ref_sum, 1)
-        ca = max(0.0, 100.0 * (1.0 - cer))
-        sa = 100.0 * exact / max(n_seen, 1)
-        ms_per = 1000.0 * dt / max(n_seen, 1)
-        return dict(n=n_seen, ca=ca, cer=cer * 100.0, sa=sa, ms=ms_per, samples=samples)
+    ed_sum = ref_sum = exact = n_seen = 0
+    samples = []
+    for line in out.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        lid, hyp = parts[0], unicodedata.normalize("NFC", parts[1].strip())
+        if lid not in refs:
+            continue
+        ref = refs[lid]
+        d = edit_dist(hyp, ref)
+        ed_sum += d
+        ref_sum += max(len(ref), 1)
+        if hyp == ref:
+            exact += 1
+        n_seen += 1
+        if len(samples) < 3:
+            samples.append((ref, hyp))
+
+    cer = ed_sum / max(ref_sum, 1)
+    ca = max(0.0, 100.0 * (1.0 - cer))
+    sa = 100.0 * exact / max(n_seen, 1)
+    ms_per = 1000.0 * dt / max(n_seen, 1)
+    return dict(n=n_seen, ca=ca, cer=cer * 100.0, sa=sa, ms=ms_per, samples=samples)
 
 
 def main():

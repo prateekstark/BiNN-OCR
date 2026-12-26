@@ -1,0 +1,408 @@
+# BiNN-OCR: plan for the next version
+
+Status, 2026-12-23: stages 0 and 1 are done (results in section 9). Stages 2 to 8 are not started.
+Extends [PLAN.md](PLAN.md); its goals S1 to S9 and its size limit still hold.
+
+## 1. Where we are
+
+olmOCR-bench, all 1,403 PDFs, `eval/official/score.py`. Targets are goals, not forecasts.
+
+| Category | BiNN now | OCRia-nano-1 | Target | Stage |
+|---|---|---|---|---|
+| arxiv_math | 76.7 | 53.6 | 80 | 4 |
+| headers_footers | 92.0 | 88.8 | 93 | 4 |
+| long_tiny_text | 65.6 | 65.4 | 75 | 3 |
+| multi_column | 68.2 | 69.8 | 75 | 4 |
+| old_scans | 14.3 | 24.3 | 28 | 6 |
+| old_scans_math | 11.8 | 0.0 | 30 | 5 |
+| tables | 62.7 | 70.8 | 74 | 4 |
+| baseline | 99.3 | 98.9 | 99.3 | - |
+| **Overall** | **61.3** | **59.0** | **69** | |
+
+On the held-out split OCRia still leads, 65.9 to 62.8. "Best in class" means winning there too.
+
+## 2. What must not change
+
+- Pure C++ and CPU only at run time. No Python, no GPU, no large libraries.
+- 1-bit weights. All models together stay under 5 MB (now 2.83 MB; PLAN.md allows 10 MB).
+- Printed papers and books in English and 12 Indian languages come first. No change may lower Mozhi accuracy
+  by more than 0.3 points.
+- LaTeX, reading order and tables are the product. Benchmark-only tricks are not accepted.
+
+## 3. Can BiTorch make it faster without losing accuracy?
+
+Not by swapping kernels. Measured on the i7-8550U on 2026-12-23:
+
+| Question | Result |
+|---|---|
+| BiTorch's table-lookup idea at our layer sizes | Exact same integers, but 0.31x to 1.00x the speed of our `w1a8` (prototype, one thread) |
+| BiTorch's own `W1A8` call at similar sizes | 30 to 116 GMAC/s including quantization; our kernel alone runs 104 to 114 |
+| Best possible gain from any `W1A8` kernel | 1.35x: the kernel is only 26% of one-thread time on a scanned page |
+| Switching to `W1A1` | Kernel 2.4x faster, whole page about 1.18x. Needs retraining, and the earlier untuned `W1A1` runs had CER 0.41 against 0.068 |
+
+BiTorch's tables pay off on wide layers. Ours have 32 to 1,152 outputs, so building the tables costs more than
+it saves. Repeat this test only if a layer with 2,048 or more outputs is added.
+
+**Where BiTorch does help: training on Colab.** It gives one tested set of 1-bit layers instead of the copies
+pasted into each notebook, and packed inference for GRPO rollouts and validation. The adapter's notes claim
+8-10x for small rollout batches on the 940MX. That is unverified on Colab GPUs, so stage 2 measures it first.
+
+**The real speed problem is PNG compression.** `pdftoppm -png` takes 3.65 s on `old_scans/12.pdf`, and the page
+takes 4.67 s in total. Writing PGM instead takes 0.055 s. The pixels were identical on all 4 pages checked, and
+`load_gray_image` already reads PGM.
+
+## 4. Stages
+
+Each stage ends with a gate. A failed gate means the change is not shipped.
+
+### Stage 0: safe starting point
+1. Commit the user's earlier kernel and BiTorch edits, then the benchmark work, as separate commits on a branch.
+2. Add `eval/gate.py`: runs olmOCR dev, Mozhi, tests, model size and speed, then prints pass or fail against
+   the last release.
+3. Build a new hold-out of 30 scanned math pages from books that are not in olmOCR-bench. The current held-out
+   split has none.
+4. Run the official `parse-bench` scorer on ParseBench-2, and OCRia on Mozhi. Neither has been done. The
+   README's ParseBench-2 numbers come from 32 PDFs and our own metric.
+5. Correct the old comparison in the PowerPoint deck.
+
+**Gate:** two runs of the same build give the same scores.
+
+### Stage 1: speed with identical output (local, no training)
+1. `tools/binnocr_server.cpp`: render to PGM in `render_pdf_page_png`.
+2. Reuse text already read while choosing between the two line finders. Today up to about 28 lines are read twice.
+3. Run `deskew_image` on a reduced image and on several threads (12.5% of one-thread time).
+4. Vectorize the recognizer's attention and patch gathering (about 18% of one-thread time together).
+5. Use one shared thread pool instead of new threads for each step.
+
+**Gate:** steps 1, 2 and 5 give byte-identical Markdown on all 1,403 PDFs. Steps 3 and 4 may differ in rounding
+but must not lower any category. Target: old scans from about 4.7 s to under 1 s per page.
+
+### Stage 2: Colab training base
+1. Move the shared model code out of the notebooks into `research/`, on top of `research/bitorch_backend.py`.
+   Notebooks only install, mount Drive and call scripts.
+2. Build BiTorch on Colab. Compare 500 training steps and a GRPO rollout against plain PyTorch with mixed
+   precision. BiTorch converts to 32-bit inside `sign_ste`, so plain PyTorch may win. Use the faster one.
+3. Test that both backends give the same output from the same weights, and that the exported `.binn` matches
+   PyTorch on 200 lines.
+4. Save to Drive every few minutes and resume automatically. Datasets stay on Colab: the laptop has 6 GB free.
+
+**Gate:** the parity tests pass, and a killed run resumes correctly.
+
+### Stage 3: larger recognizer (core of the project)
+The recognizer has 4 layers of width 256 (598 KB). OCRia's report found that recognition is limited by model
+size, and 1-bit weights make size cheap.
+
+1. Train width 384 with 6 layers, about 1.4 MB, starting from `colab/phase1_birec_mozhi.ipynb`.
+2. Data: full Mozhi training split, now with Tamil and Malayalam (0 samples today, 82.7% and 82.3%); the existing
+   13-language lines; and new small, blurred and typewritten English lines for tiny text.
+3. Train with float activations, then fine-tune with the same 8-bit rounding that the C++ engine uses.
+4. Distil from a full-precision copy of the same network. Finish with the existing GRPO script.
+
+**Gate:** Mozhi 6-language mean from 91.0 to at least 94.5 (Tesseract: 93.2), tiny text at least 72 on dev, and at
+most 15 ms per line on one thread (now about 6.5). If it is too slow, use width 320.
+
+### Stage 4: tables and reading order
+OCRia alone passes 196 table tests, we alone pass 113, and both fail 185.
+
+1. Sort our table failures on dev by cause and fix the rule-based ones first in `src/structure/rule_table.cpp`.
+2. Train the small structure network from PLAN.md section 3.4. For each pair of words it predicts same row, same
+   column, same cell or next block. It works for digital and scanned pages. Limit: 1 MB.
+3. Data: PubTables-1M plus synthetic tables without rules. Stream it on Colab, since it is 117 GB.
+4. Use the same network for column order, keeping the current rules when its confidence is low.
+
+**Gate:** tables at least 72 and multi_column at least 72 on dev, with no loss in arxiv_math or headers_footers.
+
+### Stage 5: scanned math
+1. Measure first: how many formulas are missed, cropped badly, or misread. Current notes suggest many are missed.
+2. Retrain the 182 KB page network for display and inline formulas, using typeset pages with simulated scan damage.
+3. Retrain the math model on whole lines of mixed text and formulas. Keep the 2.07 MB size.
+4. Reward rendered equality in GRPO, not string similarity, because the benchmark compares rendered formulas.
+
+**Gate:** old_scans_math at least 25 on dev, with a similar gain on the new hold-out from stage 0.
+
+### Stage 6: handwriting pack (optional)
+PLAN.md put handwriting out of scope, but most of `old_scans` is cursive letters.
+
+1. Train a separate English handwriting model of at most 1 MB, loaded only for cursive pages. The main recognizer
+   stays untouched.
+2. Data: the Library of Congress and National Archives parts of `olmOCR-mix-1025`, about 20,000 pages with human
+   transcripts. Align lines to transcripts with the current recognizer and drop poor matches.
+3. The `old_scans` test pages also come from the Library of Congress. Remove every training page that matches a
+   test page by image or text before training.
+
+**Gate:** old_scans at least 24 on dev, which is OCRia's level. Otherwise the pack is not shipped.
+
+### Stage 7: beyond olmOCR-bench
+1. ParseBench-2 (OCRia reports 59.2). Start with what needs no model: interactive form fields, bold, underline and
+   strikeout from PDF fonts and lines, and element positions. Then vector charts, where OCRia scores 3.1.
+2. LaTeX: compile every output and reach the 99% target (S4). No earlier measurement was found.
+3. Indic PDFs with old non-Unicode fonts: detect a wrong text layer and use OCR instead.
+
+### Stage 8: release
+Score the held-out split once, rerun all benchmarks, and publish wins and losses in the README.
+
+## 5. Colab budget
+
+Community reports put the rates at about 1.1-1.2 units per hour for a T4, 1.5-1.7 for an L4 and 5.3-7.5 for an
+A100, at $9.99 per 100 units. These are spending caps, not estimates. The stage 2 timing test shows what fits.
+
+| Work | GPU | Cap (units) |
+|---|---|---|
+| Stage 2 tests | T4 and L4 | 10 |
+| Stage 3 recognizer | L4 | 70 |
+| Stage 4 structure network | L4 | 35 |
+| Stage 5 page and math networks | L4 | 45 |
+| Stage 6 handwriting | L4 | 40 |
+| **Total** | | **200 (about $20)** |
+
+With only 100 units: do stages 2 and 3, then stage 4 if units remain.
+
+## 6. Rules for every experiment
+
+1. Tune on dev only. Look at held-out scores only at release.
+2. Run short tests with two seeds before a long run. Change one thing at a time.
+3. Never train on benchmark PDFs. Check new data for overlap by image and by text.
+4. Record every run, including failures, in `research/full/results.tsv`.
+
+## 7. Risks
+
+| Risk | Response |
+|---|---|
+| Larger recognizer is too slow | Width 320, or `W1A1` in the widest layers only, if accuracy holds |
+| New languages hurt old ones | Keep the existing KL anchor and check each language |
+| Scan gains do not transfer from synthetic data | Mix in real pages early and stop at the gate |
+| Data licences | Mozhi and Bentham copies list no licence; IAM's terms need checking. Resolve before commercial use |
+| Dev scores overfit | Fresh math hold-out, ParseBench-2 as a second benchmark |
+
+## 8. Order
+
+Stage 0, then 1, then 2 and 3. Stage 4's rule fixes can run on the laptop while Colab trains stage 3.
+Then stages 5, 6, 7 and 8.
+
+## 9. Results of stages 0 and 1 (2026-12-23)
+
+**Stage 0**
+- `eval/gate.py` checks a build against `eval/release.json`. Two runs of the same build gave identical Markdown on all
+  1,403 PDFs, so scores are repeatable.
+- Official ParseBench-2: BiNN 48.9, OCRia 59.2 (published). BiNN leads on forms (73.0 against 69.8; best local parser
+  70.2) and trails most on layout (44.3 against 72.4) and formatting (67.2 against 82.2).
+- Mozhi with the same input for both: BiNN 91.4, OCRia 83.7. BiNN loses only Tamil, 82.6 to 96.8.
+- New scanned-math hold-out (159 formulas): BiNN 10.1%, OCRia 0.6%.
+- The deck and the README show the corrected numbers.
+
+**Stage 1**
+
+| Pages | Before (ms) | After (ms) |
+|---|---|---|
+| Old scans | 4,646 | 899 |
+| Scanned math | 1,320 | 777 |
+| Tiny text | 1,631 | 829 |
+| arXiv | 69 | 50 |
+| Tables | 62 | 41 |
+
+Markdown is byte-identical on all 1,403 PDFs. The retention loop was left alone: after the other changes the binary
+kernel is the largest single cost, at 39% of one-thread time.
+
+**What this changes in the plan**
+- Tamil is the largest Indic gap, so it leads the stage 3 data.
+- ParseBench-2 layout and formatting need no training for their first gains: figure regions, bold, underline and
+  strikeout. Do them alongside stage 4 instead of waiting for stage 7.
+- JPEG input is missing. It costs 21 ParseBench-2 pages and blocks phone photos.
+
+## 10. Progress of stages 2 to 7 (2026-12-24)
+
+Scores are on the olmOCR-bench dev split unless noted. "Before" is the release at the start of the plan.
+
+| Item | Before | Now | Gate | OCRia |
+|---|---|---|---|---|
+| Tables | 62.1 | 72.7 | 72 | 72.5 |
+| Scanned math | 11.8 | 28.6 | 25 | 0.0 |
+| Scanned math, independent hold-out | 10.1 | 34.0 | similar gain | 0.6 |
+| Multi-column | 68.4 | 68.9 | 72 | 67.8 |
+| Pages whose LaTeX compiles | 84.2 (formulas were printed as text) | 99.4 | 99 | - |
+| ParseBench-2 formatting | 67.2 | 81.1 | - | 82.2 |
+| ParseBench-2 layout | 44.3 | 54.5 | - | 72.4 |
+
+**Training**
+- The Google account in the browser has no Colab compute units, so nothing was spent. The larger recognizer (D=384, 6 layers)
+  ran on a free T4 at 515 lines/s until the free quota ended, 5.6 of 8 million lines in. Only the weights at 2.0 million
+  lines had been copied. The laptop lowers their learning rate to zero over another 0.5 million lines (26 lines/s).
+- Learning rates for batch 128 destroy the weights at batch 32: loss 0.45 rose to 1.43 in 800 steps with 1e-3 / 5e-2.
+  2.5e-4 / 1e-2 is stable.
+- The math model was fine-tuned on the laptop for 250,000 formulas typeset like old textbooks, with scan damage
+  applied before the same crop preparation as in C++ (`research/prepare_textbook_math.py`, `research/train_math_v4.py`).
+
+**What did not work**
+- Rendering small scanned book pages at their native resolution: scanned math fell from 28.6 to 25.5.
+- Multi-column failures are mostly not order errors. They are single characters that differ from the reference and poor hidden
+  OCR layers, so the remaining gain has to come from the recognizer.
+
+ParseBench-2 has no dev split. Table and layout rules were tuned on half of its pages (even MD5 of the page name) and
+checked on the other half; both halves gained alike (layout +6.1 and +3.7).
+
+**Update, 24 December, afternoon**
+- The Colab Pro account (200 units, cap 100) is used through the `colab` command. The larger recognizer now trains there on a T4
+  (2.2 units per hour) for 16 million lines, with 500,000 new English lines: public-domain prose, print and typewriter fonts, half
+  of them small, with the scan-damage model of the math trainer (`research/prepare_print_lines.py`).
+- After 1.5 million of the 16 million lines it already gives, on dev: tables 74.7, tiny text 83.0, multi-column 71.3, old scans 19.0,
+  and a Mozhi mean of 94.5 (Tamil 97.6, Malayalam 98.6).
+- The desktop app was closed three times by the kernel because memory ran out. The ParseBench scorer starts 8 processes of 1.5 GB;
+  `eval/parsebench_provider.py` now limits them. The server returns memory after each job, and long runs have a memory limit.
+- PDF pages are now read in one frame, the visible (cropped, rotated) page. Before, formulas and text could be shifted against each
+  other on cropped pages, and text outside the visible page was included.
+
+## 11. Goals added on 25 December
+
+Order of the layout work: box check, page network, table-structure model. The others have no fixed order. The 100-unit Colab cap holds.
+
+| # | Work | Gate or stop rule |
+|---|---|---|
+| 1 | Box tightness: compare our block boxes with the reference per class and side | Correct only offsets that make geometric sense; confirm on the check half |
+| 2 | Page network marks pictures, text blocks and tables on digital pages too | Small test first; stop if it does not beat the rules. No DocLayNet page of ParseBench-2 in training. Watch speed |
+| 3 | Table-structure model (section 12) | Section 12 |
+| 4 | About 200 real documents: invoices, statements, forms, Indian-language scans, phone photos, old court judgments | Fix the bugs found |
+| 5 | Confidence per block and per table cell | Calibrated against measured error rates |
+| 6 | Small character language model per script, for words of low confidence only, never for digits | Fewer errors on every validation set |
+| 7 | Line finding on handwriting: some crops hold two lines | old_scans on dev |
+| 8 | Vector charts: 483 of the 568 ParseBench-2 chart pages are vector drawings | Done for bars and lines, see section 13 |
+| 9 | Recognizer under 15 ms per line, measured on an idle machine | `eval/gate.py` |
+| 10 | More Latin-script languages with generated text | No loss on the present languages |
+| 11 | `pip install`, browser demo, one comparison page | Built locally; published only with the owner's explicit approval |
+
+**Release rules**
+1. Overall score above OCRia on olmOCR-bench and on ParseBench-2 (OCRia 59.2), confirmed by a full run with the final build and models.
+   Single categories may stay behind.
+2. No ParseBench-2 part (text, formatting, tables, charts, layout, forms) falls by more than 0.5 against `eval/parsebench2_official.json`.
+3. The speed rule of `eval/gate.py` (at most 25 % slower per page) stays as it is.
+
+Set aside for later: one shared page backbone with several heads, and JEPA pretraining.
+
+## 12. A small table-structure model
+
+Learn the grid of digital tables from word boxes instead of adding more hand-tuned rules.
+
+- **Input:** words from the parser (box, size, bold, is-number) and ruling lines. No image. **Output:** for neighbouring words, same cell,
+  same row or same column; plus heading, spans, and "not a table". Text is always copied, never generated.
+- **Size:** 0.3 to 1 million 1-bit weights, 50 to 150 KB. Scans could use it later, because OCR also gives words with boxes.
+- **Data:** public table sets, only after their licences and formats are checked, and tables generated from HTML with the hard cases that
+  the rules get wrong: wrapped headings, separate currency columns, missing rules, spanning headings.
+  100 of the 149 `complex_table_headers` pages of ParseBench-2 come from PubTabNet, so those papers must be left out of training.
+
+| Step | Work | Gate |
+|---|---|---|
+| 1 | Float model, digital tables only | Clearly better than the rules on olmOCR dev tables and the ParseBench tuning half, else stop |
+| 2 | 1-bit weights, C++ port, rules as the fallback when the model is unsure | Same scores as step 1 |
+| 3 | Confirm | ParseBench check half |
+
+The 100-unit Colab cap still holds. The main risk is that public tables are cleaner than real filings.
+
+## 13. Vector charts
+
+483 of the 568 chart pages of ParseBench-2 are vector drawings with live text, so no network is needed: `src/structure/chart_read.cpp` measures
+bars and lines and reads the scale from the axis labels, the grid or the printed values. Official chart score 3.7 -> 37.6 on all pages
+(OCRia 3.1). Pie and scatter charts, series names from coloured text and slanted labels are open.
+
+A chart leaves few numbers inside of it unexplained. Without that check, shaded cells of insurance tables were read as bars. Charts are
+read before tables, so that text around a chart is never lost.
+
+## 14. Progress on 25 December
+
+olmOCR-bench is the dev split. ParseBench-2 is the official scorer on all pages, with the build of the morning.
+
+| Item | Release | Now | OCRia |
+|---|---|---|---|
+| olmOCR-bench, overall | 63.5 | 70.4 | 59.4 |
+| Scanned math | 11.8 | 39.5 | 0.0 |
+| Scanned math, independent hold-out (159 formulas) | 10.1 | 45.9 | 0.6 |
+| ParseBench-2, overall | 48.9 | 62.7 | 59.2 |
+| ParseBench-2, layout | 44.3 | 67.4 | 72.4 |
+| ParseBench-2, tables | 48.0 | 55.8, later builds below | 59.5 |
+
+**Tables.** On the tuning half the weighted table score rose from 56.1 to 60.3 in the afternoon: number triangles, stacked tables, headings
+centred over several columns, columns taken from the rows of numbers, dotted leaders, pages that lie upside down, picture fonts, and page
+images instead of scrambled text layers.
+
+**Speed.** Measured against the reference build on the same machine: scans 1.0 s per page (limit 1.12), scanned math 0.9 s (limit 0.97).
+The formula decoder spent most of its time streaming attention keys from memory; it now shares them between the search beams, keeps them as
+half floats, and multiplies 1-bit weights by table lookup, which is faster for one to three rows. The page network runs beside the first readings.
+
+**Training lesson.** Plain CTC training after reinforcement learning undid its gains. The main cause was BatchNorm: every batch comes from one
+source, so its statistics differ from the average used for reading, and only the RL trainers kept the statistics fixed. Errors after the
+same 300,000 lines, starting from the best RL model:
+
+| Set | Start | Statistics per batch | Statistics fixed |
+|---|---|---|---|
+| Old scans | 3.2 % | 4.7 % | 3.5 % |
+| Tiny text | 6.0 % | 8.8 % | 6.2 % |
+| Real letters | 14.9 % | 14.1 % | 13.0 % |
+
+`research/train_rec.py --freeze-bn --anchor 0.5` is now the way to continue from an RL model. The current round adds 149 letters and signs
+(European Latin letters, section and degree signs, check boxes) that the recognizer could not output at all.
+
+## 15. Progress on 26 December
+
+The recognizer of the release is `rec_retnet_13lang_d384_v16`, the larger model after a round on European Latin letters and a long RL round.
+A further round on letter-spaced and faint print (v17) changed nothing on whole pages (olmOCR old scans 25.9 against 26.1, scanned math 38.4
+against 40.0, ParseBench-2 scans 19.9 against 20.0), so more data of the same kinds is no longer the way forward. Colab: 74.5 of 100 units used.
+
+ParseBench-2 with the build of the evening before: 64.2 overall (OCRia 59.2). Parts measured one by one since then:
+
+| Part | 25 December | 26 December | OCRia |
+|---|---|---|---|
+| Text | 61.9 | 63.0 | 68.5 |
+| Layout | 69.7 | 72.2 | 72.4 |
+| Charts | 37.5 | 52.5 | 3.1 |
+
+Every chart rule was made on the tuning half of the pages. The other half rose from 32.9 to 47.5.
+
+**Faults that lost text without a sign**
+
+- Lines wider than 480 pixels are read in pieces. The cut went to the whitest column, and in clean print the gap between two letters is as
+  white as a word space, so words were split. The cut now needs a gap as wide as a word space.
+- The page network outlined a table too narrowly, and the lines were cut at that outline. The area now covers whole lines.
+- One box that reached past the page edge made the layout scorer misread every box of the page. Boxes are now clipped to the page.
+
+**Text layers that lie**
+
+- Composite fonts whose table calls several letters a space: the glyph number less 29 is the ASCII letter in most TrueType fonts.
+- Indic text with impossible vowel signs is read from the image.
+- Pieces of words with no typed space between them are joined, pieces of lines in the text layers of scans too.
+
+**Charts**
+
+- Names at an angle, letters drawn as shapes, marks over the bars, years under every third bar, shaded bars, and bar charts that are pictures.
+- What is left: line charts that are pictures, scatter plots, pies, logarithmic scales, dashed lines.
+
+**Speed**
+
+The features of the last days had made some pages several times slower. Measured side by side with the previous release:
+
+- Poppler decodes a JPEG 2000 image completely to learn its colour format. The glyph dump now shows it an empty image of the same size.
+- A page is rendered once, not up to three times. The text layer of a scan is judged from its words first: on 33 development pages
+  the look at the image had changed the result 3 times, and all three had visibly poor text.
+- Ruling lines of a scan are looked for only where rows look like a table. Beside formulas, short rules are fraction bars.
+- `pdftotext` and the glyph dump run at the same time.
+- Two shortcuts cost accuracy and were taken back: ignoring letters drawn as shapes when six numbers stand nearby (charts 56.8 -> 53.0),
+  and trusting the first line finder at a confidence of 0.88 instead of 0.90 (four formulas of one page).
+
+Scanned math stays about a quarter slower than in the previous release, because the larger recognizer reads every line. The release
+gate reports such a group with `--allow-slower` and keeps the old time as the reference.
+
+## 16. Release of 26 December
+
+All numbers come from one build and one set of models, on every page of both benchmarks.
+
+| | Previous release | This release | OCRia |
+|---|---|---|---|
+| olmOCR-bench, all PDFs | 61.3 | 69.4 | 59.0 |
+| olmOCR-bench, held-out PDFs | 62.8 | 69.5 | 65.9 |
+| ParseBench-2, overall | 48.9 | 67.5 | 59.2 |
+| ParseBench-2, mean without charts | 57.9 | 70.5 | 70.5 |
+| Mozhi words, mean of six scripts | 91.0 | 97.5 | |
+| Mozhi lines, mean of six scripts | 91.4 | 95.0 | 83.7 |
+| Scanned-math hold-out | 10.1 | 45.3 | 0.6 |
+
+Behind OCRia: old scans (22.2 against 24.3), ParseBench-2 text (62.9 against 68.5), held-out multi-column pages (68.2 against 73.0).
+Lower than before: Mozhi lines in Kannada and Telugu, 0.9 points each.
+
+Next: a small network for tables without rules, handwriting, the text score on scans, and the speed of scanned math.

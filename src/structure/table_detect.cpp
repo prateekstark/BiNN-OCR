@@ -1,7 +1,9 @@
 #include "structure/table_detect.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstdlib>
 #include <sstream>
 
 namespace binnocr {
@@ -73,6 +75,35 @@ PageTableSplit extract_page_tables(const std::vector<DocLine>& page_lines, int p
     if (page_lines.size() < 6) {
         out.non_table = page_lines;
         return out;
+    }
+
+    // Manuscript line numbers: consecutive integers stacked in one narrow column are not content.
+    {
+        std::vector<size_t> ints;
+        for (size_t i = 0; i < page_lines.size(); ++i) {
+            const std::string t = trim_ws(page_lines[i].text);
+            if (!t.empty() && t.size() <= 4 && std::all_of(t.begin(), t.end(), [](unsigned char c) { return std::isdigit(c); })) ints.push_back(i);
+        }
+        std::sort(ints.begin(), ints.end(), [&](size_t a, size_t b) { return page_lines[a].y0 < page_lines[b].y0; });
+        std::vector<bool> drop(page_lines.size(), false);
+        size_t dropped = 0;
+        for (size_t a = 0; a < ints.size(); ++a) {
+            if (drop[ints[a]]) continue;
+            std::vector<size_t> run = {ints[a]};
+            for (size_t b = a + 1; b < ints.size(); ++b) {
+                const int d = std::atoi(page_lines[ints[b]].text.c_str()) - std::atoi(page_lines[run.back()].text.c_str());
+                if (std::abs(page_lines[ints[b]].x1 - page_lines[run[0]].x1) < 6.f && (d == 1 || (d == 5 && std::atoi(page_lines[ints[b]].text.c_str()) % 5 == 0))) run.push_back(ints[b]);
+            }
+            if (run.size() >= 12) for (size_t i : run) { drop[i] = true; ++dropped; }
+        }
+        // Only when plenty of real text remains next to them (a table's index column stays).
+        size_t text_lines = 0;
+        for (const auto& l : page_lines) text_lines += l.text.size() >= 25;
+        if (dropped && text_lines * 3 >= dropped * 2) {
+            std::vector<DocLine> kept;
+            for (size_t i = 0; i < page_lines.size(); ++i) if (!drop[i]) kept.push_back(page_lines[i]);
+            return extract_page_tables(kept, page_idx);
+        }
     }
 
     std::vector<float> hs;
@@ -237,8 +268,19 @@ PageTableSplit extract_page_tables(const std::vector<DocLine>& page_lines, int p
                     }
                 }
             }
+            // Prose set in columns: most rows carry two or more long word runs and hardly any numbers.
+            int prose_cells = 0, body_cells = 0;
+            for (size_t k = start; k < end; ++k)
+                for (size_t li : rows[k].idxs) {
+                    const std::string& t = page_lines[li].text;
+                    int words = 0, run = 0;
+                    for (unsigned char c : t) { if (std::isalpha(c) || c >= 0x80) { if (++run == 2) ++words; } else run = 0; }
+                    if (t.size() > 3) ++body_cells;
+                    if (words >= 5) ++prose_cells;
+                }
+            const bool prose_columns = prose_cells >= 3 && prose_cells * 10 >= body_cells * 6 && num_right * 4 < std::max(1, right_cells) * 3;
             const bool is_math_eq_band = (end - start <= 5 && math_cells >= 2 && math_cells * 4 >= total_cells);
-            const bool looks_like_table = !cols.empty() && !is_math_eq_band && (
+            const bool looks_like_table = !cols.empty() && !is_math_eq_band && !prose_columns && (
                 (cols.size() >= 4) ||
                 (cols.size() >= 3 && right_cells > 0 && short_right * 10 >= right_cells * 7) ||
                 (cols.size() == 2 && multi_cnt >= 4 && right_cells > 0 && num_right * 10 >= right_cells * 7));

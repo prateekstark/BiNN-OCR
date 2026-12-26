@@ -28,6 +28,13 @@ public:
     // Automatically resizes height to 32 if h != 32. Optional force_lang restricts CTC decoding to that script.
     RecResult recognize(const uint8_t* gray, int w, int h, const std::string& force_lang = "") const;
 
+    // Below this confidence a line deserves a second look.
+    static constexpr float kSure = 0.96f;
+    // Reads the line again, a little wider, and replaces `first` if that reading is more confident.
+    bool second_look(const uint8_t* gray, int w, int h, RecResult& first, const std::string& force_lang = "") const;
+    // Both together.
+    RecResult recognize_twice(const uint8_t* gray, int w, int h, const std::string& force_lang = "") const;
+
     // Raw forward pass on an already 32-px-tall grayscale line crop (width rounded up to multiple of 4).
     // Returns logits of shape [T, n_cls] and script logits of shape [n_lang].
     void forward_logits(const uint8_t* gray, int w, std::vector<float>& logits,
@@ -44,5 +51,12 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl_;
 };
+
+// The 32-px-tall gray line that recognize() feeds to the network (row-major, width = size / 32).
+std::vector<uint8_t> line_input(const uint8_t* gray, int w, int h);
+
+// Share of the words of three or more Latin letters that are in the English lexicon; 1 when there are fewer than four.
+float english_ratio(const std::string& text);
+bool english_word(const std::string& lower_case);  // in the word list
 
 }  // namespace binnocr

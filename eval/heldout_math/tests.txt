@@ -1,0 +1,190 @@
+# Formulas transcribed by eye from public-domain scans. One "@book leaf" line per page, then one formula per line.
+@bromwich 130
+|S_n(x)-S_m(x)|<\epsilon
+m-1=\mu(\frac{1}{2}\epsilon)
+|S_n(x)-F(x)|<\frac{1}{2}\epsilon
+\lim S_n(x)=F(x)
+|F(x)-S_n(x)|<2\epsilon
+@bromwich 201
+\frac{\sin n\theta}{\sin\theta}=n+A_2\sin^2\theta+\ldots+A_{n-1}\sin^{n-1}\theta
+\frac{\sin n\theta}{\sin\theta\cos\theta}=n+B_2\sin^2\theta+\ldots+B_{n-2}\sin^{n-2}\theta
+\theta=\pm\pi/n
+\frac{\sin n\theta}{\sin\theta}=n\left(1-\frac{\sin^2\theta}{\sin^2\alpha}\right)\left(1-\frac{\sin^2\theta}{\sin^2 2\alpha}\right)
+\alpha=\pi/n
+@bromwich 251
+\sin(r\pi/n)>2r/n
+|\cos(x/n)|<2
+\lim\left(\frac{1}{n}\cot\frac{x}{n}\right)=\frac{1}{x}
+\lim\left(n\sin\frac{x}{n}\right)=x
+\tan x=\cot x-2\cot 2x
+\frac{2x}{r^2\pi^2-x^2}
+@bromwich 253
+\frac{x}{e^x-1}=1-\frac{x}{2}+B_1\frac{x^2}{2!}-B_2\frac{x^4}{4!}+B_3\frac{x^6}{6!}
+\frac{1}{e^x-1}=\frac{1}{x}-\frac{1}{2}+\sum_1^\infty\frac{2x}{x^2+4n^2\pi^2}
+\sum_1^\infty\frac{2|x|}{4n^2\pi^2-|x|^2}
+|x|<2\pi
+B_1=\frac{1}{\pi^2}\sum\frac{1}{n^2}
+B_r=\frac{(2r)!}{2^{2r-1}\pi^{2r}}\sum\frac{1}{n^{2r}}
+@bromwich 363
+\phi(t)=e^{-t}t^{\lambda-1}
+c_n=\Gamma(n+\lambda)
+J(x)=\int_0^\infty e^{-t}f\left(\frac{t}{x}\right)t^{\lambda-1}dt
+f(v)=1/(1+v)
+\int_0^\infty\frac{x}{t+x}e^{-t}t^{\lambda-1}dt
+\frac{dy}{dx}=\frac{a}{x}+by
+@burnside 102
+ax^3+3bx^2+3cx+d=0
+axy+b(x+y)+c=0
+x^3+qx+r=0
+(\beta-\gamma)^2
+\frac{py}{1+2y}
+\frac{\beta\gamma-\alpha^2}{\beta+\gamma-2\alpha}
+@burnside 137
+L+M=2\alpha-\beta-\gamma
+L^3+M^3=(2\alpha-\beta-\gamma)(2\beta-\gamma-\alpha)(2\gamma-\alpha-\beta)
+a^6(\beta-\gamma)^2(\gamma-\alpha)^2(\alpha-\beta)^2=-27(G^2+4H^3)
+-L^2=(\beta-\gamma)^2+\omega^2(\gamma-\alpha)^2+\omega(\alpha-\beta)^2
+2LM=(\beta-\gamma)^2+(\gamma-\alpha)^2+(\alpha-\beta)^2
+@burnside 169
+a_0^2I=12H^2
+z=a_0x+a_1
+\frac{k}{a_0}=\frac{\alpha-\beta}{2}
+z^4+6Hz^2+4Gz+a_0^2I-3H^2
+l(x^2+2px+q)^2+m(x^2+2px+q)+n
+a_0x^4+4a_1x^3+6a_2x^2+4a_3x+a_4=0
+@burnside 407
+x=\lambda X+\mu Y
+\Phi(X,Y)=\phi(x,y)
+\frac{d\Phi}{dX}=\lambda\frac{d\phi}{dx}+\lambda'\frac{d\phi}{dy}
+\frac{d\Psi}{dY}=\mu\frac{d\psi}{dx}+\mu'\frac{d\psi}{dy}
+M\left(\frac{d\phi}{dx}\frac{d\psi}{dy}-\frac{d\phi}{dy}\frac{d\psi}{dx}\right)
+@burnside 457
+\Delta_1X_1^2+\frac{\Delta_2}{\Delta_1}X_2^2+\frac{\Delta_3}{\Delta_2}X_3^2
+f(x)=0
+\nu_r=\frac{1}{\alpha_r-\rho}
+F_3=\Sigma\nu_r(x_1+\alpha_rx_2+\alpha_r^2x_3)^2
+@granville 210
+\tan\tau'=-\frac{1}{\tan\tau}
+\left(\frac{d\alpha}{ds}\right)^2+\left(\frac{d\beta}{ds}\right)^2=\left(\frac{dR}{ds}\right)^2
+\left(\frac{ds'}{ds}\right)^2=\left(\frac{dR}{ds}\right)^2
+\frac{ds'}{ds}=\pm\frac{dR}{ds}
+P_1C_1-PC
+@granville 280
+\frac{\partial^2f}{\partial x^2}=2c
+\frac{\partial^2f}{\partial x^2}+2\frac{\partial^2f}{\partial x\partial y}\left(\frac{dy}{dx}\right)+\frac{\partial^2f}{\partial y^2}\left(\frac{dy}{dx}\right)^2=0
+a=b=c=d=e=0
+fx^3+gx^2y+hxy^2+iy^3=0
+5x^2+5y^2+2xy-12x-12y=0
+(x-y)(3x+2y)=0
+@granville 304
+d(x^3+2)=3x^2dx
+\int 3x^2dx=x^3+2
+\int 3x^2dx=x^3+C
+\int f'(x)dx=f(x)+C
+\phi(x)+C
+@granville 345
+\int_0^{+\infty}\frac{8a^3dx}{x^2+4a^2}
+y=\frac{8a^3}{x^2+4a^2}
+4a^2\cdot\frac{\pi}{2}=2\pi a^2
+\int_1^{+\infty}\frac{dx}{x}
+\int_a^b\phi(x)dx
+@granville 365
+a+bx^n=z^s
+a+bx^n=z^sx^n
+\frac{m+1}{n}+\frac{r}{s}
+\int\frac{dx}{(1+x^2)^{\frac{3}{2}}}=\frac{x}{\sqrt{1+x^2}}+C
+1+x^2=z^2x^2
+\int\frac{dx}{x^4\sqrt{1+x^2}}=\frac{(2x^2-1)(1+x^2)^{\frac{1}{2}}}{3x^3}+C
+@hardy 84
+x^2-34x+190=0
+Ax+By+C=0
+(x-\alpha)^2+(y-\beta)^2=\rho^2
+x^2+y^2+2gx+2fy+c=0
+m+n\sqrt{p}
+ax^2+2bx+c=0
+@hardy 162
+a_r>b_r
+r^m+r^{m+1}+\ldots
+-1<r<1
+1+2r+2r^2+\ldots
+(1+r)/(1-r)
+1+r+r^2+\ldots
+@hardy 191
+y=\left(\sin\frac{1}{x}\right)/\left(\sin\frac{1}{x}\right)
+\sin(1/x)=0
+x=\xi'
+y=\phi(x)
+x-[x]\to 0
+@hardy 203
+\left(\frac{p}{q}-\frac{\epsilon}{q^3},\frac{p}{q}+\frac{\epsilon}{q^3}\right)
+(\xi-\epsilon,\xi+\epsilon)
+(1-\epsilon,1)
+(\alpha,\beta)
+@hardy 353
+\Sigma\frac{n^2-10}{n^4}
+\int_1^\infty\frac{3x-7}{(x+1)^3}dx
+\int_0^1\frac{1-2x}{\sqrt{x}}dx
+\int_1^\infty\frac{\sin x}{x^s}dx
+|u_n|=\alpha_n
+u_n=v_n-w_n
+@hobson 56
+PQ^2=QR^2+RP^2
+(ON-OM)^2+(PM-QN)^2
+2OA^2(1-\cos A\cos B-\sin A\sin B)
+\cos(A-B)=\cos A\cos B+\sin A\sin B
+@hobson 216
+IP^2=2r^2-4R^2\cos A\cos B\cos C
+IU^2=\frac{1}{2}IP^2+\frac{1}{2}IO^2-\frac{1}{4}OP^2
+IU=\frac{1}{2}R-r
+I_1U=\frac{1}{2}R+r_1
+\alpha^2+\beta^2+\gamma^2+g^2=3R^2
+\frac{1}{t_1^2}+\frac{1}{t_2^2}+\frac{1}{t_3^2}=\frac{a+b+c}{abc}
+@hobson 266
+z_n=r_n(\cos\theta_n+\iota\sin\theta_n)
+\Sigma r_n(\cos\theta_n+\iota\sin\theta_n)
+S_{n+r}-S_n
+z=x+\iota y
+z=z_1
+@hobson 295
+E(x+\iota y)=e^x(\cos y+\iota\sin y)
+E(\iota y)=\cos y+\iota\sin y
+\cos y+\iota\sin y=1+\iota y-\frac{y^2}{2!}-\iota\frac{y^3}{3!}+\ldots
+\cos y=1-\frac{y^2}{2!}+\frac{y^4}{4!}
+\left\{1+\frac{y^2}{(x+m)^2}\right\}^{\frac{1}{2}m}
+@hobson 318
+C_m=\frac{(2m)!}{2^{m-2}}
+B_m=(2m-1)B_{m-1}-2(m-1)!
+1+\frac{1}{3}-\frac{1}{5}-\frac{1}{7}+
+A_n=\frac{2}{2n+1}-\frac{1}{2n-1}-\frac{1}{2n+3}
+x=u-a_3u^3+a_5u^5
+@whittaker 116
+\sum_{n=1}^\infty\frac{nz^{n-1}\{(1+n^{-1})^n-1\}}{(z^n-1)\{z^n-(1+n^{-1})^n\}}
+z=\frac{1}{z'}
+f(z)=\phi(z')
+Az'^m+Bz'^{m+1}+Cz'^{m+2}
+f(z)=\frac{A}{z^m}+\frac{B}{z^{m+1}}+\frac{C}{z^{m+2}}
+@whittaker 146
+\theta_1(z)=1/\phi(z)
+|t\phi(z)|<|z-a|
+\zeta=a+t\phi(\zeta)
+z-a-\frac{\alpha}{z}=0
+y=1+zy^2
+@whittaker 175
+f(x)=\frac{1}{2}x
+f(x)=\frac{1}{2}x-n\pi
+(2n-1)\pi<x<(2n+1)\pi
+\sum_{n=1}^\infty\frac{(-)^{n-1}\cos nx}{n^2}=\frac{1}{12}\pi^2-\frac{1}{4}x^2
+\frac{1}{2}x=\sin x-\frac{1}{2}\sin 2x+\frac{1}{3}\sin 3x
+@whittaker 262
+\frac{1}{2}\log\pi=\frac{1}{2}+J-I
+I=1-\frac{1}{2}\log(2\pi)
+\log\Gamma(z)=\left(z-\frac{1}{2}\right)\log z-z+\frac{1}{2}\log(2\pi)+\int_0^\infty\left(\frac{1}{2}-\frac{1}{t}+\frac{1}{e^t-1}\right)\frac{e^{-tz}}{t}dt
+z=x+iy
+\left(z-\frac{1}{2}\right)\log z-z+\frac{1}{2}\log(2\pi)
+@whittaker 322
+P'_{n+1}(z)-P'_{n-1}(z)=(2n+1)P_n(z)
+(z^2-1)P'_n(z)=nzP_n(z)-nP_{n-1}(z)
+V=(1-2hz+h^2)^{-\frac{1}{2}}
+(1-2hz+h^2)\frac{\partial V}{\partial h}=(z-h)V
+nP_n(z)-(2n-1)zP_{n-1}(z)+(n-1)P_{n-2}(z)=0
+\int_{-1}^1\frac{dP_m(z)}{dz}\frac{dP_n(z)}{dz}dz=m(m+1)

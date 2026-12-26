@@ -5,13 +5,24 @@
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
+#include <thread>
 
 #include "core/kernels.h"
+#include "core/parallel.h"
 #include "core/model_file.h"
 
 namespace binnocr {
 
 namespace {
+
+int resolve_threads(int threads) {
+    if (threads > 0) return threads;
+    unsigned hc = std::thread::hardware_concurrency();
+    return static_cast<int>(std::clamp(hc ? hc : 4u, 1u, 8u));
+}
+
+template <class Fn>
+void parallel_rows(int total, int threads, Fn&& fn) { parallel_ranges(total, threads, fn); }
 
 int json_int_p(std::string_view s, std::string_view key, int def = 0) {
     const std::string pat = "\"" + std::string(key) + "\":";
@@ -38,15 +49,22 @@ struct BiBlock2d {
         const int m = static_cast<int>(tv.shape[0]);
         const int n = static_cast<int>(tv.shape[1]);
         const size_t row_bytes = (static_cast<size_t>(n) + 7) / 8;
+        // Permute weights from [ic, kh, kw] -> [kh, kw, ic] so runtime tensors stay NHWC
+        // and each 3x3 patch gather is 3 contiguous memcpy calls (zero TLB/L2 strided misses!).
         std::vector<int8_t> unpacked(static_cast<size_t>(m) * n);
         w_sum.assign(m, 0.f);
         for (int o = 0; o < m; ++o) {
             const uint8_t* row = tv.data + o * row_bytes;
             int sum = 0;
-            for (int i = 0; i < n; ++i) {
-                int8_t val = (row[i >> 3] & (1u << (i & 7))) ? 1 : -1;
-                unpacked[static_cast<size_t>(o) * n + i] = val;
-                sum += val;
+            int8_t* dst_o = unpacked.data() + static_cast<size_t>(o) * n;
+            for (int c = 0; c < ic; ++c) {
+                for (int k = 0; k < 9; ++k) {
+                    const int src_i = c * 9 + k;
+                    const int dst_i = k * ic + c;
+                    int8_t val = (row[src_i >> 3] & (1u << (src_i & 7))) ? 1 : -1;
+                    dst_o[dst_i] = val;
+                    sum += val;
+                }
             }
             w_sum[o] = static_cast<float>(sum);
         }
@@ -56,104 +74,107 @@ struct BiBlock2d {
         prelu = copy_f32_p(mf, p + ".prelu");
     }
 
-    // x: NCHW [ic, H, W] -> y: NCHW [oc, H/stride, W/stride]
-    void run(const float* x, int H, int W, std::vector<float>& y) const {
+    // x: NHWC [H, W, ic] -> y: NHWC [H/stride, W/stride, oc]
+    // Cache-tiled by row strips & parallelized across threads so qx/yi stay L2-resident.
+    void run(const float* x, int H, int W, std::vector<float>& y, int threads) const {
         const int OH = H / stride, OW = W / stride;
-        const int P = OH * OW;
         const int K = ic * 9;
         const size_t bstride = byte_stride(K);
-
-        std::vector<uint8_t> qx(static_cast<size_t>(P) * bstride, 0);
-        std::vector<float> xmins(P), scales(P);
-        std::vector<float> patch(K);
-
-        for (int oh = 0; oh < OH; ++oh) {
-            const int ih0 = oh * stride - 1;
-            for (int ow = 0; ow < OW; ++ow) {
-                const int iw0 = ow * stride - 1;
-                const int p = oh * OW + ow;
-                std::fill(patch.begin(), patch.end(), 0.f);
-                for (int c = 0; c < ic; ++c) {
-                    const float* xc = x + static_cast<size_t>(c) * H * W;
-                    float* dc = patch.data() + c * 9;
-                    for (int kh = 0; kh < 3; ++kh) {
-                        const int ih = ih0 + kh;
-                        if (ih < 0 || ih >= H) continue;
-                        for (int kw = 0; kw < 3; ++kw) {
-                            const int iw = iw0 + kw;
-                            if (iw >= 0 && iw < W) dc[kh * 3 + kw] = xc[ih * W + iw];
-                        }
-                    }
-                }
-                float lo = patch[0], hi = patch[0];
-                for (int i = 1; i < K; ++i) {
-                    if (patch[i] < lo) lo = patch[i];
-                    if (patch[i] > hi) hi = patch[i];
-                }
-                const float rng = std::max(hi - lo, 1e-8f);
-                const float s = rng / 255.0f, inv_s = 255.0f / rng;
-                xmins[p] = lo; scales[p] = s;
-                uint8_t* qp = qx.data() + static_cast<size_t>(p) * bstride;
-                for (int i = 0; i < K; ++i) {
-                    int q = static_cast<int>(std::lround((patch[i] - lo) * inv_s));
-                    qp[i] = static_cast<uint8_t>(std::clamp(q, 0, 255));
-                }
-            }
-        }
-
-        std::vector<int32_t> yi(static_cast<size_t>(P) * oc);
-        w1a8(panels, qx.data(), bstride, P, yi.data());
-
-        y.resize(static_cast<size_t>(oc) * OH * OW);
+        const size_t row_floats = static_cast<size_t>(W) * ic;
         const float inv_area = 1.0f / static_cast<float>(stride * stride);
-        for (int c = 0; c < oc; ++c) {
-            const int sc = c % ic;
-            const float* xc = x + static_cast<size_t>(sc) * H * W;
-            const float sc_f = scale[c], bi_f = bias[c], ws_f = w_sum[c], pr = prelu[c];
-            float* yc = y.data() + static_cast<size_t>(c) * OH * OW;
-            for (int oh = 0; oh < OH; ++oh) {
-                for (int ow = 0; ow < OW; ++ow) {
-                    const int p = oh * OW + ow;
-                    float h = 0.f;
-                    if (stride == 1) {
-                        h = xc[oh * W + ow];
-                    } else {
-                        for (int dh = 0; dh < stride; ++dh)
-                            for (int dw = 0; dw < stride; ++dw)
-                                h += xc[(oh * stride + dh) * W + (ow * stride + dw)];
-                        h *= inv_area;
+
+        y.resize(static_cast<size_t>(OH) * OW * oc);
+
+        const int kTileW = std::min(OW, patch_tile(bstride));
+        const float* ws_p = w_sum.data();
+        const float* sc_p = scale.data();
+        const float* bi_p = bias.data();
+        const float* pr_p = prelu.data();
+
+        std::vector<float> lo_px(static_cast<size_t>(H) * W), hi_px(lo_px.size());
+        parallel_rows(H, threads, [&](int beg, int end) {
+            const size_t at = static_cast<size_t>(beg) * W;
+            pixel_ranges(x + at * ic, (end - beg) * W, ic, lo_px.data() + at, hi_px.data() + at);
+        });
+        parallel_rows(OH, threads, [&](int oh_beg, int oh_end) {
+            std::vector<uint8_t> qx(static_cast<size_t>(kTileW) * bstride, 0);
+            std::vector<float> xmins(kTileW), scales(kTileW);
+            std::vector<int32_t> yi(static_cast<size_t>(kTileW) * oc);
+            std::vector<float> mean(ic);
+
+            for (int oh = oh_beg; oh < oh_end; ++oh) {
+                const int ih0 = oh * stride - 1;
+                for (int ow0 = 0; ow0 < OW; ow0 += kTileW) {
+                    const int tw = std::min(kTileW, OW - ow0);
+                    quantize_patches3x3(x, H, W, ic, lo_px.data(), hi_px.data(), ih0, ow0 * stride - 1, stride, tw, qx.data(), bstride, xmins.data(), scales.data());
+                    w1a8(panels, qx.data(), bstride, tw, yi.data());
+
+                    // Shortcut: average over the stride window, repeated when the block widens.
+                    float* y_tile = y.data() + (static_cast<size_t>(oh) * OW + ow0) * oc;
+                    for (int lp = 0; lp < tw; ++lp) {
+                        const float* h = x + static_cast<size_t>(oh * stride) * row_floats + static_cast<size_t>((ow0 + lp) * stride) * ic;
+                        if (stride > 1) {
+                            float* __restrict t = mean.data();
+                            std::fill_n(t, ic, 0.f);
+                            for (int dh = 0; dh < stride; ++dh)
+                                for (int dw = 0; dw < stride; ++dw) {
+                                    const float* __restrict src = h + dh * row_floats + static_cast<size_t>(dw) * ic;
+                                    for (int c = 0; c < ic; ++c) t[c] += src[c];
+                                }
+                            for (int c = 0; c < ic; ++c) t[c] *= inv_area;
+                            h = t;
+                        }
+                        for (int c0 = 0; c0 < oc; c0 += ic)
+                            finish_w1a8(yi.data() + static_cast<size_t>(lp) * oc + c0, xmins[lp], scales[lp], ws_p + c0, sc_p + c0, bi_p + c0, h, pr_p + c0,
+                                        std::min(ic, oc - c0), y_tile + static_cast<size_t>(lp) * oc + c0);
                     }
-                    float v = (xmins[p] * ws_f + scales[p] * static_cast<float>(yi[static_cast<size_t>(p) * oc + c])) * sc_f + bi_f + h;
-                    yc[p] = v >= 0.f ? v : v * pr;
                 }
             }
-        }
+        });
     }
 };
 
+// NHWC upsample_concat: low [hl, wl, c_low] + skip [hs, ws, c_skip] -> [hs, ws, c_low + c_skip]
 std::vector<float> upsample_concat(const std::vector<float>& low, int c_low, int hl, int wl,
-                                   const std::vector<float>& skip, int c_skip, int hs, int ws) {
-    std::vector<float> out(static_cast<size_t>(c_low + c_skip) * hs * ws);
+                                   const std::vector<float>& skip, int c_skip, int hs, int ws,
+                                   int threads) {
+    const int c_out = c_low + c_skip;
+    std::vector<float> out(static_cast<size_t>(hs) * ws * c_out);
     const float sy = static_cast<float>(hl) / static_cast<float>(hs);
     const float sx = static_cast<float>(wl) / static_cast<float>(ws);
-    for (int c = 0; c < c_low; ++c) {
-        const float* src = low.data() + static_cast<size_t>(c) * hl * wl;
-        float* dst = out.data() + static_cast<size_t>(c) * hs * ws;
-        for (int y = 0; y < hs; ++y) {
+    std::vector<int> x0s(ws), x1s(ws);
+    std::vector<float> wxs(ws);
+    for (int x = 0; x < ws; ++x) {
+        const float fx = std::clamp((x + 0.5f) * sx - 0.5f, 0.f, static_cast<float>(wl - 1));
+        x0s[x] = static_cast<int>(fx);
+        x1s[x] = std::min(x0s[x] + 1, wl - 1);
+        wxs[x] = fx - x0s[x];
+    }
+    parallel_rows(hs, threads, [&](int y_beg, int y_end) {
+        for (int y = y_beg; y < y_end; ++y) {
             const float fy = std::clamp((y + 0.5f) * sy - 0.5f, 0.f, static_cast<float>(hl - 1));
             const int y0 = static_cast<int>(fy), y1 = std::min(y0 + 1, hl - 1);
-            const float wy = fy - y0;
+            const float wy = fy - y0, omwy = 1.f - wy;
+            const float* row0 = low.data() + static_cast<size_t>(y0) * wl * c_low;
+            const float* row1 = low.data() + static_cast<size_t>(y1) * wl * c_low;
+            const float* sk_row = skip.data() + static_cast<size_t>(y) * ws * c_skip;
+            float* dst_row = out.data() + static_cast<size_t>(y) * ws * c_out;
             for (int x = 0; x < ws; ++x) {
-                const float fx = std::clamp((x + 0.5f) * sx - 0.5f, 0.f, static_cast<float>(wl - 1));
-                const int x0 = static_cast<int>(fx), x1 = std::min(x0 + 1, wl - 1);
-                const float wx = fx - x0;
-                dst[y * ws + x] = (1 - wy) * ((1 - wx) * src[y0 * wl + x0] + wx * src[y0 * wl + x1]) +
-                                  wy * ((1 - wx) * src[y1 * wl + x0] + wx * src[y1 * wl + x1]);
+                const float* p00 = row0 + static_cast<size_t>(x0s[x]) * c_low;
+                const float* p01 = row0 + static_cast<size_t>(x1s[x]) * c_low;
+                const float* p10 = row1 + static_cast<size_t>(x0s[x]) * c_low;
+                const float* p11 = row1 + static_cast<size_t>(x1s[x]) * c_low;
+                const float wx = wxs[x];
+                const float w00 = omwy * (1.f - wx), w01 = omwy * wx;
+                const float w10 = wy * (1.f - wx),   w11 = wy * wx;
+                float* d = dst_row + static_cast<size_t>(x) * c_out;
+                for (int c = 0; c < c_low; ++c)
+                    d[c] = w00 * p00[c] + w01 * p01[c] + w10 * p10[c] + w11 * p11[c];
+                std::memcpy(d + c_low, sk_row + static_cast<size_t>(x) * c_skip,
+                            static_cast<size_t>(c_skip) * sizeof(float));
             }
         }
-    }
-    std::memcpy(out.data() + static_cast<size_t>(c_low) * hs * ws,
-                skip.data(), static_cast<size_t>(c_skip) * hs * ws * sizeof(float));
+    });
     return out;
 }
 
@@ -231,9 +252,10 @@ bool PageNet::loaded() const { return impl_ && impl_->ok; }
 size_t PageNet::model_bytes() const { return impl_->file_bytes; }
 int PageNet::num_channels() const { return impl_ ? impl_->n_ch : 0; }
 
-PageMasks PageNet::predict_masks(const GrayImage& img) const {
+PageMasks PageNet::predict_masks(const GrayImage& img, int threads) const {
     PageMasks pm;
     if (!loaded() || img.w < 16 || img.h < 16) return pm;
+    const int nth = resolve_threads(threads);
 
     const int W = impl_->in_w, H = impl_->in_h;
     const int c1 = impl_->base, c2 = c1 * 2, c3 = c1 * 4, c4 = c1 * 6;
@@ -243,75 +265,115 @@ PageMasks PageNet::predict_masks(const GrayImage& img) const {
     std::vector<float> inp(static_cast<size_t>(W) * H);
     const float sx = static_cast<float>(img.w) / static_cast<float>(W);
     const float sy = static_cast<float>(img.h) / static_cast<float>(H);
+    std::vector<int> rx0(W), rx1(W);
+    std::vector<float> rwx(W);
+    for (int x = 0; x < W; ++x) {
+        const float fx = std::clamp((x + 0.5f) * sx - 0.5f, 0.f, static_cast<float>(img.w - 1));
+        rx0[x] = static_cast<int>(fx);
+        rx1[x] = std::min(rx0[x] + 1, img.w - 1);
+        rwx[x] = fx - rx0[x];
+    }
     for (int y = 0; y < H; ++y) {
         const float fy = std::clamp((y + 0.5f) * sy - 0.5f, 0.f, static_cast<float>(img.h - 1));
         const int y0 = static_cast<int>(fy), y1 = std::min(y0 + 1, img.h - 1);
-        const float wy = fy - y0;
+        const float wy = fy - y0, omwy = 1.f - wy;
+        const uint8_t* p0 = img.px.data() + static_cast<size_t>(y0) * img.w;
+        const uint8_t* p1 = img.px.data() + static_cast<size_t>(y1) * img.w;
+        float* dst = inp.data() + static_cast<size_t>(y) * W;
         for (int x = 0; x < W; ++x) {
-            const float fx = std::clamp((x + 0.5f) * sx - 0.5f, 0.f, static_cast<float>(img.w - 1));
-            const int x0 = static_cast<int>(fx), x1 = std::min(x0 + 1, img.w - 1);
-            const float wx = fx - x0;
-            float v = (1 - wy) * ((1 - wx) * img.px[y0 * img.w + x0] + wx * img.px[y0 * img.w + x1]) +
-                      wy * ((1 - wx) * img.px[y1 * img.w + x0] + wx * img.px[y1 * img.w + x1]);
-            inp[y * W + x] = 1.0f - v / 255.0f;
+            const int x0 = rx0[x], x1 = rx1[x];
+            const float wx = rwx[x];
+            const float v0 = p0[x0] + wx * (p0[x1] - p0[x0]);
+            const float v1 = p1[x0] + wx * (p1[x1] - p1[x0]);
+            dst[x] = 1.0f - (omwy * v0 + wy * v1) * (1.0f / 255.0f);
         }
     }
 
-    // 2. Stem: Conv2d(1, c1, 3, stride=2, pad=1) -> [c1, H/2, W/2]
+    // 2. Stem: Conv2d(1, c1, 3, stride=2, pad=1) -> NHWC [H/2, W/2, c1]
     const int H1 = H / 2, W1 = W / 2;
-    std::vector<float> s0(static_cast<size_t>(c1) * H1 * W1);
-    for (int oc = 0; oc < c1; ++oc) {
-        const float* kw = impl_->stem_w.data() + oc * 9;
-        const float b = impl_->stem_b[oc], pr = impl_->stem_prelu[oc];
-        float* dst = s0.data() + static_cast<size_t>(oc) * H1 * W1;
-        for (int oh = 0; oh < H1; ++oh) {
+    std::vector<float> s0(static_cast<size_t>(H1) * W1 * c1);
+    // Weights by input first: all channels of a pixel are computed side by side.
+    std::vector<float> stem_t(9 * static_cast<size_t>(c1));
+    for (int oc = 0; oc < c1; ++oc) for (int k = 0; k < 9; ++k) stem_t[static_cast<size_t>(k) * static_cast<size_t>(c1) + static_cast<size_t>(oc)] = impl_->stem_w[static_cast<size_t>(oc) * 9 + static_cast<size_t>(k)];
+    const float *stem_bias = impl_->stem_b.data(), *prelu = impl_->stem_prelu.data();
+    parallel_rows(H1, nth, [&](int oh_beg, int oh_end) {
+        for (int oh = oh_beg; oh < oh_end; ++oh) {
             const int ih0 = oh * 2 - 1;
+            const bool y_in = (ih0 >= 0 && ih0 + 2 < H);
             for (int ow = 0; ow < W1; ++ow) {
                 const int iw0 = ow * 2 - 1;
-                float acc = b;
-                for (int kh = 0; kh < 3; ++kh) {
-                    const int ih = ih0 + kh;
-                    if (ih < 0 || ih >= H) continue;
-                    for (int kwi = 0; kwi < 3; ++kwi) {
-                        const int iw = iw0 + kwi;
-                        if (iw >= 0 && iw < W) acc += kw[kh * 3 + kwi] * inp[ih * W + iw];
+                float p9[9] = {};
+                if (y_in && iw0 >= 0 && iw0 + 2 < W) {
+                    const float* r0 = inp.data() + static_cast<size_t>(ih0) * W + iw0;
+                    const float* r1 = r0 + W;
+                    const float* r2 = r1 + W;
+                    p9[0] = r0[0]; p9[1] = r0[1]; p9[2] = r0[2];
+                    p9[3] = r1[0]; p9[4] = r1[1]; p9[5] = r1[2];
+                    p9[6] = r2[0]; p9[7] = r2[1]; p9[8] = r2[2];
+                } else {
+                    for (int kh = 0; kh < 3; ++kh) {
+                        const int ih = ih0 + kh;
+                        if (ih < 0 || ih >= H) continue;
+                        for (int kwi = 0; kwi < 3; ++kwi) {
+                            const int iw = iw0 + kwi;
+                            if (iw >= 0 && iw < W) p9[kh * 3 + kwi] = inp[static_cast<size_t>(ih) * W + iw];
+                        }
                     }
                 }
-                dst[oh * W1 + ow] = acc >= 0.f ? acc : acc * pr;
+                float* dst = s0.data() + (static_cast<size_t>(oh) * W1 + ow) * c1;
+                std::copy_n(stem_bias, c1, dst);
+                for (int k = 0; k < 9; ++k) {
+                    const float* __restrict kw = stem_t.data() + static_cast<size_t>(k) * static_cast<size_t>(c1);
+                    float* __restrict acc = dst;
+                    const float v = p9[k];
+                    for (int oc = 0; oc < c1; ++oc) acc[oc] += kw[oc] * v;
+                }
+                for (int oc = 0; oc < c1; ++oc) dst[oc] = dst[oc] >= 0.f ? dst[oc] : dst[oc] * prelu[oc];
             }
         }
-    }
+    });
 
-    // 3. Encoder
+    // 3. Encoder (NHWC)
     std::vector<float> t, s1, s2, s3, s4;
-    impl_->e1[0].run(s0.data(), H1, W1, t); impl_->e1[1].run(t.data(), H1, W1, s1);
-    impl_->e2[0].run(s1.data(), H1, W1, t); impl_->e2[1].run(t.data(), H1 / 2, W1 / 2, s2);
-    impl_->e3[0].run(s2.data(), H1 / 2, W1 / 2, t); impl_->e3[1].run(t.data(), H1 / 4, W1 / 4, s3);
-    impl_->e4[0].run(s3.data(), H1 / 4, W1 / 4, t); impl_->e4[1].run(t.data(), H1 / 8, W1 / 8, s4);
+    impl_->e1[0].run(s0.data(), H1, W1, t, nth); impl_->e1[1].run(t.data(), H1, W1, s1, nth);
+    impl_->e2[0].run(s1.data(), H1, W1, t, nth); impl_->e2[1].run(t.data(), H1 / 2, W1 / 2, s2, nth);
+    impl_->e3[0].run(s2.data(), H1 / 2, W1 / 2, t, nth); impl_->e3[1].run(t.data(), H1 / 4, W1 / 4, s3, nth);
+    impl_->e4[0].run(s3.data(), H1 / 4, W1 / 4, t, nth); impl_->e4[1].run(t.data(), H1 / 8, W1 / 8, s4, nth);
 
-    // 4. Decoder
+    // 4. Decoder (NHWC)
     std::vector<float> d3, d2, d1;
-    t = upsample_concat(s4, c4, H1 / 8, W1 / 8, s3, c3, H1 / 4, W1 / 4);
-    impl_->u3.run(t.data(), H1 / 4, W1 / 4, d3);
-    t = upsample_concat(d3, c3, H1 / 4, W1 / 4, s2, c2, H1 / 2, W1 / 2);
-    impl_->u2.run(t.data(), H1 / 2, W1 / 2, d2);
-    t = upsample_concat(d2, c2, H1 / 2, W1 / 2, s1, c1, H1, W1);
-    impl_->u1.run(t.data(), H1, W1, d1);
+    t = upsample_concat(s4, c4, H1 / 8, W1 / 8, s3, c3, H1 / 4, W1 / 4, nth);
+    impl_->u3.run(t.data(), H1 / 4, W1 / 4, d3, nth);
+    t = upsample_concat(d3, c3, H1 / 4, W1 / 4, s2, c2, H1 / 2, W1 / 2, nth);
+    impl_->u2.run(t.data(), H1 / 2, W1 / 2, d2, nth);
+    t = upsample_concat(d2, c2, H1 / 2, W1 / 2, s1, c1, H1, W1, nth);
+    impl_->u1.run(t.data(), H1, W1, d1, nth);
 
-    // 5. Multi-output 1x1 head -> n_ch binary masks at (H1, W1)
+    // 5. Multi-output 1x1 head on NHWC d1 [H1*W1, c1] -> n_ch binary masks [n_ch, H1*W1]
     const int HW = H1 * W1;
     pm.w = W1; pm.h = H1; pm.n_ch = n_ch;
     pm.masks.assign(static_cast<size_t>(n_ch) * HW, 0);
+    constexpr int kSide = 8;  // channels computed side by side
+    const int groups = (n_ch + kSide - 1) / kSide;
+    std::vector<float> head_t(static_cast<size_t>(groups) * kSide * static_cast<size_t>(c1), 0.f), head_bias(static_cast<size_t>(groups) * kSide, 0.f);
     for (int k = 0; k < n_ch; ++k) {
-        const float b = impl_->head_b[k];
-        const float* kw = impl_->head_w.data() + k * c1;
-        uint8_t* dst = pm.masks.data() + static_cast<size_t>(k) * HW;
-        for (int p = 0; p < HW; ++p) {
-            float acc = b;
-            for (int c = 0; c < c1; ++c) acc += kw[c] * d1[static_cast<size_t>(c) * HW + p];
-            if (acc > 0.0f) dst[p] = 1;
-        }
+        head_bias[static_cast<size_t>(k)] = impl_->head_b[static_cast<size_t>(k)];
+        for (int c = 0; c < c1; ++c) head_t[(static_cast<size_t>(k / kSide) * static_cast<size_t>(c1) + static_cast<size_t>(c)) * kSide + static_cast<size_t>(k % kSide)] = impl_->head_w[static_cast<size_t>(k) * static_cast<size_t>(c1) + static_cast<size_t>(c)];
     }
+    parallel_rows(HW, nth, [&](int p_beg, int p_end) {
+        for (int p = p_beg; p < p_end; ++p) {
+            const float* dp = d1.data() + static_cast<size_t>(p) * c1;
+            for (int g = 0; g < groups; ++g) {
+                float acc[kSide];
+                std::copy_n(head_bias.data() + g * kSide, kSide, acc);
+                const float* kw = head_t.data() + static_cast<size_t>(g) * static_cast<size_t>(c1) * kSide;
+                for (int c = 0; c < c1; ++c, kw += kSide)
+                    for (int k = 0; k < kSide; ++k) acc[k] += kw[k] * dp[c];
+                for (int k = g * kSide; k < std::min(n_ch, (g + 1) * kSide); ++k)
+                    if (acc[k - g * kSide] > 0.0f) pm.masks[static_cast<size_t>(k) * HW + p] = 1;
+            }
+        }
+    });
     return pm;
 }
 
@@ -364,9 +426,9 @@ std::vector<LineBox> PageNet::extract_channel_boxes(const PageMasks& pm, int ch,
     return out;
 }
 
-std::vector<LineBox> PageNet::detect(const GrayImage& img, int page_idx, const std::string& page_id) const {
+std::vector<LineBox> PageNet::detect(const GrayImage& img, int page_idx, const std::string& page_id, int threads) const {
     std::vector<LineBox> result;
-    PageMasks pm = predict_masks(img);
+    PageMasks pm = predict_masks(img, threads);
     if (pm.n_ch < 3 || pm.w <= 0 || pm.h <= 0) return result;
     const int W1 = pm.w, H1 = pm.h, HW = W1 * H1;
     const uint8_t* core_mask = pm.masks.data() + 0 * HW;
@@ -406,7 +468,7 @@ std::vector<LineBox> PageNet::detect(const GrayImage& img, int page_idx, const s
                     }
                 }
             }
-            const int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+            const int bw = x1 - x0 + 1;
             if (bw < 3 || q.size() < 4) continue;
 
             // Expand vertically using line_mask support around the core component

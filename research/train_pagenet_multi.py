@@ -14,8 +14,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-sys.path.insert(0, "/home/stark/Projects/bayesbinn2.0")
-from bayesbinn2.ste import STEBinaryConv2d
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from bitorch_backend import STEBinaryConv2d
 from page_net import BiBlock, model_size_bytes
 
 CH_NAMES = ["core", "line", "head", "hf", "tbl", "tgrid", "math", "gutter"]

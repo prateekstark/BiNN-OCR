@@ -46,9 +46,9 @@ def fig01_pipeline():
             ha="center", va="center", color=FG, fontsize=13.5, fontweight="bold")
     rbox(ax, 1.5, 19, 13, 12, "1. Ingestion", "PDF / Scan /\nPhone Photo", fc="#172554", ec=FG, tfs=9.5, sfs=8)
     rbox(ax, 18, 32, 18, 11, "2a. Born-Digital Path", "pdftotext -bbox-layout\nCMap/PUA check\nUnicode->LaTeX + EqTag", fc="#172554", ec="#60a5fa", tfs=9.2, sfs=7.6)
-    rbox(ax, 18, 6, 18, 19, "2b. Visual Scan Path", "Auto-Rotate (90/270)\nDeskew (±3.5 deg)\nPageNet-Multi v4 (182 KB)\n8 Dense Layout Heads", fc="#1e1b4b", ec=PURPLE, tfs=9.2, sfs=7.6)
-    rbox(ax, 40.5, 25, 19, 14, "3a. 1D Text OCR", "Sauvola + Line Detect\nRec-RetNet v10 (598 KB)\n13 Scripts + Cursive\nK=8 CTC Beam + Trie LM", fc="#064e3b", ec=GREEN, tfs=9.2, sfs=7.5)
-    rbox(ax, 40.5, 6, 19, 14, "3b. 2D Math OCR", "BiMathNet v3 (2.07 MB)\n2D CNN + 6L Transformer\nW_max=576, V=512\nKV-Cached Beam=3", fc="#3b0764", ec=PINK, tfs=9.2, sfs=7.5)
+    rbox(ax, 18, 6, 18, 19, "2b. Visual Scan Path", "Auto-Rotate (90/270)\nDeskew (±3.5 deg)\nPageNet-Multi v4 (186 KB)\n8 Dense Layout Heads", fc="#1e1b4b", ec=PURPLE, tfs=9.2, sfs=7.6)
+    rbox(ax, 40.5, 25, 19, 14, "3a. 1D Text OCR", "Sauvola + Line Detect\nRec-RetNet v16 (1,494 KB)\n13 Scripts + Cursive\nK=8 CTC Beam + Trie LM", fc="#064e3b", ec=GREEN, tfs=9.2, sfs=7.5)
+    rbox(ax, 40.5, 6, 19, 14, "3b. 2D Math OCR", "BiMathNet v7 (2.17 MB)\n2D CNN + 6L Transformer\nW_max=576, V=512\nKV-Cached Beam=3", fc="#3b0764", ec=PINK, tfs=9.2, sfs=7.5)
     rbox(ax, 64, 14, 16.5, 23, "4. Structural Parse", "Multi-Col Gutter Split\nBanded 2D Order\nTable Grid & Density\nHeader/Footer Dedup\nSoft De-Hyphenation", fc=PANEL, ec=AMBER, tfs=9.2, sfs=7.6)
     rbox(ax, 84.5, 16, 14, 19, "5. Emitters", "Markdown\n(KaTeX Math)\n\nLaTeX (.tex)\nJSON IR", fc="#0c4a6e", ec=CYAN, tfs=9.5, sfs=8.0)
 
@@ -61,7 +61,7 @@ def fig01_pipeline():
     arr(ax, 60.0, 31, 63.5, 28, GREEN)
     arr(ax, 60.0, 13, 63.5, 20, PINK)
     arr(ax, 81.0, 25.5, 84.0, 25.5, CYAN)
-    ax.text(50, 1.8, "Pure C++20 + AVX2 Production Runtime  •  2.83 MB Total 3-Model 1-Bit Stack  •  Zero Python / Zero GPU",
+    ax.text(50, 1.8, "Pure C++20 + AVX2 Production Runtime  •  3.85 MB Total 3-Model 1-Bit Stack  •  Zero Python / Zero GPU",
             ha="center", va="center", color="#94a3b8", fontsize=8.8)
     plt.tight_layout(); plt.savefig(f"{OUT}/fig01_pipeline.png", dpi=180, facecolor=BG); plt.close()
 
@@ -73,7 +73,7 @@ def fig02_tokenization():
         ax.set_facecolor(PANEL); ax.set_xlim(0, 100); ax.set_ylim(0, 100); ax.axis("off")
 
     ax = axes[0]
-    ax.text(50, 92, "A. Multilingual Text Tokenization (Rec-RetNet, V=724)", ha="center", color=GREEN, fontsize=11, fontweight="bold")
+    ax.text(50, 92, "A. Multilingual Text Tokenization (Rec-RetNet, V=932)", ha="center", color=GREEN, fontsize=11, fontweight="bold")
     rbox(ax, 5, 68, 90, 16, "Why BPE Fails Visual CTC", "Subword BPE breaks left-to-right frame alignment & bloats V > 10,000", fc="#450a0a", ec=RED, tfs=9.5, sfs=8.0)
     rbox(ax, 5, 44, 90, 18, "Unicode NFC + Character-Level CTC (13 Scripts)", "Token 0 = <blank> | Tokens 1..723 = Latin + 12 Indic Unicode Blocks\nNFC canonicalizes nukta/matra ordering before training & eval", fc="#064e3b", ec=GREEN, tfs=9.5, sfs=7.8)
     rbox(ax, 5, 10, 42, 26, "Indic Abugida Cluster", "Consonant + Virama + Matra\nVisual order != Logical order\nCNN+RetNet learns full context", fc="#172554", ec=CYAN, tfs=9.0, sfs=7.6)
@@ -124,7 +124,7 @@ def fig04_pagenet_unet():
     fig, ax = plt.subplots(figsize=(12.2, 4.8), dpi=180)
     fig.patch.set_facecolor(BG); ax.set_facecolor(BG)
     ax.set_xlim(0, 100); ax.set_ylim(0, 50); ax.axis("off")
-    ax.text(50, 47.2, "PageNet-Multi v4: 1-Bit Shared-Backbone U-Net (base=32, 181.9 KB Packed, 8 Heads)",
+    ax.text(50, 47.2, "PageNet-Multi v4: 1-Bit Shared-Backbone U-Net (base=32, 186 KB Packed, 8 Heads)",
             ha="center", color=FG, fontsize=12.5, fontweight="bold")
     # Encoder
     rbox(ax, 2, 33, 12, 9, "Input\n512×704×1", fc="#172554", ec=FG, tfs=8.5)
@@ -214,17 +214,17 @@ def fig06_rec_vs_math():
         ax.set_facecolor(PANEL); ax.set_xlim(0, 100); ax.set_ylim(0, 100); ax.axis("off")
 
     ax = axes[0]
-    ax.text(50, 93, "Rec-RetNet v10 (597.8 KB) — 1D Text & Cursive", ha="center", color=GREEN, fontsize=10.8, fontweight="bold")
+    ax.text(50, 93, "Rec-RetNet v16 (1,494 KB) — 1D Text & Cursive", ha="center", color=GREEN, fontsize=10.8, fontweight="bold")
     rbox(ax, 10, 76, 80, 11, "Line Crop: (1, 32, W)", "Variable width, grayscale ink", fc="#172554", ec=FG, tfs=9, sfs=7.5)
-    rbox(ax, 10, 58, 80, 13, "1-Bit W1A8 CNN Encoder", "Height 32 -> 1, Width stride = 4\nExtracts (T=W/4, D=256) sequence", fc="#064e3b", ec=GREEN, tfs=9, sfs=7.5)
+    rbox(ax, 10, 58, 80, 13, "1-Bit W1A8 CNN Encoder", "Height 32 -> 1, Width stride = 4\nExtracts (T=W/4, D=384) sequence", fc="#064e3b", ec=GREEN, tfs=9, sfs=7.5)
     rbox(ax, 10, 39, 80, 13, "1-Bit RetNet Sequence Mixer", "Multi-scale exponential retention\nO(T) linear-time CPU recurrence", fc="#064e3b", ec=CYAN, tfs=9, sfs=7.5)
-    rbox(ax, 6, 12, 42, 18, "INT8 CTC Head", "Logits (T, 724)\n13 scripts + Latin\nK=8 Beam + Trie", fc="#0c4a6e", ec=CYAN, tfs=8.8, sfs=7.4)
+    rbox(ax, 6, 12, 42, 18, "INT8 CTC Head", "Logits (T, 932)\n13 scripts + Latin\nK=8 Beam + Trie", fc="#0c4a6e", ec=CYAN, tfs=8.8, sfs=7.4)
     rbox(ax, 52, 12, 42, 18, "Script Classifier", "Pooled -> 13 langs\nMasks invalid blocks\nEliminates misfires", fc="#422006", ec=AMBER, tfs=8.8, sfs=7.4)
     arr(ax, 50, 75.5, 50, 71.5, FG); arr(ax, 50, 57.5, 50, 52.5, GREEN)
     arr(ax, 35, 38.5, 27, 30.5, CYAN); arr(ax, 65, 38.5, 73, 30.5, AMBER)
 
     ax = axes[1]
-    ax.text(50, 93, "BiMathNet v3 (2.07 MB) — 2D Vision-to-LaTeX", ha="center", color=PINK, fontsize=10.8, fontweight="bold")
+    ax.text(50, 93, "BiMathNet v7 (2.17 MB) — 2D Vision-to-LaTeX", ha="center", color=PINK, fontsize=10.8, fontweight="bold")
     rbox(ax, 10, 76, 80, 11, "2D Formula Crop: (1, 64, W <= 576)", "Paper-to-white norm + tight crop", fc="#172554", ec=FG, tfs=9, sfs=7.5)
     rbox(ax, 10, 57, 80, 14, "1-Bit 2D CNN Encoder (6 BinBlock2d)", "Downsamples (64, W) -> (4, W/8, D=384)\n+ Dynamic 2D Sinusoidal Pos Enc + LayerNorm", fc="#3b0764", ec=PINK, tfs=9, sfs=7.5)
     rbox(ax, 10, 34, 80, 17, "6-Layer 1-Bit Transformer Decoder", "D=384, L=6, heads=6 (all 1-bit linear)\nCausal Self-Attn -> 2D Visual Cross-Attn -> FFN\nPrecomputed Cross-KV + Self-KV Cache", fc="#1e1b4b", ec=PURPLE, tfs=9, sfs=7.4)
@@ -246,8 +246,8 @@ def fig07_quantization_ste():
     arr(ax, 46.5, 75, 53.5, 75, FG); arr(ax, 50, 64.5, 50, 57.5, CYAN); arr(ax, 50, 35.5, 50, 29.5, AMBER)
 
     ax = axes[1]; ax.set_facecolor(PANEL)
-    labels = ["BiMathNet v3\n(2.07 MB)", "Rec-RetNet v10\n(0.58 MB)", "PageNet v4\n(0.18 MB)"]
-    sizes = [2.07, 0.58, 0.18]
+    labels = ["BiMathNet v7\n(2.17 MB)", "Rec-RetNet v16\n(1.49 MB)", "PageNet v4\n(0.19 MB)"]
+    sizes = [2.17, 1.49, 0.19]
     cols = [PINK, GREEN, PURPLE]
     y = np.arange(len(labels))
     bars = ax.barh(y, sizes, color=cols, edgecolor=BG, height=0.55)
@@ -255,7 +255,7 @@ def fig07_quantization_ste():
         ax.text(v + 0.06, b.get_y() + b.get_height() / 2, f"{v:.2f} MB", va="center", color=FG, fontsize=9.2, fontweight="bold")
     ax.set_yticks(y); ax.set_yticklabels(labels, color=FG, fontsize=9)
     ax.set_xlim(0, 2.75); ax.set_xlabel("Packed .binn Size (MB)", color=MUTED, fontsize=9)
-    ax.set_title("Total Neural Stack: 2.83 MB\n(vs 30 MB OCRia / 150 MB Tesseract)", color=FG, fontsize=10, fontweight="bold")
+    ax.set_title("Total Neural Stack: 3.85 MB\n(vs 30 MB OCRia / 150 MB Tesseract)", color=FG, fontsize=10, fontweight="bold")
     ax.grid(axis="x", linestyle=":", color="#475569", alpha=0.5); ax.tick_params(colors=MUTED)
     plt.tight_layout(pad=1.0); plt.savefig(f"{OUT}/fig07_quantization_ste.png", dpi=180, facecolor=BG); plt.close()
 
@@ -287,9 +287,9 @@ def fig09_ctc_beam():
     ax.set_xlim(0, 100); ax.set_ylim(0, 46); ax.axis("off")
     ax.text(50, 43.2, "C++20 K=8 CTC Prefix Beam Search + English Prefix Trie & Char 3-Gram LM",
             ha="center", color=FG, fontsize=12.5, fontweight="bold")
-    rbox(ax, 2, 23, 20, 15, "CTC Frame Logits", "T frames × 724 chars\nTop-6 chars per frame\nScript-masked", fc="#172554", ec=CYAN, tfs=9.2, sfs=7.8)
+    rbox(ax, 2, 23, 20, 15, "CTC Frame Logits", "T frames × 932 chars\nTop-6 chars per frame\nScript-masked", fc="#172554", ec=CYAN, tfs=9.2, sfs=7.8)
     rbox(ax, 26, 23, 24, 15, "K=8 Prefix Beam", "Tracks (p_blank, p_nonblank)\nMerges equivalent paths:\n'F-o-u-r-t-h' == 'Fouurth'", fc="#064e3b", ec=GREEN, tfs=9.2, sfs=7.6)
-    rbox(ax, 54, 23, 21, 15, "Prefix Trie + 3-Gram", "en_lexicon.txt (325 KB)\n+0.04 in-trie char step\n+0.12 char 3-gram prob\n+1.45 whole-word bonus", fc="#422006", ec=AMBER, tfs=9.2, sfs=7.4)
+    rbox(ax, 54, 23, 21, 15, "Prefix Trie + 3-Gram", "en_lexicon.txt (332 KB)\n+0.04 in-trie char step\n+0.12 char 3-gram prob\n+1.45 whole-word bonus", fc="#422006", ec=AMBER, tfs=9.2, sfs=7.4)
     rbox(ax, 79, 23, 19, 15, "Clean Output", "Fixes multi-char drops:\n'Fouth' -> 'Fourth'\n'Aveme' -> 'Avenue'\n'tomns' -> 'towns'", fc="#0c4a6e", ec=CYAN, tfs=9.2, sfs=7.6)
     rbox(ax, 8, 4, 84, 12, "Selective Prose Guard (Zero Damage to Code, Numbers, Math & Indic)",
          "Prefix Beam + Trie/3-Gram runs ONLY on non-math English prose (is_prose_en)  •  Indic & math keep exact CTC / BiMathNet decoding",

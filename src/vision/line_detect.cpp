@@ -1,5 +1,9 @@
 #include "vision/line_detect.h"
 
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -7,6 +11,13 @@
 #include <cstring>
 #include <fstream>
 #include <png.h>
+#ifdef BINNOCR_JPEG
+#include <csetjmp>
+#include <cstdio>
+#include <jpeglib.h>
+#endif
+
+#include "core/parallel.h"
 
 namespace binnocr {
 
@@ -90,6 +101,75 @@ bool load_png(const std::string& path, GrayImage& out, std::string* err) {
     return true;
 }
 
+#ifdef BINNOCR_JPEG
+struct JpegError {
+    jpeg_error_mgr base;
+    std::jmp_buf jump;
+};
+
+// EXIF orientation (1 to 8) from the APP1 marker, 1 when absent.
+int exif_orientation(const JOCTET* d, unsigned n) {
+    if (n < 20 || std::memcmp(d, "Exif\0\0", 6) != 0) return 1;
+    const JOCTET* t = d + 6;
+    const unsigned len = n - 6;
+    const bool le = t[0] == 'I';
+    auto u16 = [&](unsigned o) -> unsigned { return o + 2 > len ? 0u : le ? t[o] | t[o + 1] << 8 : t[o] << 8 | t[o + 1]; };
+    auto u32 = [&](unsigned o) -> unsigned { return o + 4 > len ? 0u : le ? u16(o) | u16(o + 2) << 16 : u16(o) << 16 | u16(o + 2); };
+    const unsigned ifd = u32(4);
+    if (ifd > len) return 1;
+    const unsigned count = std::min(u16(ifd), 64u);
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned e = ifd + 2 + 12 * i;
+        if (e + 12 > len) break;
+        if (u16(e) == 0x0112) return std::clamp(static_cast<int>(u16(e + 8)), 1, 8);
+    }
+    return 1;
+}
+
+bool load_jpeg(const std::string& path, GrayImage& out, std::string* err) {
+    FILE* fp = std::fopen(path.c_str(), "rb");
+    if (!fp) return false;
+    unsigned char sig[3] = {};
+    if (std::fread(sig, 1, 3, fp) != 3 || sig[0] != 0xFF || sig[1] != 0xD8 || sig[2] != 0xFF) { std::fclose(fp); return false; }
+    std::rewind(fp);
+    jpeg_decompress_struct c{};
+    JpegError e{};
+    c.err = jpeg_std_error(&e.base);
+    e.base.error_exit = [](j_common_ptr p) { std::longjmp(reinterpret_cast<JpegError*>(p->err)->jump, 1); };
+    e.base.output_message = [](j_common_ptr) {};
+    if (setjmp(e.jump)) {
+        jpeg_destroy_decompress(&c);
+        std::fclose(fp);
+        if (err) *err = "libjpeg decode error";
+        return false;
+    }
+    jpeg_create_decompress(&c);
+    jpeg_stdio_src(&c, fp);
+    jpeg_save_markers(&c, JPEG_APP0 + 1, 0xFFFF);
+    jpeg_read_header(&c, TRUE);
+    int turn = 1;
+    for (auto* m = c.marker_list; m; m = m->next) if (m->marker == JPEG_APP0 + 1 && turn == 1) turn = exif_orientation(m->data, m->data_length);
+    c.out_color_space = JCS_GRAYSCALE;
+    // Phone photos have far more pixels than the text needs.
+    while (std::max(c.image_width, c.image_height) / (c.scale_denom * 2) >= 2400 && c.scale_denom < 8) c.scale_denom *= 2;
+    jpeg_start_decompress(&c);
+    out.w = static_cast<int>(c.output_width);
+    out.h = static_cast<int>(c.output_height);
+    out.px.resize(static_cast<size_t>(out.w) * out.h);
+    while (c.output_scanline < c.output_height) {
+        JSAMPROW row = out.px.data() + static_cast<size_t>(c.output_scanline) * out.w;
+        jpeg_read_scanlines(&c, &row, 1);
+    }
+    jpeg_finish_decompress(&c);
+    jpeg_destroy_decompress(&c);
+    std::fclose(fp);
+    if (turn == 3 || turn == 4) out = rotate_90(rotate_90(out, true), true);
+    else if (turn == 6 || turn == 5) out = rotate_90(out, true);
+    else if (turn == 8 || turn == 7) out = rotate_90(out, false);
+    return true;
+}
+#endif
+
 float median_f(std::vector<float> v) {
     if (v.empty()) return 0.f;
     std::nth_element(v.begin(), v.begin() + v.size() / 2, v.end());
@@ -101,6 +181,9 @@ float median_f(std::vector<float> v) {
 bool load_gray_image(const std::string& path, GrayImage& out, std::string* err) {
     if (path.size() >= 4 && path.substr(path.size() - 4) == ".pgm") return load_pgm(path, out, err);
     if (load_png(path, out, err)) return true;
+#ifdef BINNOCR_JPEG
+    if (load_jpeg(path, out, err)) return true;
+#endif
     return load_pgm(path, out, err);
 }
 
@@ -113,6 +196,20 @@ GrayImage crop_line(const GrayImage& img, const LineBox& box, int pad) {
     crop.w = x1 - x0;
     crop.h = y1 - y0;
     crop.px.resize(static_cast<size_t>(crop.w) * crop.h);
+    if (box.slope != 0.f || box.curve != 0.f) {
+        // Follow the baseline: every column is shifted by its offset from the reference line.
+        for (int x = 0; x < crop.w; ++x) {
+            const float u = static_cast<float>(x0 + x) - box.xref;
+            const float dy = box.slope * u + box.curve * u * u;
+            const int di = static_cast<int>(std::floor(dy));
+            const float f = dy - static_cast<float>(di);
+            for (int y = 0; y < crop.h; ++y) {
+                const int a = std::clamp(y0 + y + di, 0, img.h - 1), b = std::min(a + 1, img.h - 1);
+                const float v = (1.f - f) * img.px[static_cast<size_t>(a) * img.w + x0 + x] + f * img.px[static_cast<size_t>(b) * img.w + x0 + x];
+                crop.px[static_cast<size_t>(y) * crop.w + x] = static_cast<uint8_t>(v + 0.5f);
+            }
+        }
+    } else
     for (int y = 0; y < crop.h; ++y) {
         std::memcpy(crop.px.data() + static_cast<size_t>(y) * crop.w,
                     img.px.data() + static_cast<size_t>(y0 + y) * img.w + x0,
@@ -149,7 +246,7 @@ GrayImage crop_line(const GrayImage& img, const LineBox& box, int pad) {
                 uint8_t* row = crop.px.data() + static_cast<size_t>(y) * crop.w;
                 for (int x = 0; x < crop.w; ++x) {
                     float v = (static_cast<float>(row[x]) / smooth_bg[x]) * 255.f;
-                    row[x] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 255));
+                    row[x] = static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 255));
                 }
             }
         }
@@ -173,7 +270,7 @@ GrayImage crop_line(const GrayImage& img, const LineBox& box, int pad) {
             const float inv = 255.0f / std::max(1.0f, hi - lo);
             for (uint8_t& v : crop.px) {
                 float u = (static_cast<float>(v) - lo) * inv;
-                v = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(u)), 0, 255));
+                v = static_cast<uint8_t>(u <= 0.f ? 0 : (u >= 255.f ? 255 : static_cast<int>(u + 0.5f)));
             }
         }
         // Trim vertical whitespace caused by tall left-margin checkmarks/annotations:
@@ -260,7 +357,80 @@ GrayImage rotate_90(const GrayImage& img, bool cw) {
     return out;
 }
 
-float deskew_image(GrayImage& img) {
+namespace {
+
+// One output row of a bilinear rotation about (cx, cy); pixels that map outside the page keep their value.
+void rotate_span(const GrayImage& img, int y, int x_beg, int x_end, float cs, float sn, float cx, float cy, uint8_t* out) {
+    const float dy = y - cy;
+    for (int x = x_beg; x < x_end; ++x) {
+        const float dx = x - cx;
+        const float sx = dx * cs - dy * sn + cx;
+        const float sy = dx * sn + dy * cs + cy;
+        const int x0 = static_cast<int>(std::floor(sx));
+        const int y0 = static_cast<int>(std::floor(sy));
+        if (x0 < 0 || y0 < 0 || x0 + 1 >= img.w || y0 + 1 >= img.h) continue;
+        const float wx = sx - x0, wy = sy - y0;
+        const uint8_t* p = img.px.data() + static_cast<size_t>(y0) * img.w + x0;
+        const float v = (1 - wy) * ((1 - wx) * p[0] + wx * p[1]) + wy * ((1 - wx) * p[img.w] + wx * p[img.w + 1]);
+        out[x] = static_cast<uint8_t>(std::clamp(static_cast<int>(v + 0.5f), 0, 255));
+    }
+}
+
+#if defined(__x86_64__)
+// Same operations in the same order as rotate_span, eight pixels at a time. No FMA, so results are identical.
+__attribute__((target("avx2"))) int rotate_row_avx2(const GrayImage& img, int y, float cs, float sn, float cx, float cy, uint8_t* out) {
+    const float dy = y - cy;
+    const __m256 vcs = _mm256_set1_ps(cs), vsn = _mm256_set1_ps(sn), vcx = _mm256_set1_ps(cx), vcy = _mm256_set1_ps(cy);
+    const __m256 dysn = _mm256_set1_ps(dy * sn), dycs = _mm256_set1_ps(dy * cs), one = _mm256_set1_ps(1.f), half = _mm256_set1_ps(0.5f);
+    const __m256i step = _mm256_setr_epi32(0, 1, 2, 3, 4, 5, 6, 7), byte = _mm256_set1_epi32(255), zero = _mm256_setzero_si256();
+    const __m256i vw = _mm256_set1_epi32(img.w), wm1 = _mm256_set1_epi32(img.w - 1), hm1 = _mm256_set1_epi32(img.h - 1);
+    const long long last = static_cast<long long>(img.px.size()) - 4;  // a gather reads four bytes
+    int x = 0;
+    for (; x + 8 <= img.w; x += 8) {
+        const __m256 dx = _mm256_sub_ps(_mm256_cvtepi32_ps(_mm256_add_epi32(_mm256_set1_epi32(x), step)), vcx);
+        const __m256 sx = _mm256_add_ps(_mm256_sub_ps(_mm256_mul_ps(dx, vcs), dysn), vcx);
+        const __m256 sy = _mm256_add_ps(_mm256_add_ps(_mm256_mul_ps(dx, vsn), dycs), vcy);
+        const __m256 fx = _mm256_floor_ps(sx), fy = _mm256_floor_ps(sy);
+        const __m256i x0 = _mm256_cvttps_epi32(fx), y0 = _mm256_cvttps_epi32(fy);
+        const __m256i outside = _mm256_or_si256(_mm256_or_si256(_mm256_cmpgt_epi32(zero, x0), _mm256_cmpgt_epi32(zero, y0)),
+            _mm256_or_si256(_mm256_cmpgt_epi32(_mm256_add_epi32(x0, _mm256_set1_epi32(1)), wm1), _mm256_cmpgt_epi32(_mm256_add_epi32(y0, _mm256_set1_epi32(1)), hm1)));
+        const int out_bits = _mm256_movemask_ps(_mm256_castsi256_ps(outside));
+        if (out_bits == 255) continue;
+        const __m256i i0 = _mm256_add_epi32(_mm256_mullo_epi32(y0, vw), x0);
+        alignas(32) int idx[8];
+        _mm256_store_si256(reinterpret_cast<__m256i*>(idx), i0);
+        if (out_bits || static_cast<long long>(*std::max_element(idx, idx + 8)) + img.w > last) {
+            rotate_span(img, y, x, x + 8, cs, sn, cx, cy, out);
+            continue;
+        }
+        const __m256i top = _mm256_i32gather_epi32(reinterpret_cast<const int*>(img.px.data()), i0, 1);
+        const __m256i bot = _mm256_i32gather_epi32(reinterpret_cast<const int*>(img.px.data() + img.w), i0, 1);
+        auto px = [&](__m256i v) __attribute__((target("avx2"))) { return _mm256_cvtepi32_ps(_mm256_and_si256(v, byte)); };
+        const __m256 wx = _mm256_sub_ps(sx, fx), wy = _mm256_sub_ps(sy, fy);
+        const __m256 ux = _mm256_sub_ps(one, wx), uy = _mm256_sub_ps(one, wy);
+        const __m256 a = _mm256_add_ps(_mm256_mul_ps(ux, px(top)), _mm256_mul_ps(wx, px(_mm256_srli_epi32(top, 8))));
+        const __m256 b = _mm256_add_ps(_mm256_mul_ps(ux, px(bot)), _mm256_mul_ps(wx, px(_mm256_srli_epi32(bot, 8))));
+        const __m256 v = _mm256_add_ps(_mm256_mul_ps(uy, a), _mm256_mul_ps(wy, b));
+        const __m256i q = _mm256_min_epi32(_mm256_max_epi32(_mm256_cvttps_epi32(_mm256_add_ps(v, half)), zero), byte);
+        const __m128i w16 = _mm_packus_epi32(_mm256_castsi256_si128(q), _mm256_extracti128_si256(q, 1));
+        _mm_storel_epi64(reinterpret_cast<__m128i*>(out + x), _mm_packus_epi16(w16, w16));
+    }
+    return x;
+}
+#endif
+
+void rotate_row(const GrayImage& img, int y, float cs, float sn, float cx, float cy, uint8_t* out) {
+    int x = 0;
+#if defined(__x86_64__)
+    static const bool avx2 = __builtin_cpu_supports("avx2");
+    if (avx2) x = rotate_row_avx2(img, y, cs, sn, cx, cy, out);
+#endif
+    rotate_span(img, y, x, img.w, cs, sn, cx, cy, out);
+}
+
+}  // namespace
+
+float deskew_image(GrayImage& img, int threads) {
     if (img.w < 64 || img.h < 64) return 0.f;
     // 4x downsampled ink points for <3ms skew search
     const int ds = (img.w >= 1000) ? 4 : 2;
@@ -304,21 +474,9 @@ float deskew_image(GrayImage& img) {
     const float cs = std::cos(rad), sn = std::sin(rad);
     const float cx = 0.5f * img.w, cy = 0.5f * img.h;
     std::vector<uint8_t> dst(img.px.size(), 255);
-    for (int y = 0; y < img.h; ++y) {
-        const float dy = y - cy;
-        for (int x = 0; x < img.w; ++x) {
-            const float dx = x - cx;
-            const float sx = dx * cs - dy * sn + cx;
-            const float sy = dx * sn + dy * cs + cy;
-            const int x0 = static_cast<int>(std::floor(sx));
-            const int y0 = static_cast<int>(std::floor(sy));
-            if (x0 < 0 || y0 < 0 || x0 + 1 >= img.w || y0 + 1 >= img.h) continue;
-            const float wx = sx - x0, wy = sy - y0;
-            const float v = (1 - wy) * ((1 - wx) * img.px[y0 * img.w + x0] + wx * img.px[y0 * img.w + x0 + 1]) +
-                            wy * ((1 - wx) * img.px[(y0 + 1) * img.w + x0] + wx * img.px[(y0 + 1) * img.w + x0 + 1]);
-            dst[static_cast<size_t>(y) * img.w + x] = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(v)), 0, 255));
-        }
-    }
+    parallel_ranges(img.h, threads, [&](int y_beg, int y_end) {
+        for (int y = y_beg; y < y_end; ++y) rotate_row(img, y, cs, sn, cx, cy, dst.data() + static_cast<size_t>(y) * img.w);
+    });
     img.px.swap(dst);
     return rad;
 }
@@ -669,6 +827,284 @@ std::vector<LineBox> detect_lines_impl(const GrayImage& img, int rx0, int ry0, i
 }
 
 }  // namespace
+
+namespace {
+struct Comp { int x0, y0, x1, y1, area; float cx() const { return 0.5f * static_cast<float>(x0 + x1); } int w() const { return x1 - x0; } int h() const { return y1 - y0; } };
+
+// Ink components of the locally thresholded page (x1, y1 exclusive).
+std::vector<Comp> ink_components(const GrayImage& img) {
+    const int W = img.w, H = img.h, r = std::max(12, std::min(W, H) / 60);
+    std::vector<uint32_t> integ(static_cast<size_t>(W + 1) * (H + 1), 0);
+    for (int y = 0; y < H; ++y) {
+        uint32_t run = 0;
+        for (int x = 0; x < W; ++x) {
+            run += img.px[static_cast<size_t>(y) * W + x];
+            integ[static_cast<size_t>(y + 1) * (W + 1) + x + 1] = integ[static_cast<size_t>(y) * (W + 1) + x + 1] + run;
+        }
+    }
+    struct Run { int x0, x1, id; };
+    std::vector<int> parent;
+    std::vector<Comp> box;
+    auto find = [&](int a) { while (parent[a] != a) a = parent[a] = parent[parent[a]]; return a; };
+    std::vector<Run> prev, cur;
+    for (int y = 0; y < H; ++y) {
+        cur.clear();
+        const int ya = std::max(0, y - r), yb = std::min(H, y + r + 1);
+        const uint32_t* A = integ.data() + static_cast<size_t>(ya) * (W + 1);
+        const uint32_t* B = integ.data() + static_cast<size_t>(yb) * (W + 1);
+        const uint8_t* row = img.px.data() + static_cast<size_t>(y) * W;
+        size_t p = 0;
+        for (int x = 0; x < W;) {
+            auto ink = [&](int q) {
+                const int xa = std::max(0, q - r), xb = std::min(W, q + r + 1);
+                const float mean = static_cast<float>(B[xb] - B[xa] - A[xb] + A[xa]) / static_cast<float>((xb - xa) * (yb - ya));
+                return static_cast<float>(row[q]) < mean - std::max(14.f, 0.16f * mean);
+            };
+            if (!ink(x)) { ++x; continue; }
+            const int s = x;
+            while (x < W && ink(x)) ++x;
+            int id = -1;
+            while (p < prev.size() && prev[p].x1 < s) ++p;
+            for (size_t q = p; q < prev.size() && prev[q].x0 <= x; ++q) {
+                const int o = find(prev[q].id);
+                if (id < 0) id = o;
+                else if (o != id) {
+                    parent[o] = id;
+                    Comp &a = box[id], &b = box[o];
+                    a.x0 = std::min(a.x0, b.x0); a.y0 = std::min(a.y0, b.y0); a.x1 = std::max(a.x1, b.x1); a.y1 = std::max(a.y1, b.y1); a.area += b.area;
+                }
+            }
+            if (id < 0) { id = static_cast<int>(parent.size()); parent.push_back(id); box.push_back({s, y, x, y + 1, 0}); }
+            Comp& c = box[id];
+            c.x0 = std::min(c.x0, s); c.x1 = std::max(c.x1, x); c.y1 = y + 1; c.area += x - s;
+            cur.push_back({s, x, id});
+        }
+        prev.swap(cur);
+    }
+    std::vector<Comp> out;
+    for (size_t i = 0; i < parent.size(); ++i) if (parent[i] == static_cast<int>(i) && box[i].area >= 4) out.push_back(box[i]);
+    return out;
+}
+}  // namespace
+
+std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, const std::string& page_id) {
+    std::vector<LineBox> out;
+    if (img.w < 60 || img.h < 60) return out;
+    const auto comps = ink_components(img);
+    std::vector<float> hs;
+    for (const auto& c : comps) if (c.h() >= 5 && c.w() >= 2 && c.h() < img.h / 15 && c.w() < 8 * c.h()) hs.push_back(static_cast<float>(c.h()));
+    if (hs.size() < 20) return out;
+    const float hm = median_f(hs);  // close to the x-height
+
+    // Two passes: body text, then display sizes made of components too large for the first.
+    std::vector<char> used(comps.size(), 0);
+    struct Ln { std::vector<int> c; float a = 0, b = 0, q = 0, xr = 0, x0 = 0, x1 = 0, sz = 0; float at(float x) const { const float u = x - xr; return a + b * u + q * u * u; } };
+    std::vector<Ln> lines;
+    for (int pass = 0; pass < 2; ++pass) {
+        const float S = pass == 0 ? hm : 3.f * hm;
+        std::vector<int> id;
+        for (size_t i = 0; i < comps.size(); ++i) {
+            const auto& c = comps[i];
+            if (used[i]) continue;
+            const float h = static_cast<float>(c.h()), w = static_cast<float>(c.w());
+            if (h < 0.45f * S || h > 3.1f * S || w > 14.f * S || (w > 6.f * h && h < 0.6f * S) || c.area < 0.06f * h * w) continue;
+            id.push_back(static_cast<int>(i));
+        }
+        std::sort(id.begin(), id.end(), [&](int a, int b) { return comps[a].x0 < comps[b].x0; });
+        const size_t n = id.size();
+        std::vector<int> right(n, -1), left(n, -1);
+        std::vector<float> lg(n, 1e9f);
+        const float reach = 1.7f * S;
+        for (size_t i = 0; i < n; ++i) {
+            const auto& a = comps[id[i]];
+            float best = 1e9f;
+            for (size_t j = i + 1; j < n; ++j) {
+                const auto& b = comps[id[j]];
+                if (static_cast<float>(b.x0 - a.x1) > reach && b.x0 > a.x0 + 14.f * S + reach) break;
+                if (b.x0 > a.x1 + reach || b.cx() <= a.cx()) continue;
+                const float ov = static_cast<float>(std::min(a.y1, b.y1) - std::max(a.y0, b.y0));
+                const float mh = static_cast<float>(std::min(a.h(), b.h()));
+                if (ov < 0.5f * mh) continue;
+                // Prefer the neighbour with the same bottom or the same middle: skips over ascenders of the next line.
+                const float gap = std::max(0.f, static_cast<float>(b.x0 - a.x1));
+                const float mis = std::min(std::abs(static_cast<float>(a.y1 - b.y1)), 0.5f * std::abs(static_cast<float>(a.y0 + a.y1 - b.y0 - b.y1)));
+                const float cost = gap + 0.8f * mis;
+                if (cost < best) { best = cost; right[i] = static_cast<int>(j); }
+            }
+            if (right[i] >= 0 && best < lg[static_cast<size_t>(right[i])]) { lg[static_cast<size_t>(right[i])] = best; left[static_cast<size_t>(right[i])] = static_cast<int>(i); }
+        }
+        std::vector<Ln> frag;
+        for (size_t i = 0; i < n; ++i) {
+            if (left[i] >= 0) continue;
+            Ln l;
+            int k = static_cast<int>(i);
+            while (true) {
+                l.c.push_back(id[static_cast<size_t>(k)]);
+                const int r = right[static_cast<size_t>(k)];
+                if (r < 0 || left[static_cast<size_t>(r)] != k) break;
+                k = r;
+            }
+            frag.push_back(std::move(l));
+        }
+        auto fit = [&](Ln& l) {
+            // Bottoms of the components are the baseline, except for descenders: fit, drop low outliers, refit.
+            l.x0 = 1e9f; l.x1 = -1e9f;
+            for (int c : l.c) { l.x0 = std::min(l.x0, static_cast<float>(comps[c].x0)); l.x1 = std::max(l.x1, static_cast<float>(comps[c].x1)); }
+            l.xr = 0.5f * (l.x0 + l.x1);
+            std::vector<std::pair<float, float>> p;
+            for (int c : l.c) p.push_back({comps[c].cx() - l.xr, static_cast<float>(comps[c].y1)});
+            std::vector<float> ys;
+            for (auto& [x, y] : p) ys.push_back(y);
+            l.a = median_f(ys); l.b = 0.f; l.q = 0.f;
+            for (int it = 0; it < 4 && p.size() >= 4 && l.x1 - l.x0 > 5.f * S; ++it) {
+                const bool quad = it >= 2 && p.size() >= 14 && l.x1 - l.x0 > 18.f * S;
+                const float tol = (it == 0 ? 0.9f : 0.35f) * S, scale = 0.5f * (l.x1 - l.x0);
+                double m[3][4] = {};
+                int cnt = 0;
+                for (auto& [x, y] : p) {
+                    if (std::abs(y - (l.a + l.b * x + l.q * x * x)) > tol) continue;
+                    const double u = x / scale, f[3] = {1, u, u * u};
+                    for (int r = 0; r < 3; ++r) { for (int c = 0; c < 3; ++c) m[r][c] += f[r] * f[c]; m[r][3] += f[r] * y; }
+                    ++cnt;
+                }
+                if (cnt < 4) break;
+                const int d = quad ? 3 : 2;
+                for (int r = 0; r < d; ++r) m[r][r] += 1e-3 * cnt;
+                double v[3] = {};
+                for (int c = 0; c < d; ++c)
+                    for (int r = c + 1; r < d; ++r) { const double f = m[r][c] / m[c][c]; for (int k = c; k < 4; ++k) if (k < d || k == 3) m[r][k] -= f * m[c][k]; }
+                for (int r = d; r-- > 0;) { double t = m[r][3]; for (int k = r + 1; k < d; ++k) t -= m[r][k] * v[k]; v[r] = t / m[r][r]; }
+                const float nb = static_cast<float>(v[1]) / scale, nq = static_cast<float>(v[2]) / (scale * scale);
+                if (std::abs(nb) > 0.12f || std::abs(nq) * scale * scale > 2.5f * S) break;
+                l.a = static_cast<float>(v[0]); l.b = nb; l.q = nq;
+            }
+        };
+        for (auto& f : frag) fit(f);
+        // Join fragments that continue each other within a word space.
+        std::sort(frag.begin(), frag.end(), [](const Ln& a, const Ln& b) { return a.c.size() > b.c.size(); });
+        std::vector<char> dead(frag.size(), 0);
+        for (bool more = true; more;) {
+            more = false;
+            for (size_t i = 0; i < frag.size(); ++i) {
+                if (dead[i]) continue;
+                for (size_t j = 0; j < frag.size(); ++j) {
+                    if (i == j || dead[j] || dead[i] || frag[j].c.size() > frag[i].c.size()) continue;
+                    Ln &A = frag[i], &B = frag[j];
+                    const float gap = std::max(B.x0 - A.x1, A.x0 - B.x1);
+                    if (gap > reach) continue;
+                    const float mid = std::clamp(0.5f * (B.x0 + B.x1), A.x0, A.x1);
+                    const float x = gap > 0 ? (B.x0 > A.x1 ? 0.5f * (A.x1 + B.x0) : 0.5f * (A.x0 + B.x1)) : mid;
+                    float top = 1e9f, bot = -1e9f;
+                    for (int c : B.c) { top = std::min(top, static_cast<float>(comps[c].y0)); bot = std::max(bot, static_cast<float>(comps[c].y1)); }
+                    const float ya = A.at(x), dy = B.at(x) - ya;
+                    // Same baseline, or a small piece lying inside the letter band.
+                    const bool same = std::abs(dy) < 0.4f * S;
+                    const bool in_band = B.c.size() <= 3 && B.x1 - B.x0 < 3.f * S && bot < ya + 0.55f * S && top > ya - 1.9f * S && dy < 0.55f * S && dy > -1.2f * S;
+                    if (!same && !in_band) continue;
+                    if (gap < -0.8f * S && B.c.size() > 3 && !same) continue;
+                    A.c.insert(A.c.end(), B.c.begin(), B.c.end());
+                    dead[j] = 1;
+                    fit(A);
+                    more = true;
+                }
+            }
+        }
+        std::vector<Ln> row;
+        for (size_t i = 0; i < frag.size(); ++i) if (!dead[i]) row.push_back(std::move(frag[i])), row.back().sz = S;
+        // Justified lines have wide word spaces. Unlike a gutter between columns, such a gap is not repeated by the rows
+        // above and below.
+        {
+            std::vector<char> gone(row.size(), 0);
+            auto by_x = [](const Ln& a, const Ln& b) { return a.x0 < b.x0; };
+            std::sort(row.begin(), row.end(), by_x);
+            auto is_word_space = [&](const Ln& A, const Ln& B) {
+                const float xm = 0.5f * (A.x1 + B.x0), y0 = A.at(A.x1);
+                std::vector<std::pair<float, int>> rows;  // distance, 1 = text at the gap, 0 = text on both sides only
+                for (size_t k = 0; k < row.size(); ++k) {
+                    const Ln& l = row[k];
+                    if (gone[k] || &l == &A || &l == &B || l.x1 - l.x0 < 3.f * l.sz) continue;
+                    const float y = l.at(std::clamp(xm, l.x0, l.x1)) - y0;
+                    if (std::abs(y) < 0.8f * A.sz || std::abs(y) > 14.f * A.sz) continue;
+                    const int side = l.x0 < A.x1 && l.x1 > B.x0 ? 3 : l.x1 <= B.x0 ? 1 : 2;
+                    bool found = false;
+                    for (auto& [d, s] : rows) if (std::abs(d - y) < 0.6f * A.sz) { s |= side == 3 ? 7 : side; found = true; break; }
+                    if (!found) rows.push_back({y, side == 3 ? 7 : side});
+                }
+                int text = 0, gap = 0;
+                for (const auto& [d, s] : rows) text += s == 7, gap += s == 3;
+                return text >= 2 && text >= 3 * gap;
+            };
+            for (size_t i = 0; i < row.size(); ++i) {
+                if (gone[i]) continue;
+                for (bool more = true; more;) {
+                    more = false;
+                    size_t next = row.size();
+                    for (size_t j = 0; j < row.size(); ++j) {
+                        if (j == i || gone[j] || row[j].sz != row[i].sz) continue;
+                        const Ln &A = row[i], &B = row[j];
+                        const float gap = B.x0 - A.x1;
+                        if (gap < 0.f || gap > 5.f * A.sz || std::abs(B.at(B.x0) - A.at(A.x1)) > 0.4f * A.sz) continue;
+                        if (next == row.size() || B.x0 < row[next].x0) next = j;
+                    }
+                    if (next == row.size() || !is_word_space(row[i], row[next])) continue;
+                    Ln &A = row[i], &B = row[next];
+                    A.c.insert(A.c.end(), B.c.begin(), B.c.end());
+                    fit(A);
+                    gone[next] = 1;
+                    more = true;
+                }
+            }
+            std::vector<Ln> keep;
+            for (size_t i = 0; i < row.size(); ++i) if (!gone[i]) keep.push_back(std::move(row[i]));
+            row = std::move(keep);
+        }
+        frag = std::move(row);
+        dead.assign(frag.size(), 0);
+        for (size_t i = 0; i < frag.size(); ++i) {
+            if (dead[i]) continue;
+            if (frag[i].c.size() < 2 && frag[i].x1 - frag[i].x0 < 1.6f * S && pass == 1) continue;
+            for (int c : frag[i].c) used[static_cast<size_t>(c)] = 1;
+            frag[i].sz = S;
+            lines.push_back(std::move(frag[i]));
+        }
+    }
+    // Dots, commas, accents and dashes.
+    for (size_t i = 0; i < comps.size(); ++i) {
+        if (used[i]) continue;
+        const auto& c = comps[i];
+        if (static_cast<float>(c.h()) > 1.2f * hm || static_cast<float>(c.w()) > 3.f * hm) continue;
+        Ln* best = nullptr;
+        float bd = 1e9f;
+        for (auto& l : lines) {
+            if (l.c.size() < 2 || c.cx() < l.x0 - 1.0f * hm || c.cx() > l.x1 + 1.0f * hm) continue;
+            const float d = 0.5f * static_cast<float>(c.y0 + c.y1) - l.at(c.cx());
+            if (d > 0.45f * l.sz || d < -1.9f * l.sz) continue;
+            const float m = std::abs(d + 0.5f * l.sz);
+            if (m < bd) { bd = m; best = &l; }
+        }
+        if (best) { best->x0 = std::min(best->x0, static_cast<float>(c.x0)); best->x1 = std::max(best->x1, static_cast<float>(c.x1)); used[i] = 1; }
+    }
+    for (auto& l : lines) {
+        if (l.c.size() < 2 && l.x1 - l.x0 < 1.2f * hm) {
+            // Single glyphs matter when they are numbers or list marks, noise specks do not.
+            if (comps[static_cast<size_t>(l.c[0])].h() < 0.8f * hm) continue;
+        }
+        std::vector<float> up, dn;
+        for (int c : l.c) { const float y = l.at(comps[c].cx()); up.push_back(y - static_cast<float>(comps[c].y0)); dn.push_back(static_cast<float>(comps[c].y1) - y); }
+        std::sort(up.begin(), up.end());
+        std::sort(dn.begin(), dn.end());
+        const float top = std::clamp(up[(up.size() - 1) * 97 / 100], 1.0f * l.sz, 2.3f * l.sz), bot = std::clamp(dn[(dn.size() - 1) * 97 / 100], 0.15f * l.sz, 0.75f * l.sz);
+        LineBox b;
+        b.id = page_id + "_l" + std::to_string(out.size());
+        b.page_id = page_id; b.page_idx = page_idx; b.role = l.sz > 1.5f * hm ? "heading" : "text";
+        b.x0 = std::max(0.f, l.x0); b.x1 = std::min(static_cast<float>(img.w), l.x1);
+        b.y0 = std::max(0.f, l.a - top); b.y1 = std::min(static_cast<float>(img.h), l.a + bot);
+        b.xref = l.xr; b.slope = l.b; b.curve = l.q;
+        if (b.x1 - b.x0 >= 4.f && b.y1 - b.y0 >= 5.f) out.push_back(std::move(b));
+    }
+    std::sort(out.begin(), out.end(), [](const LineBox& a, const LineBox& b) { return a.y0 < b.y0; });
+    return out;
+}
 
 std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const std::string& page_id) {
     // Keep effective detection width near ~900-1400 px for huge >=3200 px archival scans

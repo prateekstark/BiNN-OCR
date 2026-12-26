@@ -6,6 +6,15 @@
 #include <limits>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
+
+#if defined(__x86_64__)
+#include <immintrin.h>
+#endif
+
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 
 #include "core/kernels.h"
 #include "core/model_file.h"
@@ -13,6 +22,104 @@
 namespace binnocr {
 
 namespace {
+
+int resolve_math_threads(int threads) {
+    if (threads > 0) return threads;
+    unsigned hc = std::thread::hardware_concurrency();
+    return static_cast<int>(std::clamp(hc ? hc : 4u, 1u, 4u));
+}
+
+// Keys and values of the page side are kept as half floats: they are streamed from memory for every token.
+#if defined(__AVX2__) && defined(__FMA__) && defined(__F16C__)
+using Half = uint16_t;
+inline __m256 load8(const Half* p) { return _mm256_cvtph_ps(_mm_loadu_si128(reinterpret_cast<const __m128i*>(p))); }
+inline void to_half(const float* src, Half* dst, int n) {
+    int i = 0;
+    for (; i + 8 <= n; i += 8) _mm_storeu_si128(reinterpret_cast<__m128i*>(dst + i), _mm256_cvtps_ph(_mm256_loadu_ps(src + i), _MM_FROUND_TO_NEAREST_INT));
+    for (; i < n; ++i) dst[i] = static_cast<Half>(_cvtss_sh(src[i], _MM_FROUND_TO_NEAREST_INT));
+}
+inline float to_float(Half v) { return _cvtsh_ss(v); }
+#else
+using Half = float;
+inline void to_half(const float* src, Half* dst, int n) { std::copy(src, src + n, dst); }
+#endif
+#if defined(__AVX2__) && defined(__FMA__)
+inline __m256 load8(const float* p) { return _mm256_loadu_ps(p); }
+#endif
+inline float to_float(float v) { return v; }
+
+// One attention head: ah += sum_i softmax(q . K_i * scale)_i * V_i over n rows of hd numbers. `w` holds n floats.
+// Weights below e^-30 are taken as zero: they change nothing, and as denormal numbers they are very slow.
+template <class T>
+void attend(const float* q, const T* K, const T* V, int n, int hd, float scale, float* w, float* ah) {
+    float mx = -1e30f;
+    int i = 0;
+#if defined(__AVX2__) && defined(__FMA__)
+    if (hd % 8 == 0) {
+        const __m128 vs = _mm_set1_ps(scale);
+        __m128 vm = _mm_set1_ps(mx);
+        for (; i + 4 <= n; i += 4) {
+            const T* k = K + static_cast<size_t>(i) * hd;
+            __m256 a = _mm256_setzero_ps(), b = a, c = a, d = a;
+            for (int j = 0; j < hd; j += 8) {
+                const __m256 qj = _mm256_loadu_ps(q + j);
+                a = _mm256_fmadd_ps(qj, load8(k + j), a);
+                b = _mm256_fmadd_ps(qj, load8(k + hd + j), b);
+                c = _mm256_fmadd_ps(qj, load8(k + 2 * hd + j), c);
+                d = _mm256_fmadd_ps(qj, load8(k + 3 * hd + j), d);
+            }
+            const __m256 t = _mm256_hadd_ps(_mm256_hadd_ps(a, b), _mm256_hadd_ps(c, d));
+            const __m128 r = _mm_mul_ps(_mm_add_ps(_mm256_castps256_ps128(t), _mm256_extractf128_ps(t, 1)), vs);
+            _mm_storeu_ps(w + i, r);
+            vm = _mm_max_ps(vm, r);
+        }
+        alignas(16) float m4[4];
+        _mm_store_ps(m4, vm);
+        for (float v : m4) mx = std::max(mx, v);
+    }
+#endif
+    for (; i < n; ++i) {
+        float d = 0.f;
+        for (int j = 0; j < hd; ++j) d += q[j] * to_float(K[static_cast<size_t>(i) * hd + j]);
+        mx = std::max(mx, w[i] = d * scale);
+    }
+    float sum = 0.f;
+    i = 0;
+#if defined(__AVX2__) && defined(__FMA__)
+    {
+        // exp(x) = 2^k * exp(r) with |r| <= ln(2)/2, a polynomial of degree 6 for exp(r).
+        const __m256 vmx = _mm256_set1_ps(mx), lo = _mm256_set1_ps(-30.f), one = _mm256_set1_ps(1.f);
+        __m256 total = _mm256_setzero_ps();
+        for (; i + 8 <= n; i += 8) {
+            const __m256 x = _mm256_sub_ps(_mm256_loadu_ps(w + i), vmx), keep = _mm256_cmp_ps(x, lo, _CMP_GT_OQ), y = _mm256_max_ps(x, lo);
+            const __m256 k = _mm256_round_ps(_mm256_mul_ps(y, _mm256_set1_ps(1.44269504f)), _MM_FROUND_TO_NEAREST_INT | _MM_FROUND_NO_EXC);
+            const __m256 r = _mm256_fnmadd_ps(k, _mm256_set1_ps(-2.12194440e-4f), _mm256_fnmadd_ps(k, _mm256_set1_ps(0.693359375f), y));
+            __m256 e = _mm256_set1_ps(1.f / 720.f);
+            for (float c : {1.f / 120.f, 1.f / 24.f, 1.f / 6.f, 0.5f}) e = _mm256_fmadd_ps(e, r, _mm256_set1_ps(c));
+            e = _mm256_fmadd_ps(_mm256_fmadd_ps(e, r, one), r, one);
+            e = _mm256_mul_ps(e, _mm256_castsi256_ps(_mm256_slli_epi32(_mm256_add_epi32(_mm256_cvtps_epi32(k), _mm256_set1_epi32(127)), 23)));
+            e = _mm256_and_ps(e, keep);
+            _mm256_storeu_ps(w + i, e);
+            total = _mm256_add_ps(total, e);
+        }
+        alignas(32) float t8[8];
+        _mm256_store_ps(t8, total);
+        for (float v : t8) sum += v;
+    }
+#endif
+    for (; i < n; ++i) sum += w[i] = w[i] - mx > -30.f ? std::exp(w[i] - mx) : 0.f;
+    const float inv = 1.f / sum;
+    for (i = 0; i < n; ++i) {
+        const float a = w[i] * inv;
+        if (a < 1e-8f) continue;
+        const T* v = V + static_cast<size_t>(i) * hd;
+        int j = 0;
+#if defined(__AVX2__) && defined(__FMA__)
+        for (const __m256 va = _mm256_set1_ps(a); j + 8 <= hd; j += 8) _mm256_storeu_ps(ah + j, _mm256_fmadd_ps(va, load8(v + j), _mm256_loadu_ps(ah + j)));
+#endif
+        for (; j < hd; ++j) ah[j] += a * to_float(v[j]);
+    }
+}
 
 int json_int(std::string_view s, std::string_view key, int def = 0) {
     const std::string pat = "\"" + std::string(key) + "\":";
@@ -60,18 +167,34 @@ std::vector<float> copy_f32(const ModelFile& mf, const std::string& name) {
     return v;
 }
 
+struct MathScratch {
+    std::vector<uint8_t> qx;
+    std::vector<float> x_min, x_step, patch;
+    std::vector<int32_t> yi;
+    std::vector<float> sc, csc;
+    // Reusable flat KV-cache slots for beam=3 search (2*kBeam = 6 slots, zero heap allocs per step)
+    std::vector<float> kv_k[6], kv_v[6];
+};
+MathScratch& math_scratch() {
+    thread_local MathScratch s;
+    return s;
+}
+
 struct BinMatW1A8 {
     int m = 0, n = 0;
+    bool few_rows = false;  // decoder layers see one to three rows at a time and use the lookup kernel
     BytePanels bytes;
+    BitPanels bits;
     std::vector<float> w_sum;
     std::vector<float> scale;
     std::vector<float> bias;
 
     void init(const ModelFile& mf, const std::string& w_name,
-              std::vector<float> sc, std::vector<float> bi = {}) {
+              std::vector<float> sc, std::vector<float> bi = {}, bool lookup = false) {
         const auto& tv = mf.require(w_name, DType::BIT1);
         m = static_cast<int>(tv.shape[0]);
         n = static_cast<int>(tv.shape[1]);
+        few_rows = lookup;
         const size_t row_bytes = (static_cast<size_t>(n) + 7) / 8;
         std::vector<int8_t> unpacked(static_cast<size_t>(m) * n);
         w_sum.assign(m, 0.f);
@@ -85,45 +208,68 @@ struct BinMatW1A8 {
             }
             w_sum[o] = static_cast<float>(sum);
         }
+        if (few_rows) bits = pack_bits(unpacked.data(), m, n);
+        else bytes = pack_bytes(unpacked.data(), m, n);
+        scale = std::move(sc);
+        bias = std::move(bi);
+    }
+
+    void init_nhwc3x3(const ModelFile& mf, const std::string& w_name, int ci,
+                      std::vector<float> sc, std::vector<float> bi = {}) {
+        const auto& tv = mf.require(w_name, DType::BIT1);
+        m = static_cast<int>(tv.shape[0]);
+        n = static_cast<int>(tv.shape[1]);
+        few_rows = false;
+        const size_t row_bytes = (static_cast<size_t>(n) + 7) / 8;
+        std::vector<int8_t> unpacked(static_cast<size_t>(m) * n);
+        w_sum.assign(m, 0.f);
+        for (int o = 0; o < m; ++o) {
+            const uint8_t* row = tv.data + o * row_bytes;
+            int sum = 0;
+            int8_t* dst_o = unpacked.data() + static_cast<size_t>(o) * n;
+            for (int c = 0; c < ci; ++c) {
+                for (int k = 0; k < 9; ++k) {
+                    const int src_i = c * 9 + k;
+                    const int dst_i = k * ci + c;
+                    int8_t val = (row[src_i >> 3] & (1u << (src_i & 7))) ? 1 : -1;
+                    dst_o[dst_i] = val;
+                    sum += val;
+                }
+            }
+            w_sum[o] = static_cast<float>(sum);
+        }
         bytes = pack_bytes(unpacked.data(), m, n);
         scale = std::move(sc);
         bias = std::move(bi);
     }
 
     // Apply to `positions` rows of float input X (positions * n) -> Y (positions * m).
-    void matmul(const float* x, int positions, float* y) const {
+    void matmul(const float* x, int positions, float* y, int threads = 1) const {
+        auto& sc = math_scratch();
         const size_t stride = byte_stride(n);
-        std::vector<uint8_t> qx(static_cast<size_t>(positions) * stride, 0);
-        std::vector<float> x_min(positions), x_step(positions);
-        for (int p = 0; p < positions; ++p) {
-            const float* xr = x + static_cast<size_t>(p) * n;
-            float mn = xr[0], mx = xr[0];
-            for (int i = 1; i < n; ++i) {
-                if (xr[i] < mn) mn = xr[i];
-                if (xr[i] > mx) mx = xr[i];
-            }
-            float step = (mx - mn) / 255.f;
-            if (step < 1e-8f) step = 1e-8f;
-            const float inv = 1.f / step;
-            x_min[p] = mn;
-            x_step[p] = step;
-            uint8_t* qr = qx.data() + static_cast<size_t>(p) * stride;
-            for (int i = 0; i < n; ++i) {
-                int v = static_cast<int>(std::lround((xr[i] - mn) * inv));
-                qr[i] = static_cast<uint8_t>(std::clamp(v, 0, 255));
-            }
+        sc.qx.resize(static_cast<size_t>(positions) * stride);
+        sc.x_min.resize(positions);
+        sc.x_step.resize(positions);
+        quantize_minmax_u8(x, positions, n, stride, sc.qx.data(), sc.x_min.data(), sc.x_step.data());
+        sc.yi.resize(static_cast<size_t>(positions) * m);
+        if (few_rows) {
+            w1a8_lut(bits, sc.qx.data(), stride, positions, sc.yi.data());
+        } else {
+            w1a8(bytes, sc.qx.data(), stride, positions, sc.yi.data(), threads);
         }
-        std::vector<int32_t> yi(static_cast<size_t>(positions) * m);
-        w1a8(bytes, qx.data(), stride, positions, yi.data());
-        const bool has_bias = !bias.empty();
+        const float* ws_p = w_sum.data();
+        const float* sc_p = scale.data();
+        const float* bi_p = bias.empty() ? nullptr : bias.data();
         for (int p = 0; p < positions; ++p) {
-            const int32_t* yr = yi.data() + static_cast<size_t>(p) * m;
+            const int32_t* yr = sc.yi.data() + static_cast<size_t>(p) * m;
             float* out = y + static_cast<size_t>(p) * m;
-            const float mn = x_min[p], st = x_step[p];
-            for (int o = 0; o < m; ++o) {
-                float v = (static_cast<float>(yr[o]) * st + mn * w_sum[o]) * scale[o];
-                if (has_bias) v += bias[o];
-                out[o] = v;
+            const float mn = sc.x_min[p], st = sc.x_step[p];
+            if (bi_p) {
+                for (int o = 0; o < m; ++o)
+                    out[o] = (static_cast<float>(yr[o]) * st + mn * ws_p[o]) * sc_p[o] + bi_p[o];
+            } else {
+                for (int o = 0; o < m; ++o)
+                    out[o] = (static_cast<float>(yr[o]) * st + mn * ws_p[o]) * sc_p[o];
             }
         }
     }
@@ -139,14 +285,18 @@ struct LayerNormParam {
         for (int r = 0; r < rows; ++r) {
             const float* xr = x + static_cast<size_t>(r) * d;
             float* yr = y + static_cast<size_t>(r) * d;
+            // Eight partial sums, so that the compiler can use vectors.
+            float part[8] = {};
+            const int d8 = d & ~7;
+            for (int i = 0; i < d8; i += 8) for (int k = 0; k < 8; ++k) part[k] += xr[i + k];
             float mean = 0.f;
-            for (int i = 0; i < d; ++i) mean += xr[i];
+            for (float v : part) mean += v;
+            for (int i = d8; i < d; ++i) mean += xr[i];
             mean /= static_cast<float>(d);
-            float var = 0.f;
-            for (int i = 0; i < d; ++i) {
-                float df = xr[i] - mean;
-                var += df * df;
-            }
+            float sq[8] = {}, var = 0.f;
+            for (int i = 0; i < d8; i += 8) for (int k = 0; k < 8; ++k) { const float df = xr[i + k] - mean; sq[k] += df * df; }
+            for (float v : sq) var += v;
+            for (int i = d8; i < d; ++i) var += (xr[i] - mean) * (xr[i] - mean);
             const float inv = 1.f / std::sqrt(var / static_cast<float>(d) + 1e-5f);
             for (int i = 0; i < d; ++i) yr[i] = (xr[i] - mean) * inv * w[i] + b[i];
         }
@@ -192,64 +342,58 @@ std::vector<float> sin_pos_2d(int H, int W, int dim) {
     return pe;
 }
 
-// 3x3 Conv2d on NCHW float -> NCHW float using BinMatW1A8 (im2col in NHWC order).
+// 3x3 Conv2d on NHWC float [H, W, ci] -> NHWC float [outH, outW, co] using 3-memcpy im2col + W1A8 + OpenMP.
 std::vector<float> run_enc_block(const EncBlock& blk, const std::vector<float>& in,
-                                 int H, int W, int& outH, int& outW) {
+                                 int H, int W, int& outH, int& outW, int threads) {
     outH = (H + blk.sh - 1) / blk.sh;
     outW = (W + blk.sw - 1) / blk.sw;
-    const int positions = outH * outW;
-    const int kdim = blk.ci * 9;
-    std::vector<float> cols(static_cast<size_t>(positions) * kdim, 0.f);
-    for (int oy = 0; oy < outH; ++oy) {
-        const int iy0 = oy * blk.sh - 1;
-        for (int ox = 0; ox < outW; ++ox) {
-            const int ix0 = ox * blk.sw - 1;
-            float* dst = cols.data() + static_cast<size_t>(oy * outW + ox) * kdim;
-            for (int c = 0; c < blk.ci; ++c) {
-                const float* ch = in.data() + static_cast<size_t>(c) * H * W;
-                float* cd = dst + c * 9;
-                for (int ky = 0; ky < 3; ++ky) {
-                    const int iy = iy0 + ky;
-                    if (iy < 0 || iy >= H) continue;
-                    const float* row = ch + iy * W;
-                    for (int kx = 0; kx < 3; ++kx) {
-                        const int ix = ix0 + kx;
-                        if (ix >= 0 && ix < W) cd[ky * 3 + kx] = row[ix];
-                    }
-                }
-            }
-        }
-    }
-    std::vector<float> y_nhwc(static_cast<size_t>(positions) * blk.co);
-    blk.conv.matmul(cols.data(), positions, y_nhwc.data());
+    const int ci = blk.ci, co = blk.co;
+    const int kdim = ci * 9;
+    const size_t stride = byte_stride(kdim);
+    const size_t row_floats = static_cast<size_t>(W) * ci;
 
-    // Residual shortcut (avg_pool2d if stride != 1, channel repeat if co != ci) + PReLU
-    std::vector<float> out(static_cast<size_t>(blk.co) * outH * outW);
-    for (int c = 0; c < blk.co; ++c) {
-        const int sc = c % blk.ci;
-        const float* src_ch = in.data() + static_cast<size_t>(sc) * H * W;
-        const float a = blk.prelu[c];
-        float* dst_ch = out.data() + static_cast<size_t>(c) * outH * outW;
+    std::vector<float> out(static_cast<size_t>(outH) * outW * co);
+    const float* ws_p = blk.conv.w_sum.data();
+    const float* sc_p = blk.conv.scale.data();
+    const float* bi_p = blk.conv.bias.data();
+    const float* pr_p = blk.prelu.data();
+    const bool use_omp = (threads > 1) && (outH >= 4);
+    std::vector<float> lo_px(static_cast<size_t>(H) * W), hi_px(lo_px.size());
+    pixel_ranges(in.data(), H * W, ci, lo_px.data(), hi_px.data());
+
+    #pragma omp parallel num_threads(threads) if(use_omp)
+    {
+        const int tile = patch_tile(stride);
+        std::vector<uint8_t> qx(static_cast<size_t>(std::min(outW, tile)) * stride);
+        std::vector<float> xmins(tile), xsteps(tile), mean(ci);
+        std::vector<int32_t> yi(static_cast<size_t>(tile) * co);
+
+        #pragma omp for schedule(static)
         for (int oy = 0; oy < outH; ++oy) {
-            for (int ox = 0; ox < outW; ++ox) {
-                float res = 0.f;
-                if (blk.sh == 1 && blk.sw == 1) {
-                    res = src_ch[oy * W + ox];
-                } else {
-                    float s = 0.f;
-                    int cnt = 0;
-                    for (int dy = 0; dy < blk.sh; ++dy) {
-                        const int iy = oy * blk.sh + dy;
-                        if (iy >= H) continue;
-                        for (int dx = 0; dx < blk.sw; ++dx) {
-                            const int ix = ox * blk.sw + dx;
-                            if (ix < W) { s += src_ch[iy * W + ix]; ++cnt; }
-                        }
+            for (int ox0 = 0; ox0 < outW; ox0 += tile) {
+                const int n = std::min(tile, outW - ox0);
+                quantize_patches3x3(in.data(), H, W, ci, lo_px.data(), hi_px.data(), oy * blk.sh - 1, ox0 * blk.sw - 1, blk.sw, n, qx.data(), stride, xmins.data(), xsteps.data());
+                w1a8(blk.conv.bytes, qx.data(), stride, n, yi.data(), 1);
+                for (int k = 0; k < n; ++k) {
+                    // Shortcut: average over the stride window (as far as it lies on the map), repeated when the block widens.
+                    const float* h = in.data() + static_cast<size_t>(oy * blk.sh) * row_floats + static_cast<size_t>((ox0 + k) * blk.sw) * ci;
+                    if (blk.sh * blk.sw > 1) {
+                        const int dh_end = std::min(blk.sh, H - oy * blk.sh), dw_end = std::min(blk.sw, W - (ox0 + k) * blk.sw);
+                        float* __restrict t = mean.data();
+                        std::fill_n(t, ci, 0.f);
+                        for (int dy = 0; dy < dh_end; ++dy)
+                            for (int dx = 0; dx < dw_end; ++dx) {
+                                const float* __restrict src = h + dy * row_floats + static_cast<size_t>(dx) * ci;
+                                for (int c = 0; c < ci; ++c) t[c] += src[c];
+                            }
+                        const float inv = 1.f / static_cast<float>(dh_end * dw_end);
+                        for (int c = 0; c < ci; ++c) t[c] *= inv;
+                        h = t;
                     }
-                    res = cnt > 0 ? s / static_cast<float>(cnt) : 0.f;
+                    float* yo = out.data() + (static_cast<size_t>(oy) * outW + ox0 + k) * co;
+                    for (int c0 = 0; c0 < co; c0 += ci)
+                        finish_w1a8(yi.data() + static_cast<size_t>(k) * co + c0, xmins[k], xsteps[k], ws_p + c0, sc_p + c0, bi_p + c0, h, pr_p + c0, std::min(ci, co - c0), yo + c0);
                 }
-                float v = y_nhwc[static_cast<size_t>(oy * outW + ox) * blk.co + c] + res;
-                dst_ch[oy * outW + ox] = v >= 0.f ? v : a * v;
             }
         }
     }
@@ -303,7 +447,7 @@ struct MathRecognizer::Impl {
     std::vector<DecBlock> dec;
     LayerNormParam dec_norm;
 
-    std::vector<int8_t> head_w;
+    FloatPanels head;
     std::vector<float> head_scale, head_b;
     bool ready = false;
 };
@@ -351,7 +495,7 @@ void MathRecognizer::load(const std::string& binn_path) {
         auto& b = impl_->enc[i];
         b.ci = enc_cfg[i][0]; b.co = enc_cfg[i][1];
         b.sh = enc_cfg[i][2]; b.sw = enc_cfg[i][3];
-        b.conv.init(mf, p + ".w", copy_f32(mf, p + ".scale"), copy_f32(mf, p + ".bias"));
+        b.conv.init_nhwc3x3(mf, p + ".w", b.ci, copy_f32(mf, p + ".scale"), copy_f32(mf, p + ".bias"));
         b.prelu = copy_f32(mf, p + ".prelu");
     }
     impl_->enc_norm.load(mf, "enc_norm");
@@ -376,31 +520,31 @@ void MathRecognizer::load(const std::string& binn_path) {
         std::string p = "dec." + std::to_string(i);
         auto& b = impl_->dec[i];
         b.n1.load(mf, p + ".n1");
-        b.sqkv.init(mf, p + ".sqkv.w", copy_f32(mf, p + ".sqkv.alpha"));
-        b.so.init(mf, p + ".so.w", copy_f32(mf, p + ".so.alpha"));
+        // The decoder keeps its weights in 1-bit form (2 MB): as bytes they would not fit into the cache.
+        b.sqkv.init(mf, p + ".sqkv.w", copy_f32(mf, p + ".sqkv.alpha"), {}, true);
+        b.so.init(mf, p + ".so.w", copy_f32(mf, p + ".so.alpha"), {}, true);
         b.n2.load(mf, p + ".n2");
-        b.cq.init(mf, p + ".cq.w", copy_f32(mf, p + ".cq.alpha"));
-        b.ckv.init(mf, p + ".ckv.w", copy_f32(mf, p + ".ckv.alpha"));
-        b.co.init(mf, p + ".co.w", copy_f32(mf, p + ".co.alpha"));
+        b.cq.init(mf, p + ".cq.w", copy_f32(mf, p + ".cq.alpha"), {}, true);
+        b.ckv.init(mf, p + ".ckv.w", copy_f32(mf, p + ".ckv.alpha"), {}, false);
+        b.co.init(mf, p + ".co.w", copy_f32(mf, p + ".co.alpha"), {}, true);
         b.n3.load(mf, p + ".n3");
-        b.f1.init(mf, p + ".f1.w", copy_f32(mf, p + ".f1.alpha"));
-        b.f2.init(mf, p + ".f2.w", copy_f32(mf, p + ".f2.alpha"));
+        b.f1.init(mf, p + ".f1.w", copy_f32(mf, p + ".f1.alpha"), {}, true);
+        b.f2.init(mf, p + ".f2.w", copy_f32(mf, p + ".f2.alpha"), {}, true);
     }
     impl_->dec_norm.load(mf, "dec_norm");
 
     {
         const auto& tv = mf.require("head.w", DType::I8);
-        impl_->head_w.resize(tv.numel());
-        std::memcpy(impl_->head_w.data(), tv.data, tv.numel());
-        impl_->head_scale = copy_f32(mf, "head.scale");
+        impl_->head.init(tv.as_i8(), copy_f32(mf, "head.scale").data(), impl_->V, impl_->D);
         impl_->head_b = copy_f32(mf, "head.b");
     }
     impl_->ready = true;
 }
 
-MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_tokens) const {
+MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_tokens, int threads) const {
     MathResult res;
     if (!loaded() || !gray || w <= 0 || h <= 0) return res;
+    const int nth = resolve_math_threads(threads);
 
     // 0. Normalize shaded/yellowed paper background to pure 255 white so phone photos & old_scans_math
     //    match BiMathNet's clean white-background training distribution before border trimming!
@@ -419,7 +563,7 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
             const float inv = 255.0f / std::max(1.0f, hi - lo);
             for (uint8_t& v : norm_buf) {
                 float u = (static_cast<float>(v) - lo) * inv;
-                v = static_cast<uint8_t>(std::clamp(static_cast<int>(std::lround(u)), 0, 255));
+                v = static_cast<uint8_t>(u <= 0.f ? 0 : (u >= 255.f ? 255 : static_cast<int>(u + 0.5f)));
             }
         }
     }
@@ -479,66 +623,71 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
         }
     }
 
-    // 2. Stem: Conv2d(1, 32, 3, stride=2, pad=1) + fused BN + PReLU
+    // 2. Stem: Conv2d(1, 32, 3, stride=2, pad=1) + fused BN + PReLU -> NHWC [curH, curW, 32]
     int curH = (H + 1) / 2, curW = (W + 1) / 2;
-    std::vector<float> feat(static_cast<size_t>(32) * curH * curW, 0.f);
-    for (int oc = 0; oc < 32; ++oc) {
-        const float* kw = impl_->stem_w.data() + oc * 9;
-        const float b = impl_->stem_b[oc];
-        const float a = impl_->stem_prelu[oc];
-        float* dst = feat.data() + static_cast<size_t>(oc) * curH * curW;
-        for (int oy = 0; oy < curH; ++oy) {
-            for (int ox = 0; ox < curW; ++ox) {
-                float s = b;
-                for (int ky = 0; ky < 3; ++ky) {
-                    const int iy = oy * 2 + ky - 1;
-                    if (iy < 0 || iy >= H) continue;
-                    for (int kx = 0; kx < 3; ++kx) {
-                        const int ix = ox * 2 + kx - 1;
-                        if (ix >= 0 && ix < W) s += img[iy * W + ix] * kw[ky * 3 + kx];
-                    }
+    std::vector<float> feat(static_cast<size_t>(curH) * curW * 32, 0.f);
+    #pragma omp parallel for schedule(static) num_threads(nth) if(nth > 1 && curH >= 4)
+    for (int oy = 0; oy < curH; ++oy) {
+        for (int ox = 0; ox < curW; ++ox) {
+            float patch9[9];
+            for (int ky = 0; ky < 3; ++ky) {
+                const int iy = oy * 2 + ky - 1;
+                for (int kx = 0; kx < 3; ++kx) {
+                    const int ix = ox * 2 + kx - 1;
+                    patch9[ky * 3 + kx] = (iy >= 0 && iy < H && ix >= 0 && ix < W) ? img[iy * W + ix] : 0.f;
                 }
-                dst[oy * curW + ox] = s >= 0.f ? s : a * s;
+            }
+            float* dst = feat.data() + static_cast<size_t>(oy * curW + ox) * 32;
+            for (int oc = 0; oc < 32; ++oc) {
+                const float* kw = impl_->stem_w.data() + oc * 9;
+                float s = impl_->stem_b[oc];
+                for (int k = 0; k < 9; ++k) s += patch9[k] * kw[k];
+                dst[oc] = s >= 0.f ? s : impl_->stem_prelu[oc] * s;
             }
         }
     }
 
-    // 3. 1-bit 2D Encoder blocks
+    // 3. 1-bit 2D Encoder blocks (NHWC -> NHWC)
     for (const auto& blk : impl_->enc) {
         int nh2 = 0, nw2 = 0;
-        feat = run_enc_block(blk, feat, curH, curW, nh2, nw2);
+        feat = run_enc_block(blk, feat, curH, curW, nh2, nw2, nth);
         curH = nh2;
         curW = nw2;
     }
 
-    // 4. Flatten (D, curH, curW) -> (S, D) + 2D pos emb + LayerNorm
+    // 4. feat is already NHWC [curH, curW, D] == [S, D]! Add 2D pos emb + LayerNorm in place.
     const int D = impl_->D;
     const int S = curH * curW;
-    std::vector<float> mem_in(static_cast<size_t>(S) * D);
     auto pe2d = sin_pos_2d(curH, curW, D);
-    for (int y = 0; y < curH; ++y) {
-        for (int x = 0; x < curW; ++x) {
-            const int s = y * curW + x;
-            for (int d = 0; d < D; ++d) {
-                mem_in[static_cast<size_t>(s) * D + d] =
-                    feat[static_cast<size_t>(d) * S + s] + pe2d[static_cast<size_t>(s) * D + d];
-            }
-        }
-    }
+    for (size_t i = 0; i < feat.size(); ++i) feat[i] += pe2d[i];
     std::vector<float> mem(static_cast<size_t>(S) * D);
-    impl_->enc_norm.apply(mem_in.data(), S, D, mem.data());
+    impl_->enc_norm.apply(feat.data(), S, D, mem.data());
 
-    // Precompute cross-attention K and V for each decoder layer: (L, S, 2D)
-    std::vector<std::vector<float>> cross_kv(impl_->L);
-    for (int l = 0; l < impl_->L; ++l) {
-        cross_kv[l].resize(static_cast<size_t>(S) * 2 * D);
-        impl_->dec[l].ckv.matmul(mem.data(), S, cross_kv[l].data());
-    }
-
-    // 5. KV-cached autoregressive Beam=3 search with length normalization & repetition guard
+    // Precompute cross-attention K and V for each decoder layer, pre-transposed to [nH, S, hd] for contiguous AVX2 FMA.
     const int nH = impl_->heads;
     const int hd = D / nH;
     const float inv_sqrt_hd = 1.f / std::sqrt(static_cast<float>(hd));
+    std::vector<std::vector<Half>> cross_k(impl_->L), cross_v(impl_->L);
+    {
+        std::vector<float> tmp_kv(static_cast<size_t>(S) * 2 * D);
+        for (int l = 0; l < impl_->L; ++l) {
+            impl_->dec[l].ckv.matmul(mem.data(), S, tmp_kv.data(), nth);
+            cross_k[l].resize(static_cast<size_t>(nH) * S * hd);
+            cross_v[l].resize(static_cast<size_t>(nH) * S * hd);
+            for (int h_i = 0; h_i < nH; ++h_i) {
+                Half* dk = cross_k[l].data() + static_cast<size_t>(h_i) * S * hd;
+                Half* dv = cross_v[l].data() + static_cast<size_t>(h_i) * S * hd;
+                const int off = h_i * hd;
+                for (int s = 0; s < S; ++s) {
+                    const float* src = tmp_kv.data() + static_cast<size_t>(s) * 2 * D;
+                    to_half(src + off, dk + static_cast<size_t>(s) * hd, hd);
+                    to_half(src + D + off, dv + static_cast<size_t>(s) * hd, hd);
+                }
+            }
+        }
+    }
+
+    // 5. Batched KV-cached autoregressive Beam=3 search with length normalization & repetition guard
     auto pe1d = sin_pos_1d(max_tokens + 2, D);
 
     auto has_rep_loop = [](const std::vector<int>& ids) -> bool {
@@ -565,117 +714,120 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
         float logp = 0.f;
         float prob_sum = 0.f;
         bool done = false;
+        int kv_slot = 0;
         std::vector<int> ids;
-        std::vector<std::vector<float>> self_k, self_v;
         float norm_score() const {
             return logp / std::pow(static_cast<float>(ids.size() + 1), 0.65f);
         }
     };
 
     constexpr int kBeam = 3;
+    constexpr int kSlots = 2 * kBeam;
+    constexpr float kMargin = 3.5f;
+    const size_t head_stride = static_cast<size_t>(max_tokens + 2) * hd;
+    const size_t slot_floats = static_cast<size_t>(impl_->L) * nH * head_stride;
+    auto& sc = math_scratch();
+    for (int s_i = 0; s_i < kSlots; ++s_i) {
+        if (sc.kv_k[s_i].size() < slot_floats) sc.kv_k[s_i].resize(slot_floats);
+        if (sc.kv_v[s_i].size() < slot_floats) sc.kv_v[s_i].resize(slot_floats);
+    }
+
     std::vector<Beam> beams(1);
     beams[0].last_tok = impl_->bos_id;
-    beams[0].self_k.resize(impl_->L);
-    beams[0].self_v.resize(impl_->L);
+    beams[0].kv_slot = 0;
 
-    std::vector<float> x(D), xn(D), qkv(3 * D), attn_out(D), proj(D), ff1(2 * D), logits(impl_->V);
+    std::vector<float> x_b(kBeam * D), xn_b(kBeam * D), qkv_b(kBeam * 3 * D);
+    std::vector<float> attn_b(kBeam * D), proj_b(kBeam * D), ff1_b(kBeam * 2 * D);
+    std::vector<float> logits_b(static_cast<size_t>(kBeam) * impl_->V);
+    sc.sc.resize(max_tokens + 2);
+    sc.csc.resize(S);
 
     for (int step = 0; step < max_tokens; ++step) {
-        bool any_active = false;
-        for (const auto& bm : beams) if (!bm.done) { any_active = true; break; }
-        if (!any_active) break;
+        int active_idx[kBeam];
+        int B = 0;
+        std::vector<Beam> next_beams;
+        bool slot_taken[kSlots] = {};
+        for (int bi = 0; bi < static_cast<int>(beams.size()); ++bi) {
+            if (beams[bi].done) {
+                next_beams.push_back(beams[bi]);
+            } else {
+                active_idx[B++] = bi;
+            }
+        }
+        if (B == 0) break;
+
+        // Gather token + positional embeddings for all B active beams
+        const float* pe_step = pe1d.data() + static_cast<size_t>(step) * D;
+        for (int a = 0; a < B; ++a) {
+            const float* te = impl_->tok_emb.data() + static_cast<size_t>(beams[active_idx[a]].last_tok) * D;
+            float* xd = x_b.data() + static_cast<size_t>(a) * D;
+            for (int d = 0; d < D; ++d) xd[d] = te[d] + pe_step[d];
+        }
+
+        const int T = step + 1;
+        for (int l = 0; l < impl_->L; ++l) {
+            const auto& blk = impl_->dec[l];
+            blk.n1.apply(x_b.data(), B, D, xn_b.data());
+            blk.sqkv.matmul(xn_b.data(), B, qkv_b.data(), nth);
+
+            std::fill(attn_b.begin(), attn_b.begin() + static_cast<size_t>(B) * D, 0.f);
+            for (int a = 0; a < B; ++a) {
+                const int slot = beams[active_idx[a]].kv_slot;
+                const float* qkv = qkv_b.data() + static_cast<size_t>(a) * 3 * D;
+                float* aout = attn_b.data() + static_cast<size_t>(a) * D;
+                for (int h_i = 0; h_i < nH; ++h_i) {
+                    const int off = h_i * hd;
+                    const size_t base = (static_cast<size_t>(l) * nH + h_i) * head_stride;
+                    float* skp = sc.kv_k[slot].data() + base;
+                    float* svp = sc.kv_v[slot].data() + base;
+                    std::memcpy(skp + static_cast<size_t>(step) * hd, qkv + D + off, hd * sizeof(float));
+                    std::memcpy(svp + static_cast<size_t>(step) * hd, qkv + 2 * D + off, hd * sizeof(float));
+                    const float* qh = qkv + off;
+                    float* ah = aout + off;
+                    attend(qh, skp, svp, T, hd, inv_sqrt_hd, sc.sc.data(), ah);
+                }
+            }
+            blk.so.matmul(attn_b.data(), B, proj_b.data(), nth);
+            for (int i = 0; i < B * D; ++i) x_b[i] += proj_b[i];
+
+            blk.n2.apply(x_b.data(), B, D, xn_b.data());
+            blk.cq.matmul(xn_b.data(), B, qkv_b.data(), nth);  // reuse first B*D floats as Q
+            std::fill(attn_b.begin(), attn_b.begin() + static_cast<size_t>(B) * D, 0.f);
+            for (int h_i = 0; h_i < nH; ++h_i) {  // all beams on one head at a time: they share its keys and values
+                const Half* ckp = cross_k[l].data() + static_cast<size_t>(h_i) * S * hd;
+                const Half* cvp = cross_v[l].data() + static_cast<size_t>(h_i) * S * hd;
+                for (int a = 0; a < B; ++a) {
+                    const size_t at = static_cast<size_t>(a) * D + static_cast<size_t>(h_i) * hd;
+                    attend(qkv_b.data() + at, ckp, cvp, S, hd, inv_sqrt_hd, sc.csc.data(), attn_b.data() + at);
+                }
+            }
+            blk.co.matmul(attn_b.data(), B, proj_b.data(), nth);
+            for (int i = 0; i < B * D; ++i) x_b[i] += proj_b[i];
+
+            blk.n3.apply(x_b.data(), B, D, xn_b.data());
+            blk.f1.matmul(xn_b.data(), B, ff1_b.data(), nth);
+            for (int i = 0; i < B * 2 * D; ++i) if (ff1_b[i] < 0.f) ff1_b[i] = 0.f;
+            blk.f2.matmul(ff1_b.data(), B, proj_b.data(), nth);
+            for (int i = 0; i < B * D; ++i) x_b[i] += proj_b[i];
+        }
+
+        impl_->dec_norm.apply(x_b.data(), B, D, xn_b.data());
+        impl_->head.run(xn_b.data(), B, impl_->head_b.data(), logits_b.data());
 
         struct Cand { int bidx; int tok; float logp; float prob; };
         std::vector<Cand> cands;
-        std::vector<Beam> next_beams;
-
-        for (int bi = 0; bi < static_cast<int>(beams.size()); ++bi) {
-            auto& bm = beams[bi];
-            if (bm.done) { next_beams.push_back(bm); continue; }
-
-            for (int d = 0; d < D; ++d) {
-                x[d] = impl_->tok_emb[static_cast<size_t>(bm.last_tok) * D + d] +
-                       pe1d[static_cast<size_t>(step) * D + d];
-            }
-            for (int l = 0; l < impl_->L; ++l) {
-                const auto& blk = impl_->dec[l];
-                blk.n1.apply(x.data(), 1, D, xn.data());
-                blk.sqkv.matmul(xn.data(), 1, qkv.data());
-                bm.self_k[l].insert(bm.self_k[l].end(), qkv.begin() + D, qkv.begin() + 2 * D);
-                bm.self_v[l].insert(bm.self_v[l].end(), qkv.begin() + 2 * D, qkv.begin() + 3 * D);
-                const int T = step + 1;
-                std::fill(attn_out.begin(), attn_out.end(), 0.f);
-                std::vector<float> sc(T);
-                for (int h_i = 0; h_i < nH; ++h_i) {
-                    const int off = h_i * hd;
-                    float mx = -1e30f;
-                    for (int t = 0; t < T; ++t) {
-                        float dot = 0.f;
-                        const float* kt = bm.self_k[l].data() + static_cast<size_t>(t) * D + off;
-                        for (int k = 0; k < hd; ++k) dot += qkv[off + k] * kt[k];
-                        sc[t] = dot * inv_sqrt_hd;
-                        if (sc[t] > mx) mx = sc[t];
-                    }
-                    float sum_e = 0.f;
-                    for (int t = 0; t < T; ++t) { sc[t] = std::exp(sc[t] - mx); sum_e += sc[t]; }
-                    const float inv_s = 1.f / sum_e;
-                    for (int t = 0; t < T; ++t) {
-                        const float wt = sc[t] * inv_s;
-                        const float* vt = bm.self_v[l].data() + static_cast<size_t>(t) * D + off;
-                        for (int k = 0; k < hd; ++k) attn_out[off + k] += wt * vt[k];
-                    }
-                }
-                blk.so.matmul(attn_out.data(), 1, proj.data());
-                for (int d = 0; d < D; ++d) x[d] += proj[d];
-
-                blk.n2.apply(x.data(), 1, D, xn.data());
-                blk.cq.matmul(xn.data(), 1, qkv.data());
-                std::fill(attn_out.begin(), attn_out.end(), 0.f);
-                std::vector<float> csc(S);
-                const float* ckv_ptr = cross_kv[l].data();
-                for (int h_i = 0; h_i < nH; ++h_i) {
-                    const int off = h_i * hd;
-                    float mx = -1e30f;
-                    for (int s = 0; s < S; ++s) {
-                        float dot = 0.f;
-                        const float* ks = ckv_ptr + static_cast<size_t>(s) * 2 * D + off;
-                        for (int k = 0; k < hd; ++k) dot += qkv[off + k] * ks[k];
-                        csc[s] = dot * inv_sqrt_hd;
-                        if (csc[s] > mx) mx = csc[s];
-                    }
-                    float sum_e = 0.f;
-                    for (int s = 0; s < S; ++s) { csc[s] = std::exp(csc[s] - mx); sum_e += csc[s]; }
-                    const float inv_s = 1.f / sum_e;
-                    for (int s = 0; s < S; ++s) {
-                        const float wt = csc[s] * inv_s;
-                        const float* vs = ckv_ptr + static_cast<size_t>(s) * 2 * D + D + off;
-                        for (int k = 0; k < hd; ++k) attn_out[off + k] += wt * vs[k];
-                    }
-                }
-                blk.co.matmul(attn_out.data(), 1, proj.data());
-                for (int d = 0; d < D; ++d) x[d] += proj[d];
-
-                blk.n3.apply(x.data(), 1, D, xn.data());
-                blk.f1.matmul(xn.data(), 1, ff1.data());
-                for (float& v : ff1) if (v < 0.f) v = 0.f;
-                blk.f2.matmul(ff1.data(), 1, proj.data());
-                for (int d = 0; d < D; ++d) x[d] += proj[d];
-            }
-
-            impl_->dec_norm.apply(x.data(), 1, D, xn.data());
-            float mx = -1e30f;
-            for (int v = 0; v < impl_->V; ++v) {
-                const int8_t* wr = impl_->head_w.data() + static_cast<size_t>(v) * D;
-                float dot = 0.f;
-                for (int d = 0; d < D; ++d) dot += static_cast<float>(wr[d]) * xn[d];
-                logits[v] = dot * impl_->head_scale[v] + impl_->head_b[v];
-                if (logits[v] > mx) mx = logits[v];
-            }
+        cands.reserve(B * kBeam);
+        for (int a = 0; a < B; ++a) {
+            const int bi = active_idx[a];
+            const auto& bm = beams[bi];
+            const float* logits = logits_b.data() + static_cast<size_t>(a) * impl_->V;
+            float mx = logits[0];
+            for (int v = 1; v < impl_->V; ++v) if (logits[v] > mx) mx = logits[v];
             float sum_e = 0.f;
-            for (float lg : logits) sum_e += std::exp(lg - mx);
+            const float cut = mx - 16.f;
+            for (int v = 0; v < impl_->V; ++v) if (logits[v] >= cut) sum_e += std::exp(logits[v] - mx);
             const float log_z = mx + std::log(sum_e);
 
-            // Top-kBeam next tokens for this beam
             int top_i[kBeam] = {0, 0, 0};
             float top_v[kBeam] = {-1e30f, -1e30f, -1e30f};
             for (int v = 0; v < impl_->V; ++v) {
@@ -702,18 +854,65 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
             return sa > sb;
         });
 
+        // Select up to kBeam candidates first, then assign KV slots with zero-copy slot reuse.
+        std::vector<Cand> chosen;
+        chosen.reserve(kBeam);
+        int parent_refs[kBeam] = {};
         for (const auto& cd : cands) {
-            if (static_cast<int>(next_beams.size()) >= kBeam) break;
+            if (static_cast<int>(next_beams.size() + chosen.size()) >= kBeam) break;
+            // Far behind the best continuation: it never catches up, and carrying it costs as much as the best one.
+            if (!chosen.empty() && cd.logp < chosen.front().logp - kMargin) continue;
+            if (cd.tok != impl_->eos_id && cd.tok > 3 && cd.tok < static_cast<int>(impl_->vocab.size())) {
+                // Quick repetition loop check without copying KV cache
+                std::vector<int> tmp_ids = beams[cd.bidx].ids;
+                tmp_ids.push_back(cd.tok);
+                if (has_rep_loop(tmp_ids)) continue;
+            }
+            chosen.push_back(cd);
+            if (cd.tok != impl_->eos_id) ++parent_refs[cd.bidx];
+        }
+        bool parent_in_use[kSlots] = {};
+        for (int bi = 0; bi < static_cast<int>(beams.size()); ++bi)
+            if (parent_refs[bi] > 0) parent_in_use[beams[bi].kv_slot] = true;
+
+        auto alloc_slot = [&]() -> int {
+            for (int s_i = 0; s_i < kSlots; ++s_i) {
+                if (!slot_taken[s_i] && !parent_in_use[s_i]) {
+                    slot_taken[s_i] = true;
+                    return s_i;
+                }
+            }
+            return 0;
+        };
+
+        for (const auto& cd : chosen) {
             Beam nb = beams[cd.bidx];
             nb.logp = cd.logp;
             if (cd.tok == impl_->eos_id) {
                 nb.done = true;
+                nb.kv_slot = 0;
             } else {
                 nb.last_tok = cd.tok;
                 if (cd.tok > 3 && cd.tok < static_cast<int>(impl_->vocab.size())) {
                     nb.ids.push_back(cd.tok);
                     nb.prob_sum += cd.prob;
-                    if (has_rep_loop(nb.ids)) continue;  // prune looping beam!
+                }
+                const int pslot = beams[cd.bidx].kv_slot;
+                if (--parent_refs[cd.bidx] == 0) {
+                    // Last child of this parent: steal parent's KV slot with ZERO bytes copied!
+                    nb.kv_slot = pslot;
+                    slot_taken[pslot] = true;
+                    parent_in_use[pslot] = false;
+                } else {
+                    const int nslot = alloc_slot();
+                    nb.kv_slot = nslot;
+                    const size_t copy_bytes = static_cast<size_t>(T) * hd * sizeof(float);
+                    const size_t n_heads_tot = static_cast<size_t>(impl_->L) * nH;
+                    for (size_t lh = 0; lh < n_heads_tot; ++lh) {
+                        const size_t base = lh * head_stride;
+                        std::memcpy(sc.kv_k[nslot].data() + base, sc.kv_k[pslot].data() + base, copy_bytes);
+                        std::memcpy(sc.kv_v[nslot].data() + base, sc.kv_v[pslot].data() + base, copy_bytes);
+                    }
                 }
             }
             next_beams.push_back(std::move(nb));
@@ -736,6 +935,23 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
     res.tokens = static_cast<int>(out_toks.size());
     res.avg_conf = res.tokens > 0 ? best.prob_sum / static_cast<float>(res.tokens) : 0.f;
     res.latex = detokenize_latex(out_toks);
+    // The decoder sometimes spells a command as a line break plus letters ("\\\\sqrt{a}"). Outside arrays a line
+    // break is meaningless, so restore the command, or drop the backslashes when no such command exists.
+    if (res.latex.find("\\begin") == std::string::npos) {
+        std::string fixed;
+        for (size_t i = 0; i < res.latex.size();) {
+            if (res.latex.compare(i, 2, "\\\\") != 0) { fixed.push_back(res.latex[i++]); continue; }
+            size_t j = i + 2;
+            while (j < res.latex.size() && std::isalpha(static_cast<unsigned char>(res.latex[j]))) ++j;
+            std::string name = "\\" + res.latex.substr(i + 2, j - i - 2);
+            const auto& voc = impl_->vocab;
+            if (std::find(voc.begin(), voc.end(), name) == voc.end())
+                for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (name.size() > 2 && std::find(voc.begin(), voc.end(), name) != voc.end()) { fixed += name; i = j; }
+            else i += 2;
+        }
+        res.latex = std::move(fixed);
+    }
     // Sanitize invalid LaTeX backslash noise on degraded scans (e.g. "\x" -> " x", "\+" -> "+", "\2" -> "2", "\\tan" -> "\tan")
     {
         std::string clean;
@@ -766,6 +982,59 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
         res.latex = std::move(clean);
     }
     return res;
+}
+
+std::string wrap_inline_equations(const std::string& text) {
+    if (text.find('=') == std::string::npos || text.find('$') != std::string::npos) return text;
+    static const char* kWords[] = {"a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "do", "for", "had", "has", "he", "her", "him", "his",
+                                   "if", "in", "is", "it", "its", "let", "may", "no", "nor", "not", "now", "of", "on", "or", "our", "out", "per", "put",
+                                   "say", "she", "so", "the", "to", "two", "up", "us", "was", "we", "who", "yet", "you", "all", "any", "how", "one", "see"};
+    std::vector<std::string> tok;
+    for (size_t i = 0; i < text.size();) {
+        size_t j = text.find(' ', i);
+        if (j == std::string::npos) j = text.size();
+        if (j > i) tok.push_back(text.substr(i, j - i));
+        i = j + 1;
+    }
+    auto operand = [&](std::string t) {
+        while (!t.empty() && std::strchr(".,;:", t.back())) t.pop_back();
+        if (t.empty() || t.size() > 24) return false;
+        std::string low;
+        int run = 0, best = 0, other = 0;
+        for (unsigned char c : t) {
+            if (c >= 0x80 || std::strchr("%&#$_{}\\\"", c)) return false;
+            if (std::isalpha(c)) { best = std::max(best, ++run); low += static_cast<char>(std::tolower(c)); }
+            else { run = 0; ++other; }
+        }
+        if (best > 3) return false;
+        if (other == 0) for (const char* w : kWords) if (low == w && !(low.size() == 1)) return false;
+        return true;
+    };
+    std::vector<bool> used(tok.size(), false);
+    std::string out;
+    for (size_t i = 0; i < tok.size(); ++i) {
+        if (used[i]) continue;
+        size_t eq = i;
+        // Longest run of operands starting here that contains an equals sign.
+        size_t j = i;
+        bool has_eq = false;
+        while (j < tok.size() && operand(tok[j])) {
+            has_eq = has_eq || tok[j].find('=') != std::string::npos;
+            ++j;
+            if (std::strchr(",;:.", tok[j - 1].back()) && tok[j - 1].size() > 1) break;
+        }
+        (void)eq;
+        std::string run;
+        for (size_t k = i; k < j; ++k) run += (k > i ? " " : "") + tok[k];
+        std::string tail;
+        while (!run.empty() && std::strchr(".,;:", run.back())) { tail.insert(tail.begin(), run.back()); run.pop_back(); }
+        const size_t p = run.find('=');
+        const bool ok = has_eq && p != std::string::npos && run.find_first_not_of(" =", 0) < p && run.find_last_not_of(" =") > p;
+        if (!out.empty()) out += ' ';
+        if (ok) { out += "$" + run + "$" + tail; i = j - 1; }
+        else out += tok[i];
+    }
+    return out;
 }
 
 bool is_likely_math_line(const std::string& ocr_text, int box_w, int box_h, float median_line_h) {

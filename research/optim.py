@@ -1,7 +1,5 @@
-import sys, torch
-sys.path.insert(0, "/home/stark/Projects/bayesbinn2.0")
-from bayesbinn2.optim import BayesBiNN2
-from bayesbinn2.ivon import IVONSign
+import os, sys, torch
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 
 def orth(g):
@@ -43,11 +41,21 @@ class Latent(torch.optim.Optimizer):
 def make(model, kind, lr, lrL):
     """Returns (list of optimizers, sample hook, w type is set by caller). lr: real params, lrL: latent."""
     if kind == "bayes":
+        from bitorch_backend import BayesBiNN2
         o = BayesBiNN2.from_model(model, lr=lr, lr_binary=lrL * 8, lam_max=8.0); return [o], None
     if kind == "ivon":
         # vadam, small uniform noise: the best setting in runs_overnight/ivon_sweep
+        sys.path.insert(0, os.path.expanduser("~/Projects/bayesbinn2.0"))
+        from bayesbinn2.ivon import IVONSign
         o = IVONSign.from_model(model, lr=lr, lr_latent=lrL, estimator="vadam", hess_init=1e-8, latent_weight_decay=1e-6, ess=1e11)
         return [o], o
+    if kind == "bitorch_bop":
+        from bitorch_backend import Bop as BiTorchBop
+        lat = [p for p in model.parameters() if getattr(p, "_ste", False)]
+        ids = set(map(id, lat)); real = [p for p in model.parameters() if id(p) not in ids]
+        opts = [torch.optim.AdamW([dict(params=[p for p in real if p.dim() > 1], weight_decay=1e-2), dict(params=[p for p in real if p.dim() <= 1], weight_decay=0)], lr=lr)]
+        if lat: opts.append(BiTorchBop(lat, gamma=min(lrL * 0.1, 0.1), threshold=1e-4))
+        return opts, None
     lat = [p for p in model.parameters() if getattr(p, "_ste", False)]
     ids = set(map(id, lat)); real = [p for p in model.parameters() if id(p) not in ids]
     opts = [torch.optim.AdamW([dict(params=[p for p in real if p.dim() > 1], weight_decay=1e-2), dict(params=[p for p in real if p.dim() <= 1], weight_decay=0)], lr=lr)]

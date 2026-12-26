@@ -249,23 +249,7 @@ def run_grpo(args, net, ref_net, trains, vals, H, vocab, dev):
         x, w, _, _ = make_batch(ids, px, off, to, tk, H, dev, w_max=W_MAX, aug=False, old_scan_p=osp)
         B, G, D = len(ids), args.G, net.D
 
-        with torch.no_grad():
-            mem_r, mpad_r = net.encode(x, w)
-            mem_bg = mem_r.unsqueeze(1).expand(B, G, -1, -1).reshape(B * G, mem_r.shape[1], D)
-            mpad_bg = mpad_r.unsqueeze(1).expand(B, G, -1).reshape(B * G, -1) if mpad_r is not None else None
-            seq = torch.full((B * G, 1), BOS, dtype=torch.long, device=dev)
-            done = torch.zeros(B * G, dtype=torch.bool, device=dev)
-            is_greedy = (torch.arange(B * G, device=dev) % G == 0)
-            for _ in range(max_len):
-                lg = net.decode(seq, mem_bg, mpad_bg)[:, -1, :]
-                g_nxt = lg.argmax(dim=-1)
-                s_nxt = torch.multinomial(F.softmax(lg / temp, dim=-1), 1).squeeze(-1)
-                nxt = torch.where(is_greedy, g_nxt, s_nxt)
-                nxt = torch.where(done, torch.full_like(nxt, EOS), nxt)
-                seq = torch.cat([seq, nxt[:, None]], dim=1)
-                done = done | (nxt == EOS)
-                if done.all():
-                    break
+        seq = net.rollout_sample(x, w, G=G, bos_id=BOS, eos_id=EOS, max_len=max_len, temp=temp)
 
         seq_np = seq[:, 1:].cpu().numpy()
         rewards = np.zeros((B, G), dtype=np.float32)

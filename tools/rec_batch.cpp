@@ -42,7 +42,7 @@ int main(int argc, char** argv) {
         if (!in.read(reinterpret_cast<char*>(buf.data()), buf.size())) break;
 
         auto t0 = std::chrono::steady_clock::now();
-        RecResult r = rec.recognize(buf.data(), static_cast<int>(w), static_cast<int>(h));
+        RecResult r = rec.recognize_twice(buf.data(), static_cast<int>(w), static_cast<int>(h));
         auto t1 = std::chrono::steady_clock::now();
         double ms = std::chrono::duration<double, std::milli>(t1 - t0).count();
         total_ms += ms;

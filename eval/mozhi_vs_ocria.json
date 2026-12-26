@@ -1,0 +1,86 @@
+{
+ "hindi": {
+  "binn": {
+   "ca": 96.39139486467731,
+   "exact_lines": 42.10526315789474,
+   "missed_lines": 0.0,
+   "lines": 38
+  },
+  "ocria": {
+   "ca": 87.8556557945871,
+   "exact_lines": 5.2631578947368425,
+   "missed_lines": 0.0,
+   "lines": 38
+  }
+ },
+ "bengali": {
+  "binn": {
+   "ca": 97.86856127886323,
+   "exact_lines": 50.0,
+   "missed_lines": 0.0,
+   "lines": 42
+  },
+  "ocria": {
+   "ca": 88.92835997631735,
+   "exact_lines": 4.761904761904762,
+   "missed_lines": 0.0,
+   "lines": 42
+  }
+ },
+ "tamil": {
+  "binn": {
+   "ca": 96.50711513583441,
+   "exact_lines": 56.12244897959184,
+   "missed_lines": 0.0,
+   "lines": 98
+  },
+  "ocria": {
+   "ca": 96.76584734799482,
+   "exact_lines": 42.857142857142854,
+   "missed_lines": 0.0,
+   "lines": 98
+  }
+ },
+ "kannada": {
+  "binn": {
+   "ca": 93.44262295081968,
+   "exact_lines": 21.91780821917808,
+   "missed_lines": 0.0,
+   "lines": 73
+  },
+  "ocria": {
+   "ca": 65.10538641686183,
+   "exact_lines": 1.36986301369863,
+   "missed_lines": 0.0,
+   "lines": 73
+  }
+ },
+ "telugu": {
+  "binn": {
+   "ca": 94.84230055658627,
+   "exact_lines": 15.151515151515152,
+   "missed_lines": 0.0,
+   "lines": 66
+  },
+  "ocria": {
+   "ca": 78.77551020408163,
+   "exact_lines": 0.0,
+   "missed_lines": 0.0,
+   "lines": 66
+  }
+ },
+ "malayalam": {
+  "binn": {
+   "ca": 90.69767441860466,
+   "exact_lines": 22.857142857142858,
+   "missed_lines": 0.0,
+   "lines": 105
+  },
+  "ocria": {
+   "ca": 84.50513791238508,
+   "exact_lines": 5.714285714285714,
+   "missed_lines": 0.0,
+   "lines": 105
+  }
+ }
+}

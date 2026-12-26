@@ -1,8 +1,19 @@
-import math, sys
+import math, os
 import torch, torch.nn as nn, torch.nn.functional as F
-sys.path.insert(0, "/home/stark/Projects/bayesbinn2.0")
-from bayesbinn2.layers import BayesBinaryConv2d, BayesBinaryLinear
-from bayesbinn2.ste import STEBinaryConv2d, STEBinaryLinear
+
+# BINN_BACKEND: "bitorch", "torch", or unset (BiTorch when it is installed).
+BACKEND = os.environ.get("BINN_BACKEND", "")
+if BACKEND != "torch":
+    try:
+        from bitorch_backend import BayesBinaryConv2d, BayesBinaryLinear, STEBinaryConv2d, STEBinaryLinear, sign_ste
+        BACKEND = "bitorch"
+    except ImportError:
+        if BACKEND == "bitorch":
+            raise
+        BACKEND = "torch"
+if BACKEND == "torch":
+    from ste_layers import STEBinaryConv2d, STEBinaryLinear, sign_ste
+    BayesBinaryConv2d = BayesBinaryLinear = None  # Bayesian layers need BiTorch
 
 
 class BinAct(nn.Module):
@@ -11,8 +22,7 @@ class BinAct(nn.Module):
         super().__init__(); s.shift, s.nchw = nn.Parameter(torch.zeros(dim)), nchw
     def forward(self, x):
         x = x - (self.shift.view(-1, 1, 1) if self.nchw else self.shift)
-        c = x.clamp(-1, 1); soft = torch.where(c >= 0, 2 * c - c * c, 2 * c + c * c)
-        return soft + (torch.where(x >= 0, 1.0, -1.0) - soft).detach()
+        return sign_ste(x, "approx_sign")
 
 
 def fq8(w):
@@ -38,8 +48,22 @@ class Cfg:
         s.w, s.mixer, s.C2, s.C3, s.D, s.L, s.k, s.abits = "ste", "conv", 48, 96, 160, 4, 5, 8
         s.heads, s.K = 4, 4
         for a, b in k.items(): assert hasattr(s, a), a; setattr(s, a, b)
-    def conv(s, i, o, k, stride=1, pad=0, dil=1): return CONV[s.w](i, o, k, stride=stride, padding=pad, dilation=dil, bias=False)
-    def lin(s, i, o): return LIN[s.w](i, o, bias=False)
+    def conv(s, i, o, k, stride=1, pad=0, dil=1):
+        kw = dict(stride=stride, padding=pad, dilation=dil, bias=False)
+        if s.w == "ste":
+            kw["binary_activations"] = (s.abits == 1)
+            kw["pre_binarized"] = (s.abits == 1)
+        elif s.w == "bayes":
+            kw["binary_activations"] = (s.abits == 1)
+        return CONV[s.w](i, o, k, **kw)
+    def lin(s, i, o, a8=False):
+        kw = dict(bias=False)
+        if s.w == "ste":
+            kw["binary_activations"] = (s.abits == 1 and not a8)
+            kw["pre_binarized"] = (s.abits == 1 and not a8)
+        elif s.w == "bayes":
+            kw["binary_activations"] = (s.abits == 1 and not a8)
+        return LIN[s.w](i, o, **kw)
     def act(s, dim, nchw=False): return BinAct(dim, nchw) if s.abits == 1 else nn.Identity()
     def pad(s, h, w):
         """W1A1 has no zero, so binary activations are padded with -1. Returns (pad module, conv padding)."""
@@ -100,16 +124,18 @@ class Attn(nn.Module):
     def forward(s, x, m, lang):
         B, T, D = x.shape; mk = m.transpose(1, 2)[:, None]  # B,1,1,T
         q, k, v = s.qkv(s.ai(s.n1(x))).view(B, T, 3, s.h, D // s.h).permute(2, 0, 3, 1, 4)
-        if s.kind == "attn":
-            a = (rope(q) @ rope(k).transpose(-1, -2)) / math.sqrt(D // s.h)
-            y = a.masked_fill(mk == 0, -1e4).softmax(-1) @ v
-        elif s.kind == "linattn":
-            q, k = F.elu(q) + 1, (F.elu(k) + 1) * mk.transpose(-1, -2)
-            z = 1 / (q @ k.sum(-2, keepdim=True).transpose(-1, -2) + 1e-4); y = (q @ (k.transpose(-1, -2) @ v)) * z
-        else:
-            t = torch.arange(T, device=x.device); dd = (t[:, None] - t).float(); g = s.gam.to(x.device).view(-1, 1, 1)
-            dec = torch.cat([torch.where(dd >= 0, g ** dd.clamp_min(0), 0.), torch.where(dd <= 0, g ** (-dd).clamp_min(0), 0.)])
-            y = ((rope(q) @ rope(k).transpose(-1, -2)) / math.sqrt(D // s.h) * dec * mk) @ v
+        with torch.autocast(x.device.type, enabled=False):  # products of queries and keys overflow half precision
+            q, k, v, mk = q.float(), k.float(), v.float(), mk.float()
+            if s.kind == "attn":
+                a = (rope(q) @ rope(k).transpose(-1, -2)) / math.sqrt(D // s.h)
+                y = a.masked_fill(mk == 0, -1e4).softmax(-1) @ v
+            elif s.kind == "linattn":
+                q, k = F.elu(q) + 1, (F.elu(k) + 1) * mk.transpose(-1, -2)
+                z = 1 / (q @ k.sum(-2, keepdim=True).transpose(-1, -2) + 1e-4); y = (q @ (k.transpose(-1, -2) @ v)) * z
+            else:
+                t = torch.arange(T, device=x.device); dd = (t[:, None] - t).float(); g = s.gam.to(x.device).view(-1, 1, 1)
+                dec = torch.cat([torch.where(dd >= 0, g ** dd.clamp_min(0), 0.), torch.where(dd <= 0, g ** (-dd).clamp_min(0), 0.)])
+                y = ((rope(q) @ rope(k).transpose(-1, -2)) / math.sqrt(D // s.h) * dec * mk) @ v
         x = x + s.o(s.ao(s.n3(y.transpose(1, 2).reshape(B, T, D))))
         return (x + s.f2(s.ag(s.n4(s.f1(s.af(s.n2(x))))))) * m
 
@@ -119,7 +145,7 @@ class BDH(nn.Module):
     Made bidirectional by summing over all frames. One module is reused for every layer (shared weights)."""
     def __init__(s, c):
         super().__init__(); D, N = c.D, 4 * c.D
-        s.e, s.ev, s.d = c.lin(D, N), c.lin(D, N), c.lin(N, D)
+        s.e, s.ev, s.d = c.lin(D, N), c.lin(D, N), c.lin(N, D, a8=True)
         s.n1, s.n2, s.n3 = nn.LayerNorm(D), nn.LayerNorm(D), nn.LayerNorm(D)
         s.a1 = c.abits == 1; s.al, s.ae, s.av = c.act(D), c.act(D), c.act(D); s.pm, pd = c.pad(0, 1)
         s.d.a8 = True  # its input is sparse and non-negative, so it stays 8-bit
@@ -152,7 +178,7 @@ class Rec(nn.Module):
 
 
 SLOW = 2.4  # measured on the i7-8550U (docs/M1.md): INT8 and W1A8 time per MAC, relative to W1A1
-BIN = (STEBinaryConv2d, STEBinaryLinear, BayesBinaryConv2d, BayesBinaryLinear)
+BIN = tuple(t for t in (STEBinaryConv2d, STEBinaryLinear, BayesBinaryConv2d, BayesBinaryLinear) if t)
 
 
 def cost(c, n_cls, n_lang, W=256):

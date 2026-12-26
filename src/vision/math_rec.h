@@ -26,7 +26,8 @@ public:
 
     // Recognize a grayscale crop (0=black, 255=white, row-major w*h) into a LaTeX string.
     // Automatically trims borders and resizes to H=64, W<=384 matching training preprocessing.
-    MathResult recognize(const uint8_t* gray, int w, int h, int max_tokens = 140) const;
+    // `threads`: 0 = auto (up to 4 cores for standalone calls), 1 = single-threaded (for outer thread pools).
+    MathResult recognize(const uint8_t* gray, int w, int h, int max_tokens = 140, int threads = 0) const;
 
     int vocab_size() const;
     int hidden_dim() const;
@@ -38,6 +39,9 @@ private:
 
 // Heuristic detector: returns true if a cropped line/block looks like a display/inline math
 // formula (tall aspect or high fraction of math symbols/operators/isolated variables).
+// Marks simple equations inside recognized prose ("Put CD = h, AB = 2c") with $...$.
+std::string wrap_inline_equations(const std::string& text);
+
 bool is_likely_math_line(const std::string& ocr_text, int box_w, int box_h, float median_line_h);
 
 }  // namespace binnocr

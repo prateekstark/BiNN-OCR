@@ -33,7 +33,8 @@ public:
     int num_channels() const;
 
     // Run 1-bit BiPageUNet-Multi forward pass once -> returns all semantic masks (H/2 x W/2).
-    PageMasks predict_masks(const GrayImage& img) const;
+    // `threads <= 0` uses available CPU cores (capped at 8).
+    PageMasks predict_masks(const GrayImage& img, int threads = 0) const;
 
     // Extract full-res bounding boxes of connected components in channel `ch` (e.g. ch=6 for display_math).
     std::vector<LineBox> extract_channel_boxes(const PageMasks& pm, int ch, int img_w, int img_h,
@@ -42,7 +43,7 @@ public:
 
     // Detect text line boxes (with neural heading/header/math/table classification) directly on a grayscale page image.
     std::vector<LineBox> detect(const GrayImage& img, int page_idx = 0,
-                                const std::string& page_id = "p0") const;
+                                const std::string& page_id = "p0", int threads = 0) const;
 
 private:
     struct Impl;

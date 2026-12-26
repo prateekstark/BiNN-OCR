@@ -215,7 +215,9 @@ def parse_with_binnocr(pdf_bytes: bytes, filename: str, model: str) -> tuple[str
 
 def parse_with_ocria(pdf_path: str, out_path: str) -> tuple[str, float]:
     t0 = time.perf_counter()
-    subprocess.run([LIT_BIN, "parse", pdf_path, "--max-pages", "1", "-o", out_path],
+    # --format markdown: LiteParse's default "text" format is a spatial layout dump
+    # (columns interleaved line by line, no tables), not the markdown OCRia is benchmarked with.
+    subprocess.run([LIT_BIN, "parse", pdf_path, "--max-pages", "1", "--format", "markdown", "-q", "-o", out_path],
                    capture_output=True, text=True, check=True, timeout=120)
     ms = (time.perf_counter() - t0) * 1000.0
     return open(out_path, errors="replace").read(), ms
