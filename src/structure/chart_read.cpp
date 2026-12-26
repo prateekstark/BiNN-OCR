@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <tuple>
 
 namespace binnocr {
 namespace {
@@ -822,6 +823,12 @@ std::vector<ChartLine> joined(const std::vector<ChartLine>& in) {
     }
     std::erase_if(out, [](ChartLine& l) {
         if (l.p.front().first > l.p.back().first) std::reverse(l.p.begin(), l.p.end());
+        const auto pale = [](uint32_t c) { return ((c >> 16) & 255) > 244 && ((c >> 8) & 255) > 244 && (c & 255) > 244; };
+        if (pale(l.rgb)) return true;
+        // Two or three sides of a frame.
+        bool frame = l.p.size() <= 5;
+        for (size_t k = 1; k < l.p.size() && frame; ++k) frame = std::abs(l.p[k].first - l.p[k - 1].first) < 0.1f || std::abs(l.p[k].second - l.p[k - 1].second) < 0.1f;
+        if (frame) return true;
         float lo = 1e9f, hi = -1e9f;
         size_t backwards = 0;
         for (size_t k = 0; k < l.p.size(); ++k) {
@@ -933,6 +940,8 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
         if (b.y1 - b.y0 < 0.8f && name_of(l, b, unused).empty()) continue;
         if (a.ok && b.y0 > a.y0 - 1.2 * tick && b.y1 < a.y1 + 1.2 * tick) items.push_back({&l, a, b});
     }
+    std::map<uint32_t, std::string> legend;  // panels far from the legend share the names of the others
+    std::vector<std::tuple<size_t, size_t, uint32_t>> nameless;  // chart, column, colour
     std::vector<char> done(items.size(), 0);
     for (size_t i = 0; i < items.size(); ++i) {
         if (done[i]) continue;
@@ -1035,6 +1044,7 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
         size_t filled = 0;
         for (const Item* q : g) {
             const std::string s = name_of(*q->l, {u.x0, ax.y0, u.x1, ax.y1}, out.used);
+            if (s.empty()) nameless.emplace_back(bars.size(), out.rows[0].size(), q->l->rgb); else legend.emplace(q->l->rgb, s);
             out.rows[0].push_back(s.empty() ? (g.size() == 1 ? "Value" : "Series " + std::to_string(out.rows[0].size())) : s);
             for (size_t k = 0; k < cat.size(); ++k) {
                 const float y = height_at(*q->l, cat[k].second, slot);
@@ -1042,12 +1052,17 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
                 filled += y < 1e8f;
             }
         }
-        if (filled * 2 < g.size() * cat.size()) continue;
+        if (filled * 2 < g.size() * cat.size()) {
+            std::erase_if(nameless, [&](const auto& q) { return std::get<0>(q) == bars.size(); });
+            continue;
+        }
         out.used.insert(out.used.end(), ax.words.begin(), ax.words.end());
         out.x0 = u.x0, out.x1 = u.x1, out.y0 = std::min(u.y0, ax.y0), out.y1 = std::max(u.y1, ax.y1);
         for (int w : out.used) { const auto& b = words_[static_cast<size_t>(w)]; out.x0 = std::min(out.x0, b.x0), out.y0 = std::min(out.y0, b.y0), out.x1 = std::max(out.x1, b.x1), out.y1 = std::max(out.y1, b.y1); }
         bars.push_back(std::move(out));
     }
+    for (const auto& [c, k, rgb] : nameless)
+        if (const auto it = legend.find(rgb); it != legend.end() && std::find(bars[c].rows[0].begin(), bars[c].rows[0].end(), it->second) == bars[c].rows[0].end()) bars[c].rows[0][k] = it->second;
 }
 
 }  // namespace
