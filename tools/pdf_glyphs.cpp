@@ -15,6 +15,7 @@
 //   B <x0> <y0> <x1> <y1> <rrggbb> <k>  the same with its colour, for filled shapes of any size: bars and legends of charts
 //   L <rrggbb> <width> <x,y;x,y;...>  stroked line; curves are sampled
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +24,8 @@
 #include <set>
 #include <string>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 #include <poppler/GfxFont.h>
 #include <poppler/GfxState.h>
@@ -157,7 +160,7 @@ private:
         if (s.isClosed() && s.getNumPoints() <= 5) return;  // frames
         GfxRGB c;
         st->getStrokeRGB(&c);
-        std::printf("L\t%02x%02x%02x\t%.2f\t", colToByte(c.r), colToByte(c.g), colToByte(c.b), lw);
+        std::vector<std::pair<double, double>> p;
         double px = 0, py = 0;
         for (int k = 0; k < s.getNumPoints(); ++k) {
             double x, y;
@@ -168,15 +171,33 @@ private:
                 st->transform(s.getX(k + 2), s.getY(k + 2), &x3, &y3);
                 for (int q = 1; q <= 4; ++q) {
                     const double u = q / 4.0, v = 1 - u;
-                    std::printf(";%.2f,%.2f", v * v * v * px + 3 * v * v * u * x + 3 * v * u * u * x2 + u * u * u * x3, v * v * v * py + 3 * v * v * u * y + 3 * v * u * u * y2 + u * u * u * y3);
+                    p.emplace_back(v * v * v * px + 3 * v * v * u * x + 3 * v * u * u * x2 + u * u * u * x3, v * v * v * py + 3 * v * v * u * y + 3 * v * u * u * y2 + u * u * u * y3);
                 }
                 k += 2;
                 px = x3; py = y3;
                 continue;
             }
-            std::printf(k ? ";%.2f,%.2f" : "%.2f,%.2f", x, y);
+            p.emplace_back(x, y);
             px = x; py = y;
         }
+        // A chart that shows a part of its data hides the rest behind a clipping box: cut the line at its sides.
+        double x0 = -1e9, y0 = -1e9, x1 = 1e9, y1 = 1e9;
+        clip(st, x0, y0, x1, y1);
+        if (std::any_of(p.begin(), p.end(), [&](const auto& q) { return q.first < x0 - 1 || q.first > x1 + 1; })) {
+            std::vector<std::pair<double, double>> in;
+            for (size_t k = 0; k < p.size(); ++k) {
+                if (k)
+                    for (const double side : p[k].first > p[k - 1].first ? std::array<double, 2>{x0, x1} : std::array<double, 2>{x1, x0}) {
+                        const double a = p[k - 1].first, b = p[k].first;
+                        if ((a - side) * (b - side) < 0) in.emplace_back(side, p[k - 1].second + (p[k].second - p[k - 1].second) * (side - a) / (b - a));
+                    }
+                if (p[k].first >= x0 && p[k].first <= x1) in.push_back(p[k]);
+            }
+            p = std::move(in);
+        }
+        if (p.empty()) return;
+        std::printf("L\t%02x%02x%02x\t%.2f\t", colToByte(c.r), colToByte(c.g), colToByte(c.b), lw);
+        for (size_t k = 0; k < p.size(); ++k) std::printf(k ? ";%.2f,%.2f" : "%.2f,%.2f", p[k].first, p[k].second);
         std::printf("\n");
     }
 

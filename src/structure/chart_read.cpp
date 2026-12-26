@@ -263,6 +263,7 @@ private:
 
     // Numbers in a line beside the plot whose positions and values fit one scale.
     Axis axis(float left, float right, float lo, float hi, float slack = 0.f, int only = 0, bool log = false) {
+        const bool cover = slack > 150.f;
         Axis best;
         const float reach = flat_ ? 60.f : 130.f;
         std::vector<int> in;
@@ -291,6 +292,16 @@ private:
                 if (log && !a.ok) a = fit_log(g);
                 if (a.ok) {
                     const float d = std::min(std::abs(a.x - left), std::abs(a.x - right)), bd = std::min(std::abs(best.x - left), std::abs(best.x - right));
+                    if (cover) {
+                        // Panels above each other have their numbers in one column: the run beside this line is the one that counts.
+                        const auto beside = [&](const Axis& q) { const float t = (q.y1 - q.y0) / static_cast<float>(std::max<size_t>(1, q.words.size() - 1)); return q.y0 - 1.2f * t < lo && q.y1 + 1.2f * t > hi; };
+                        std::vector<int> rest = g;
+                        for (int more = 0; more < 12 && a.ok && !beside(a); ++more) {
+                            std::erase_if(rest, [&](int w) { return std::find(a.words.begin(), a.words.end(), w) != a.words.end(); });
+                            a = rest.size() >= 3 ? fit(rest) : Axis{};
+                        }
+                        if (!a.ok) continue;
+                    }
                     if (!best.ok || a.words.size() > best.words.size() + 1 || (a.words.size() + 1 >= best.words.size() && d < bd)) best = a;
                 }
             }
@@ -1111,6 +1122,14 @@ std::vector<ReadChart> read_charts(const std::vector<ChartFill>& all, const std:
             fills.push_back(u);
             i = j;
         }
+    for (const auto& l : lines) {  // bars drawn as thick strokes
+        if (l.p.size() != 2 || l.width < 3.f || l.width > 60.f) continue;
+        const auto [xa, ya] = l.p[0];
+        const auto [xb, yb] = l.p[1];
+        const float h = 0.5f * l.width;
+        if (std::abs(xa - xb) < 0.05f && std::abs(ya - yb) > 1.f) fills.push_back({xa - h, std::min(ya, yb), xa + h, std::max(ya, yb), l.rgb, true});
+        else if (std::abs(ya - yb) < 0.05f && std::abs(xa - xb) > 1.f) fills.push_back({std::min(xa, xb), ya - h, std::max(xa, xb), ya + h, l.rgb, true});
+    }
     if (fills.size() > 20000 || lines.size() > 20000 || words.size() > 6000 || words.size() < 6) return {};
     Reader upright(fills, lines, words, false, slanted);
     auto out = upright.run(page_h);
