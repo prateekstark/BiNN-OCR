@@ -159,6 +159,7 @@ public:
 
     // Lines over a common scale: new charts, or further series of the bar charts in `bars`.
     void pies(const std::vector<ChartArea>& areas, std::vector<ReadChart>& out);
+    void multiples(std::vector<ReadChart>& out);
     void lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bars);
 
 private:
@@ -1006,6 +1007,176 @@ float height_at(const ChartLine& l, float x, float slot) {
     return best < 0.45f * slot ? y : 1e9f;
 }
 
+// Several flat bar charts side by side that share the names of their rows, each below its own heading, with the values printed:
+// a table with a column for every chart, or for every chart and colour.
+void Reader::multiples(std::vector<ReadChart>& out) {
+    std::vector<const Fill*> bars;
+    for (const auto& f : fills_) {
+        const float w = f.b.x1 - f.b.x0, h = f.b.y1 - f.b.y0;
+        if (!f.box || h < 4 || h > 40 || w < 1.2f || w > 300 || (((f.rgb >> 16) & 255) > 244 && ((f.rgb >> 8) & 255) > 244 && (f.rgb & 255) > 244)) continue;
+        if (std::none_of(bars.begin(), bars.end(), [&](const Fill* o) { return std::abs(o->b.x0 - f.b.x0) < 0.4f && std::abs(o->b.y0 - f.b.y0) < 0.4f && std::abs(o->b.y1 - f.b.y1) < 0.4f; })) bars.push_back(&f);
+    }
+    if (bars.size() < 8 || bars.size() > 1500) return;
+    // Pieces of text on one line.
+    struct Piece { std::vector<int> w; Box b; };
+    std::vector<int> order(box_.size());
+    for (size_t k = 0; k < order.size(); ++k) order[k] = static_cast<int>(k);
+    std::sort(order.begin(), order.end(), [&](int a, int b) { return box_[static_cast<size_t>(a)].x0 < box_[static_cast<size_t>(b)].x0; });
+    std::vector<Piece> text;
+    for (int w : order) {
+        const Box& b = box_[static_cast<size_t>(w)];
+        const float h = b.y1 - b.y0;
+        Piece* to = nullptr;
+        for (auto& q : text) if (std::abs(q.b.cy() - b.cy()) < 0.3f * h && b.x0 - q.b.x1 < 0.6f * h && b.x0 > q.b.x1 - 0.3f * h) to = &q;
+        if (to) to->w.push_back(w), to->b = {to->b.x0, std::min(to->b.y0, b.y0), b.x1, std::max(to->b.y1, b.y1)};
+        else text.push_back({{w}, b});
+    }
+    std::vector<char> gone(bars.size(), 0);
+    for (size_t first = 0; first < bars.size(); ++first) {
+        if (gone[first]) continue;
+        const float t = bars[first]->b.y1 - bars[first]->b.y0;
+        std::vector<const Fill*> same;
+        for (size_t k = first; k < bars.size(); ++k) if (!gone[k] && std::abs(bars[k]->b.y1 - bars[k]->b.y0 - t) < 0.06f * t + 0.1f) same.push_back(bars[k]), gone[k] = 1;
+        if (same.size() < 8) continue;
+        std::sort(same.begin(), same.end(), [](const Fill* a, const Fill* b) { return a->b.cy() < b->b.cy(); });
+        std::vector<float> ys;
+        for (const Fill* f : same) if (ys.empty() || f->b.cy() - ys.back() > 0.3f * t) ys.push_back(f->b.cy());
+        if (ys.size() < 3) continue;
+        std::vector<float> gap;
+        for (size_t k = 1; k < ys.size(); ++k) gap.push_back(ys[k] - ys[k - 1]);
+        const float usual = mid(gap);
+        for (size_t from = 0; from < ys.size();) {
+            size_t to = from + 1;
+            while (to < ys.size() && ys[to] - ys[to - 1] < 2.6f * std::max(usual, t)) ++to;
+            const std::vector<float> row(ys.begin() + static_cast<long>(from), ys.begin() + static_cast<long>(to));
+            from = to;
+            if (row.size() < 3) continue;
+            // Left edges with bars in several rows.
+            std::vector<std::pair<float, std::vector<const Fill*>>> panel;
+            std::vector<const Fill*> here;
+            for (const Fill* f : same) if (f->b.cy() > row.front() - 1 && f->b.cy() < row.back() + 1) here.push_back(f);
+            std::sort(here.begin(), here.end(), [](const Fill* a, const Fill* b) { return a->b.x0 < b->b.x0; });
+            for (const Fill* f : here) if (!panel.empty() && f->b.x0 - panel.back().first < 0.6f) panel.back().second.push_back(f); else panel.push_back({f->b.x0, {f}});
+            const size_t all = here.size();
+            std::erase_if(panel, [&](const auto& q) { return q.second.size() < 2 || q.second.size() * 4 < row.size(); });
+            size_t in = 0;
+            for (const auto& q : panel) in += q.second.size();
+            if (panel.size() < 2 || panel.size() > 12 || in * 10 < all * 9) continue;
+            // Row names: the piece of text nearest to the first panel.
+            const float left = panel[0].first;
+            std::vector<const Piece*> name;
+            for (const auto& q : text) {
+                if (q.b.x1 > left - 1 || q.b.x1 < left - 200 || q.b.cy() < row.front() - 0.8f * t || q.b.cy() > row.back() + 0.8f * t) continue;
+                if (std::any_of(text.begin(), text.end(), [&](const Piece& o) { return o.b.x0 >= q.b.x1 && o.b.x1 < left - 1 && std::min(o.b.y1, q.b.y1) - std::max(o.b.y0, q.b.y0) > 0.4f * (q.b.y1 - q.b.y0); })) continue;
+                name.push_back(&q);
+            }
+            std::sort(name.begin(), name.end(), [](const Piece* a, const Piece* b) { return a->b.cy() < b->b.cy(); });
+            // A paragraph may stand further left: the names are the pieces with one left (or right) edge that fit the rows.
+            for (const bool by_left : {true, false}) {
+                bool found = false;
+                for (const Piece* lead : name) {
+                    std::vector<const Piece*> some;
+                    for (const Piece* q : name) if (std::abs(by_left ? q->b.x0 - lead->b.x0 : q->b.x1 - lead->b.x1) < 1.5f) some.push_back(q);
+                    if (some.size() < 3 || some.size() == name.size() || row.size() % some.size() != 0) continue;
+                    const size_t per = row.size() / some.size();
+                    bool ok = true;
+                    for (size_t k = 0; k < some.size(); ++k) ok = ok && std::abs(0.5f * (row[k * per] + row[k * per + per - 1]) - some[k]->b.cy()) < 0.45f * t;
+                    if (ok) { name = some, found = true; break; }
+                }
+                if (found) break;
+            }
+            if (name.size() < 3 || row.size() % name.size() != 0) continue;
+            const size_t m = row.size() / name.size();
+            if (m > 4) continue;
+            bool fits = true;
+            for (size_t k = 0; k < name.size(); ++k) fits = fits && std::abs(0.5f * (row[k * m] + row[k * m + m - 1]) - name[k]->b.cy()) < 0.45f * t;
+            // The colours of a group are its series.
+            std::vector<uint32_t> colour(m, 0);
+            if (m > 1)
+                for (const auto& q : panel)
+                    for (const Fill* f : q.second) {
+                        const size_t k = static_cast<size_t>(std::min_element(row.begin(), row.end(), [&](float a, float b) { return std::abs(a - f->b.cy()) < std::abs(b - f->b.cy()); }) - row.begin()) % m;
+                        if (colour[k] == 0) colour[k] = f->rgb; else fits = fits && colour[k] == f->rgb;
+                    }
+            if (!fits) continue;
+            ReadChart c;
+            c.x0 = left, c.y0 = row.front() - 0.5f * t, c.x1 = left, c.y1 = row.back() + 0.5f * t;
+            // The one number in every row of every panel.
+            std::vector<std::vector<std::string>> value(row.size(), std::vector<std::string>(panel.size()));
+            size_t have = 0, twice = 0;
+            float widest = 0;
+            for (const auto& q : panel) for (const Fill* f : q.second) widest = std::max(widest, f->b.x1 - f->b.x0);
+            for (size_t w = 0; w < box_.size(); ++w) {
+                const Box& b = box_[w];
+                if (!num_[w] || b.cx() < left - 1 || b.cx() > panel.back().first + widest + 30) continue;
+                size_t i = 0, k = 0;
+                while (i + 1 < panel.size() && b.cx() > panel[i + 1].first - 1) ++i;
+                while (k < row.size() && std::abs(row[k] - b.cy()) > 0.5f * t) ++k;
+                if (k == row.size()) continue;
+                if (!value[k][i].empty()) ++twice; else ++have;
+                value[k][i] = words_[w].text;
+                c.used.push_back(static_cast<int>(w));
+            }
+            if (twice * 20 > have || have * 10 < row.size() * panel.size() * 8) continue;
+            // Shaded cells of a table look the same, but the length of a bar goes with its number.
+            std::vector<std::pair<float, float>> bar;  // number, length
+            for (size_t i = 0; i < panel.size(); ++i)
+                for (const Fill* f : panel[i].second)
+                    for (size_t k = 0; k < row.size(); ++k)
+                        if (std::abs(row[k] - f->b.cy()) < 0.4f * t)
+                            if (const auto v = number(value[k][i]); v && v->v > 0) bar.push_back({static_cast<float>(v->v), f->b.x1 - f->b.x0});
+            std::vector<float> per;
+            for (const auto& [v, w] : bar) per.push_back(w / v);
+            const float scale = mid(per);
+            size_t right = 0;
+            for (const auto& [v, w] : bar) right += std::abs(w - scale * v) < std::max(3.f, 0.15f * w);
+            if (bar.size() < 6 || right * 10 < bar.size() * 8) continue;
+            // Headings: the lines above a panel that follow each other closely.
+            std::vector<std::string> head(panel.size());
+            size_t headed = 0;
+            for (size_t i = 0; i < panel.size(); ++i) {
+                const float a = panel[i].first - 5, z = i + 1 < panel.size() ? panel[i + 1].first - 5 : panel[i].first + widest + 60;
+                float low = row.front() - 0.5f * t;
+                float edge = -1e9f;
+                std::vector<int> ws;
+                for (int line = 0; line < 3; ++line) {
+                    const Piece* best = nullptr;
+                    for (const auto& q : text) if (q.b.x0 > a && q.b.x0 < z && q.b.y1 < low + (line ? 0.4f * (q.b.y1 - q.b.y0) : 1.f) && q.b.cy() < low && q.b.y1 > low - (line ? (std::abs(q.b.x0 - edge) < 1.5f ? 0.95f : 0.5f) * (q.b.y1 - q.b.y0) : 34.f) && (!best || q.b.y1 > best->b.y1)) best = &q;
+                    if (!best) break;
+                    ws.insert(ws.end(), best->w.begin(), best->w.end()), low = best->b.y0, edge = best->b.x0;
+                }
+                if (ws.empty()) continue;
+                head[i] = label(ws), ++headed, c.used.insert(c.used.end(), ws.begin(), ws.end());
+            }
+            if (headed < panel.size()) continue;
+            std::vector<std::string> series(m);
+            if (m > 1)
+                for (size_t k = 0; k < m; ++k) {
+                    float near = 200;
+                    for (const auto& f : fills_) {
+                        if (f.rgb != colour[k] || f.b.x1 - f.b.x0 > 30 || f.b.y1 - f.b.y0 > 16 || std::any_of(here.begin(), here.end(), [&](const Fill* o) { return o == &f; })) continue;
+                        const float d = std::max({0.f, left - f.b.x1, f.b.x0 - panel.back().first - widest}) + std::max({0.f, row.front() - f.b.y1, f.b.y0 - row.back()});
+                        if (d >= near) continue;
+                        if (const auto w = right_of(f.b); !w.empty()) near = d, series[k] = label(w), c.used.insert(c.used.end(), w.begin(), w.end());
+                    }
+                }
+            c.rows.push_back({""});
+            for (const auto& h : head) for (const auto& q : series) c.rows[0].push_back(q.empty() ? h : h + " " + q);
+            for (size_t k = 0; k < name.size(); ++k) {
+                c.rows.push_back({label(name[k]->w)});
+                c.used.insert(c.used.end(), name[k]->w.begin(), name[k]->w.end());
+                for (size_t i = 0; i < panel.size(); ++i) for (size_t j = 0; j < m; ++j) c.rows.back().push_back(value[k * m + j][i]);
+            }
+            for (int w : c.used) { const Box& b = box_[static_cast<size_t>(w)]; c.x0 = std::min(c.x0, b.x0), c.y0 = std::min(c.y0, b.y0), c.x1 = std::max(c.x1, b.x1), c.y1 = std::max(c.y1, b.y1); }
+            std::erase_if(out, [&](const ReadChart& o) {
+                const float both = std::max(0.f, std::min(o.x1, c.x1) - std::max(o.x0, c.x0)) * std::max(0.f, std::min(o.y1, c.y1) - std::max(o.y0, c.y0));
+                return both > 0.4f * (o.x1 - o.x0) * (o.y1 - o.y0);
+            });
+            out.push_back(std::move(c));
+        }
+    }
+}
+
 // Slices that fill a circle or a ring. The share of every slice is its area; printed values are taken where they agree with it.
 void Reader::pies(const std::vector<ChartArea>& areas, std::vector<ReadChart>& out) {
     struct Slice { const ChartArea* a; Box b; float size = 0, cx = 0, cy = 0; std::string value, name; int word = -1; };
@@ -1575,6 +1746,7 @@ std::vector<ReadChart> read_charts(const std::vector<ChartFill>& all, const std:
         if (keep) out.push_back(std::move(f));
     }
     upright.pies(areas, out);
+    upright.multiples(out);
     if (auto bands = area_bands(areas); bands.empty()) upright.lines(lines, out);
     else {
         // A stroke along the edge of an area says the same once more.
