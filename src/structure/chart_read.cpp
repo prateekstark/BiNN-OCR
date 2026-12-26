@@ -497,10 +497,20 @@ private:
                 if (!usual.empty()) for (const auto& g : groups) if (g.size() == main) for (size_t k = 0; k < main; ++k) if (colours[c[g[k]].segs[0].rgb] * 4 < groups.size()) c[g[k]].segs[0].rgb = usual[k];
             }
         }
+        // Evenly spaced bars in several colours are one row of categories, coloured by class: a column for every class.
+        bool classes = false;
+        if (!groups.empty() && c.size() >= 6) {
+            std::vector<float> gap;
+            for (size_t k = 1; k < c.size(); ++k) gap.push_back(c[k].x0 - c[k - 1].x1);
+            const auto [least, most] = std::minmax_element(gap.begin(), gap.end());
+            std::set<std::vector<uint32_t>> kinds;  // real groups repeat their colours in one order
+            for (const auto& g : groups) { std::vector<uint32_t> v; for (size_t k : g) v.push_back(c[k].segs[0].rgb); kinds.insert(v); }
+            if (*most - *least < 0.35f * (c[0].x1 - c[0].x0) && *least > 0.08f * (c[0].x1 - c[0].x0) && kinds.size() * 2 > groups.size()) groups.clear(), classes = true;
+        }
         const bool multi = !groups.empty();
         if (!multi) for (size_t k = 0; k < c.size(); ++k) groups.push_back({k});
         if (groups.size() < 2) return std::nullopt;
-        if (multi || stacked) {
+        if (multi || stacked || classes) {
             for (const auto& g : groups)
                 for (size_t k : g) {
                     auto s = c[k].segs;
@@ -968,6 +978,47 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
 
 }  // namespace
 
+std::vector<ChartFill> painted_shapes(const std::vector<uint32_t>& px, int w, int h, float per) {
+    std::vector<ChartFill> out;
+    auto white = [](uint32_t c) { return ((c >> 16) & 255) > 244 && ((c >> 8) & 255) > 244 && (c & 255) > 244; };
+    auto far = [](uint32_t a, uint32_t b) { int d = 0; for (int s : {0, 8, 16}) d = std::max(d, std::abs(static_cast<int>((a >> s) & 255) - static_cast<int>((b >> s) & 255))); return d; };
+    std::vector<char> seen(px.size(), 0);
+    std::vector<size_t> todo, mine;
+    std::vector<uint32_t> palette;
+    const auto W = static_cast<size_t>(w);
+    for (size_t k = 0; k < px.size(); ++k) {
+        if (seen[k] || white(px[k])) continue;
+        int x0 = w, y0 = h, x1 = 0, y1 = 0;
+        seen[k] = 1, todo.assign(1, k), mine.clear();
+        while (!todo.empty()) {
+            const size_t q = todo.back();
+            todo.pop_back(), mine.push_back(q);
+            const int x = static_cast<int>(q % W), y = static_cast<int>(q / W);
+            x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
+            auto go = [&](size_t to) { if (!seen[to] && !white(px[to]) && far(px[q], px[to]) <= 40) seen[to] = 1, todo.push_back(to); };
+            if (x > 0) go(q - 1);
+            if (x + 1 < w) go(q + 1);
+            if (y > 0) go(q - W);
+            if (y + 1 < h) go(q + W);
+        }
+        const size_t n = mine.size(), bw = static_cast<size_t>(x1 - x0), bh = static_cast<size_t>(y1 - y0);
+        if (n < 6 || std::min(bw, bh) < 2 || bw * bh * 4 > px.size()) continue;
+        // A bar is full, or at least has four straight sides around the number printed in it.
+        bool box = n * 100 > bw * bh * 93;
+        if (!box && n * 2 > bw * bh && bw > 4 && bh > 4) {
+            size_t l = 0, r = 0, t = 0, b = 0;
+            for (size_t q : mine) { const int x = static_cast<int>(q % W), y = static_cast<int>(q / W); l += x == x0 + 1, r += x == x1 - 2, t += y == y0 + 1, b += y == y1 - 2; }
+            box = l * 10 > bh * 9 && r * 10 > bh * 9 && t * 10 > bw * 9 && b * 10 > bw * 9;
+        }
+        std::nth_element(mine.begin(), mine.begin() + static_cast<long>(n / 2), mine.end(), [&](size_t a, size_t b) { return px[a] < px[b]; });
+        uint32_t c = px[mine[n / 2]];
+        const auto known = std::find_if(palette.begin(), palette.end(), [&](uint32_t q) { return far(q, c) < 22; });
+        if (known != palette.end()) c = *known; else palette.push_back(c);
+        out.push_back({static_cast<float>(x0) / per, static_cast<float>(y0) / per, static_cast<float>(x1) / per, static_cast<float>(y1) / per, c, box});
+    }
+    return out;
+}
+
 std::vector<ReadChart> read_charts(const std::vector<ChartFill>& all, const std::vector<ChartLine>& lines, const std::vector<TWord>& words, float page_w, float page_h, const std::vector<ChartLabel>& slanted) {
     // Shaded bars are drawn as hundreds of thin strips next to each other: one box each, in the colour of the middle.
     std::vector<ChartFill> fills;
@@ -980,32 +1031,7 @@ std::vector<ReadChart> read_charts(const std::vector<ChartFill>& all, const std:
             const int x0 = std::clamp(static_cast<int>(q.x0 * 4 + 0.5f), 0, w), x1 = std::clamp(static_cast<int>(q.x1 * 4 + 0.5f), 0, w), y0 = std::clamp(static_cast<int>(q.y0 * 4 + 0.5f), 0, h), y1 = std::clamp(static_cast<int>(q.y1 * 4 + 0.5f), 0, h);
             for (int y = y0; y < y1; ++y) std::fill(px.begin() + static_cast<long>(y) * w + x0, px.begin() + static_cast<long>(y) * w + x1, q.rgb);
         }
-        auto white = [](uint32_t c) { return ((c >> 16) & 255) > 244 && ((c >> 8) & 255) > 244 && (c & 255) > 244; };
-        auto near = [](uint32_t a, uint32_t b) { for (int s : {0, 8, 16}) if (std::abs(static_cast<int>((a >> s) & 255) - static_cast<int>((b >> s) & 255)) > 48) return false; return true; };
-        std::vector<char> seen(px.size(), 0);
-        std::vector<size_t> todo;
-        for (size_t k = 0; k < px.size(); ++k) {
-            if (seen[k] || white(px[k])) continue;
-            int x0 = w, y0 = h, x1 = 0, y1 = 0;
-            size_t n = 0;
-            seen[k] = 1, todo.assign(1, k);
-            while (!todo.empty()) {
-                const size_t q = todo.back();
-                todo.pop_back(), ++n;
-                const int x = static_cast<int>(q % static_cast<size_t>(w)), y = static_cast<int>(q / static_cast<size_t>(w));
-                x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
-                auto go = [&](size_t to) { if (!seen[to] && !white(px[to]) && near(px[q], px[to])) seen[to] = 1, todo.push_back(to); };
-                if (x > 0) go(q - 1);
-                if (x + 1 < w) go(q + 1);
-                if (y > 0) go(q - static_cast<size_t>(w));
-                if (y + 1 < h) go(q + static_cast<size_t>(w));
-            }
-            if (n < 6) continue;
-            const bool box = static_cast<float>(n) > 0.93f * static_cast<float>((x1 - x0) * (y1 - y0));
-            const uint32_t c = px[static_cast<size_t>((y0 + y1) / 2) * static_cast<size_t>(w) + static_cast<size_t>((x0 + x1) / 2)];
-            // Bars of one series are shaded alike: colours in coarse steps.
-            fills.push_back({static_cast<float>(x0) / 4, static_cast<float>(y0) / 4, static_cast<float>(x1) / 4, static_cast<float>(y1) / 4, (c & 0xE0E0E0) | 0x101010, box});
-        }
+        fills = painted_shapes(px, w, h, 4.f);
     } else if (all.size() < 3000) fills = all;
     else
         for (size_t i = 0; i < all.size();) {

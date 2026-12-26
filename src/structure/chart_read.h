@@ -24,6 +24,9 @@ struct ReadChart {
     size_t cells() const { return rows.empty() ? 0 : rows.size() * rows[0].size(); }
 };
 
+// Areas of even or slowly changing colour in a picture of w x h pixels (0xRRGGBB), in units of `per` pixels.
+std::vector<ChartFill> painted_shapes(const std::vector<uint32_t>& px, int w, int h, float per);
+
 std::vector<ReadChart> read_charts(const std::vector<ChartFill>& fills, const std::vector<ChartLine>& lines, const std::vector<TWord>& words,
                                    float page_w, float page_h, const std::vector<ChartLabel>& slanted = {});
 

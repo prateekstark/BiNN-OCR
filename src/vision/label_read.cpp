@@ -69,7 +69,7 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
         if (size_of(a) < 2.4f) continue;
         for (size_t j = i + 1; j < by.size(); ++j) {
             const auto& b = s[static_cast<size_t>(by[j])];
-            if (b.x0 > a.x0 + 14.f) break;
+            if (b.x0 > a.x1 + 14.f) break;
             if (a.rgb != b.rgb || size_of(b) < 2.4f) continue;
             const float dx = 0.5f * (b.x0 + b.x1 - a.x0 - a.x1), dy = 0.5f * (b.y0 + b.y1 - a.y0 - a.y1), d = std::hypot(dx, dy);
             if (d < 0.35f * size_of(a) || d > 1.2f * std::max(size_of(a), size_of(b)) || (b.x1 < a.x1 + 0.1f && b.y0 > a.y0 - 0.1f && b.y1 < a.y1 + 0.1f)) continue;
@@ -108,7 +108,7 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
     for (size_t i = 0; i < by.size(); ++i)
         for (size_t j = i + 1; j < by.size(); ++j) {
             const auto &a = s[static_cast<size_t>(by[i])], &b = s[static_cast<size_t>(by[j])];
-            if (b.x0 > a.x0 + 14.f) break;
+            if (b.x0 > a.x1 + 14.f) break;
             if (a.rgb != b.rgb) continue;
             const float S = std::max({size_of(a), size_of(b), 2.4f}), least = std::min(size_of(a), size_of(b));
             const float dx = 0.5f * (b.x0 + b.x1 - a.x0 - a.x1), dy = 0.5f * (b.y0 + b.y1 - a.y0 - a.y1);
@@ -166,6 +166,13 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
                 j = static_cast<size_t>(-1);
             }
     }
+    // The tick mark of an axis at the end of a level name.
+    for (auto& q : g) {
+        if (std::abs(q.dy) > 0.1f || q.s.size() < 4) continue;
+        const auto last = std::max_element(q.s.begin(), q.s.end(), [&](int a, int b) { return s[static_cast<size_t>(a)].x1 < s[static_cast<size_t>(b)].x1; });
+        const auto& t = s[static_cast<size_t>(*last)];
+        if (t.y1 - t.y0 < 0.22f * q.h && t.x1 - t.x0 > 2.f * (t.y1 - t.y0)) q.s.erase(last), measure(q, s);
+    }
     std::erase_if(g, [&](const Group& q) {
         const bool solid = std::all_of(q.s.begin(), q.s.end(), [&](int k) { return s[static_cast<size_t>(k)].box; });
         return q.h < 2.2f || q.h > 16.f || (solid && q.s.size() < 3);
@@ -178,12 +185,12 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
         RecResult r;
         for (float reach : {0.68f, 0.75f}) {
             if (level && reach > 0.7f) break;
-            const float pad = 0.18f * q.h + 0.4f, half = (level ? 0.5f : reach) * q.h + pad;
-            const int w = std::max(8, static_cast<int>((q.a1 - q.a0 + 2 * pad) * scale)), h = std::max(8, static_cast<int>(2 * half * scale));
+            const float pad = 0.18f * q.h + 0.4f, side = level ? 0.1f * q.h + 0.3f : pad, half = (level ? 0.5f : reach) * q.h + pad;
+            const int w = std::max(8, static_cast<int>((q.a1 - q.a0 + 2 * side) * scale)), h = std::max(8, static_cast<int>(2 * half * scale));
             std::vector<uint8_t> px(static_cast<size_t>(w) * static_cast<size_t>(h), 255);
             for (int y = 0; y < h; ++y)
                 for (int x = 0; x < w; ++x) {
-                    const float al = q.a0 - pad + (static_cast<float>(x) + 0.5f) / scale, ac = -half + (static_cast<float>(y) + 0.5f) / scale;
+                    const float al = q.a0 - side + (static_cast<float>(x) + 0.5f) / scale, ac = -half + (static_cast<float>(y) + 0.5f) / scale;
                     const float ux = q.cx + al * q.dx - ac * q.dy, uy = q.cy + al * q.dy + ac * q.dx;
                     // Names under a chart stand so close that the next ones reach into the cut: only what lies in the boxes of these letters counts.
                     if (!level && (std::abs(ac) > (reach + 0.05f) * q.h - (reach < 0.7f ? 0.1f * q.h : 0.f) || std::none_of(q.s.begin(), q.s.end(), [&](int m) { const auto& b = s[static_cast<size_t>(m)]; return ux > b.x0 - 0.35f && ux < b.x1 + 0.35f && uy > b.y0 - 0.35f && uy < b.y1 + 0.35f; }))) continue;
@@ -195,6 +202,9 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
                     px[static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x)] = static_cast<uint8_t>(
                         (1 - fy) * ((1 - fx) * p[0] + fx * p[1]) + fy * ((1 - fx) * p[img.w] + fx * p[img.w + 1]) + 0.5f);
                 }
+            // Pale letters are made as dark as printed ones.
+            const auto [dark, light] = std::minmax_element(px.begin(), px.end());
+            if (const int lo = *dark, hi = *light; lo > 40 && hi - lo > 40) for (auto& v : px) { const int u = (v - lo) * 255 / (hi - lo); v = static_cast<uint8_t>(u * u / 255); }  // thin strokes most of all
             auto t = rec.recognize(px.data(), w, h, "en");
             if (reach < 0.7f || t.confidence > r.confidence + 0.01f) r = std::move(t);
         }
@@ -211,6 +221,34 @@ std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& s, cons
         // A single shape is a mark of the drawing unless it is a digit.
         if (g[k].s.size() == 1 && !(l.text.size() == 1 && std::isdigit(static_cast<unsigned char>(l.text[0])))) continue;
         out.push_back(std::move(l));
+    }
+    return out;
+}
+
+std::vector<LetterShape> letter_shapes(const GrayImage& img, float scale) {
+    std::vector<LetterShape> out;
+    const auto W = static_cast<size_t>(img.w);
+    std::vector<char> seen(img.px.size(), 0);
+    std::vector<size_t> todo;
+    for (size_t k = 0; k < img.px.size(); ++k) {
+        if (seen[k] || img.px[k] > 150) continue;
+        int x0 = img.w, y0 = img.h, x1 = 0, y1 = 0;
+        size_t n = 0;
+        seen[k] = 1, todo.assign(1, k);
+        while (!todo.empty()) {
+            const size_t q = todo.back();
+            todo.pop_back(), ++n;
+            const int x = static_cast<int>(q % W), y = static_cast<int>(q / W);
+            x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
+            for (int b = std::max(0, y - 1); b <= std::min(img.h - 1, y + 1); ++b)
+                for (int a = std::max(0, x - 1); a <= std::min(img.w - 1, x + 1); ++a)
+                    if (const size_t to = static_cast<size_t>(b) * W + static_cast<size_t>(a); !seen[to] && img.px[to] <= 150) seen[to] = 1, todo.push_back(to);
+        }
+        const float w = static_cast<float>(x1 - x0) / scale, h = static_cast<float>(y1 - y0) / scale;
+        if (n < 4 || w > 45.f || h > 45.f || std::min(w, h) > 13.f) continue;
+        const bool box = n * 100 > static_cast<size_t>(x1 - x0) * static_cast<size_t>(y1 - y0) * 95;
+        if (box && std::max(w, h) > 9.f) continue;  // a rule or a bar
+        out.push_back({static_cast<float>(x0) / scale, static_cast<float>(y0) / scale, static_cast<float>(x1) / scale, static_cast<float>(y1) / scale, 0, box});
     }
     return out;
 }

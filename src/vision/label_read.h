@@ -22,4 +22,7 @@ struct ReadLabel {
 // `img`: the page, `scale` pixels per page unit.
 std::vector<ReadLabel> read_drawn_labels(const std::vector<LetterShape>& shapes, const GrayImage& img, float scale, const Recognizer& rec, int threads);
 
+// Dark letters of a picture as shapes, in units of `scale` pixels.
+std::vector<LetterShape> letter_shapes(const GrayImage& img, float scale);
+
 }  // namespace binnocr

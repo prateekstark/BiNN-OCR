@@ -525,6 +525,73 @@ void drop_photo_scraps(std::vector<DocLine>& lines, const std::vector<PictureBox
     });
 }
 
+// Words and names at an angle out of drawn or painted letters.
+void add_labels(const std::vector<ReadLabel>& found, std::vector<TWord>& words, std::vector<ChartLabel>& slanted) {
+    for (const auto& l : found) {
+        if (!l.level) { slanted.push_back({l.x, l.y, l.text, {}}); continue; }
+        const float per = (l.x1 - l.x0) / static_cast<float>(l.text.size());
+        for (size_t a = 0; a < l.text.size();) {
+            size_t b = l.text.find(' ', a);
+            if (b == std::string::npos) b = l.text.size();
+            if (b > a) words.push_back({l.x0 + per * static_cast<float>(a), l.y0, std::min(l.x1, l.x0 + per * (static_cast<float>(b) + 0.4f)), l.y1, l.text.substr(a, b - a)});
+            a = b + 1;
+        }
+    }
+}
+
+// Bar charts that a page holds as pictures: areas of even colour are the bars, the letters are read from the picture.
+std::vector<ReadChart> picture_charts(const std::string& pdf, const GlyphPage& gp, const std::string& prefix, const Recognizer& rec, int threads) {
+    std::vector<ReadChart> out;
+    std::vector<PdfRule> pics;
+    for (auto r : gp.images) {
+        r = {std::max(r.x0, 0.f), std::max(r.y0, 0.f), std::min(r.x1, gp.width), std::min(r.y1, gp.height)};
+        if (r.x1 - r.x0 > 110.f && r.y1 - r.y0 > 70.f && (r.x1 - r.x0) * (r.y1 - r.y0) < 0.8f * gp.width * gp.height) pics.push_back(r);
+    }
+    if (pics.empty() || pics.size() > 6 || gp.width * gp.height > 2e6f) return out;
+    const std::string page = std::to_string(gp.page_idx + 1);
+    std::string log;
+    constexpr int kDpi = 250;
+    if (!run_exec_capture({"pdftoppm", "-cropbox", "-r", std::to_string(kDpi), "-f", page, "-l", page, "-singlefile", pdf, prefix}, log)) return out;
+    const std::string path = prefix + ".ppm", data = read_file_str(path);
+    std::error_code ec;
+    fs::remove(path, ec);
+    int w = 0, h = 0, top = 0, at = 0;
+    if (std::sscanf(data.c_str(), "P6 %d %d %d%n", &w, &h, &top, &at) != 3 || w <= 0 || h <= 0 || data.size() < static_cast<size_t>(at) + 1 + 3 * static_cast<size_t>(w) * static_cast<size_t>(h)) return out;
+    const auto* rgb = reinterpret_cast<const uint8_t*>(data.data()) + at + 1;
+    const float scale = static_cast<float>(w) / gp.width;
+    for (const auto& r : pics) {
+        const int x0 = static_cast<int>(r.x0 * scale), y0 = static_cast<int>(r.y0 * scale), cw = std::min(w, static_cast<int>(r.x1 * scale)) - x0, ch = std::min(h, static_cast<int>(r.y1 * scale)) - y0;
+        if (cw < 100 || ch < 100) continue;
+        std::vector<uint32_t> px(static_cast<size_t>(cw) * static_cast<size_t>(ch));
+        GrayImage gray;
+        gray.w = cw, gray.h = ch, gray.px.resize(px.size());
+        size_t flat = 0;
+        for (int y = 0; y < ch; ++y)
+            for (int x = 0; x < cw; ++x) {
+                const uint8_t* p = rgb + 3 * (static_cast<size_t>(y0 + y) * static_cast<size_t>(w) + static_cast<size_t>(x0 + x));
+                const size_t k = static_cast<size_t>(y) * static_cast<size_t>(cw) + static_cast<size_t>(x);
+                px[k] = static_cast<uint32_t>(p[0]) << 16 | static_cast<uint32_t>(p[1]) << 8 | p[2];
+                gray.px[k] = static_cast<uint8_t>((299 * p[0] + 587 * p[1] + 114 * p[2]) / 1000);
+                if (x > 1) { const uint8_t* q = p - 6; flat += std::abs(p[0] - q[0]) + std::abs(p[1] - q[1]) + std::abs(p[2] - q[2]) < 9; }
+            }
+        if (flat * 10 < px.size() * 8) continue;  // a photograph
+        const auto shapes = painted_shapes(px, cw, ch, scale);
+        if (std::count_if(shapes.begin(), shapes.end(), [](const ChartFill& f) { return f.box && std::max(f.x1 - f.x0, f.y1 - f.y0) > 8.f; }) < 3) continue;
+        auto letters = letter_shapes(gray, scale);
+        // Dark bars and legend patches are no letters.
+        std::erase_if(letters, [&](const LetterShape& l) { return std::any_of(shapes.begin(), shapes.end(), [&](const ChartFill& f) { return f.box && std::min(f.x1 - f.x0, f.y1 - f.y0) > 2.5f && std::abs(f.x0 - l.x0) < 1 && std::abs(f.x1 - l.x1) < 1 && std::abs(f.y0 - l.y0) < 1 && std::abs(f.y1 - l.y1) < 1; }); });
+        std::vector<TWord> words;
+        std::vector<ChartLabel> slanted;
+        add_labels(read_drawn_labels(letters, gray, scale, rec, threads), words, slanted);
+        for (auto& c : read_charts(shapes, {}, words, static_cast<float>(cw) / scale, static_cast<float>(ch) / scale, slanted)) {
+            c.x0 += r.x0, c.x1 += r.x0, c.y0 += r.y0, c.y1 += r.y0;
+            c.used.clear();
+            out.push_back(std::move(c));
+        }
+    }
+    return out;
+}
+
 // Puts figure blocks at their places between the blocks of a page.
 void add_figures(Document& doc, const std::vector<PdfRule>& found, int page, float width) {
     std::vector<DocBlock> figs;
@@ -2063,20 +2130,12 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 GrayImage img;
                                 const std::string pdf = upload_path.string();
                                 if (render_pdf_page(pdf, bp.page_idx + 1, page_dpi(pdf, bp.page_idx + 1, 300, 3600.f, 4400.f), (tdir / ("lb_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr)) {
-                                    for (auto& l : read_drawn_labels(letters, img, static_cast<float>(img.w) / bp.width, *rec, n_threads)) {
-                                        if (!l.level) { slanted.push_back({l.x, l.y, l.text, {}}); continue; }
-                                        const float per = (l.x1 - l.x0) / static_cast<float>(l.text.size());
-                                        for (size_t a = 0; a < l.text.size();) {
-                                            size_t b = l.text.find(' ', a);
-                                            if (b == std::string::npos) b = l.text.size();
-                                            if (b > a) twords.push_back({l.x0 + per * static_cast<float>(a), l.y0, std::min(l.x1, l.x0 + per * (static_cast<float>(b) + 0.4f)), l.y1, l.text.substr(a, b - a)});
-                                            a = b + 1;
-                                        }
-                                    }
+                                    add_labels(read_drawn_labels(letters, img, static_cast<float>(img.w) / bp.width, *rec, n_threads), twords, slanted);
                                 }
                                 if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                             }
                             drawn_charts = read_charts(fills, strokes, twords, bp.width, bp.height, slanted);
+                            for (auto& c : picture_charts(upload_path.string(), *gp, (tdir / ("pc_" + std::to_string(bi))).string(), *rec, n_threads)) drawn_charts.push_back(std::move(c));
                         }
                         auto on_chart = [&](const BuiltTable& t) {
                             return std::any_of(drawn_charts.begin(), drawn_charts.end(), [&](const ReadChart& c) {
