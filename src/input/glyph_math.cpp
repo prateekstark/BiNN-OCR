@@ -1232,7 +1232,8 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& d) {
             PdfRule r{std::strtof(f[1].c_str(), nullptr), std::strtof(f[2].c_str(), nullptr), std::strtof(f[3].c_str(), nullptr), std::strtof(f[4].c_str(), nullptr)};
             const float rw = r.x1 - r.x0, rh = r.y1 - r.y0;  // some producers draw bars as one-pixel-high images
             const bool thin = (rh <= 1.6f && rw > 2 * rh && rw > 1.5f) || (rw <= 1.6f && rh > 2 * rw && rh > 1.5f);
-            (f[0] == "R" || thin ? pages.back().rules : pages.back().images).push_back(r);
+            if (f[0] == "R" || thin) pages.back().rules.push_back(r);
+            else pages.back().images.push_back({r, f.size() > 5 && f[5] == "p"});
         } else if (f[0] == "V" && f.size() >= 6 && !pages.empty()) {
             PdfRule r{std::strtof(f[1].c_str(), nullptr), std::strtof(f[2].c_str(), nullptr), std::strtof(f[3].c_str(), nullptr), std::strtof(f[4].c_str(), nullptr)};
             (f[5] == "b" ? pages.back().boxes : pages.back().shapes).push_back(r);
@@ -1991,7 +1992,7 @@ void rotate_sideways_pages(std::string& xml, std::vector<GlyphPage>& pages) {
         xml.replace(ps, pe - ps, body);
         pos = ps + body.size();
         for (auto& r : pg.rules) r = map(r.x0, r.y0, r.x1, r.y1);
-        for (auto& r : pg.images) r = map(r.x0, r.y0, r.x1, r.y1);
+        for (auto& r : pg.images) static_cast<PdfRule&>(r) = map(r.x0, r.y0, r.x1, r.y1);
         for (auto* v : {&pg.shapes, &pg.boxes}) for (auto& r : *v) r = map(r.x0, r.y0, r.x1, r.y1);
         for (auto& f : pg.fills) { const PdfRule r = map(f.x0, f.y0, f.x1, f.y1); f.x0 = r.x0, f.y0 = r.y0, f.x1 = r.x1, f.y1 = r.y1; }
         for (auto& l : pg.lines) for (auto& [x, y] : l.p) { const PdfRule r = map(x, y, x, y); x = r.x0, y = r.y0; }
@@ -2267,7 +2268,8 @@ std::vector<PdfRule> find_figures(const GlyphPage& pg, const std::vector<PdfRule
     // A coloured or textured background of text. It must not tie the pictures that lie on it together.
     auto background = [&](const PdfRule& r) { return static_cast<float>(words_on(r)) > 12.f + (r.x1 - r.x0) * (r.y1 - r.y0) / 1200.f; };
     std::vector<PdfRule> photos;
-    for (auto r : pg.images) {
+    for (const auto& im : pg.images) {
+        PdfRule r = im;
         r = {std::max(r.x0, 0.f), std::max(r.y0, 0.f), std::min(r.x1, W), std::min(r.y1, H)};
         const float w = r.x1 - r.x0, h = r.y1 - r.y0;
         if (w < 4 || h < 4 || w * h > 0.85f * W * H) continue;

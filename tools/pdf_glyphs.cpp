@@ -10,7 +10,7 @@
 //       flags: 1 = invisible text (OCR layer). Letters of composite fonts are followed by their character code: several
 //       codes that all mean a space are letters with a wrong character table.
 //   R <x0> <y0> <x1> <y1>      horizontal or vertical rule (thin filled box or stroked segment)
-//   I <x0> <y0> <x1> <y1>      raster image
+//   I <x0> <y0> <x1> <y1> [p]  raster image; p: a large photograph
 //   V <x0> <y0> <x1> <y1> <k>  visible part of a drawn shape; k = c with curves, d with slanted lines, b filled box
 //   B <x0> <y0> <x1> <y1> <rrggbb> <k>  the same with its colour, for filled shapes of any size: bars and legends of charts
 //   L <rrggbb> <width> <x,y;x,y;...>  stroked line; curves are sampled
@@ -20,7 +20,9 @@
 #include <cstdlib>
 #include <map>
 #include <memory>
+#include <set>
 #include <string>
+#include <type_traits>
 
 #include <poppler/GfxFont.h>
 #include <poppler/GfxState.h>
@@ -63,7 +65,17 @@ public:
     void fill(GfxState* st) override { path(st, false); }
     void eoFill(GfxState* st) override { path(st, false); }
 
-    void drawImage(GfxState* st, Object*, Stream*, int, int, GfxImageColorMap*, bool, const int*, bool) override { image(st); }
+    void drawImage(GfxState* st, Object*, Stream* str, int w, int h, GfxImageColorMap* map, bool, const int*, bool) override {
+        // Large colour pictures with lossy compression are photographs, unless they compress as well as a drawing does.
+        double bytes = 0;
+        if (Dict* d = str ? str->getDict() : nullptr) {
+            const Object kept = d->lookup("BinnLossy"), length = d->lookup("Length");
+            if (kept.isInt()) bytes = kept.getInt();
+            else if (length.isInt() && (str->getKind() == strDCT || str->getKind() == strJPX)) bytes = length.getInt();
+        }
+        const double area = static_cast<double>(w) * h;
+        image(st, map && map->getNumPixelComps() >= 3 && area > 1.0e6 && bytes > 0.2 * area);
+    }
     void drawImageMask(GfxState* st, Object*, Stream*, int, int, bool, bool, bool) override { image(st); }
 
 private:
@@ -174,7 +186,7 @@ private:
         x0 = std::max(x0, a); y0 = std::max(y0, b); x1 = std::min(x1, c); y1 = std::min(y1, d);
     }
 
-    static void image(GfxState* st) {
+    static void image(GfxState* st, bool photo = false) {
         double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
         for (int k = 0; k < 4; ++k) {
             double x, y;
@@ -184,9 +196,48 @@ private:
         }
         clip(st, x0, y0, x1, y1);
         if (x1 <= x0 || y1 <= y0) return;
-        std::printf("I\t%.2f\t%.2f\t%.2f\t%.2f\n", x0, y0, x1, y1);
+        std::printf(photo ? "I\t%.2f\t%.2f\t%.2f\t%.2f\tp\n" : "I\t%.2f\t%.2f\t%.2f\t%.2f\n", x0, y0, x1, y1);
     }
 };
+
+template <class S>
+static Object stream_object(S* str) {  // the constructor changed between versions of poppler
+    if constexpr (std::is_constructible_v<Object, std::unique_ptr<S>>) return Object(std::unique_ptr<S>(str));
+    else return Object(static_cast<Stream*>(str));
+}
+
+// Poppler decodes a JPEG 2000 image completely to learn its colours. Only its place on the page matters here, so an
+// empty image of the same size stands in for it.
+static void hide_jpx(PDFDoc& doc, Dict* res, std::set<int>& seen, int depth = 0) {
+    if (!res || depth > 4) return;
+    Object xo = res->lookup("XObject");
+    if (!xo.isDict()) return;
+    for (int i = 0; i < xo.getDict()->getLength(); ++i) {
+        const Object& entry = xo.getDict()->getValNF(i);
+        if (!entry.isRef() || !seen.insert(entry.getRef().num).second) continue;
+        const Object ob = entry.fetch(doc.getXRef());
+        if (!ob.isStream()) continue;
+        Dict* d = ob.streamGetDict();
+        const Object type = d->lookup("Subtype");
+        if (type.isName("Form")) {
+            const Object inner = d->lookup("Resources");
+            if (inner.isDict()) hide_jpx(doc, inner.getDict(), seen, depth + 1);
+            continue;
+        }
+        Object filter = d->lookup("Filter");
+        if (filter.isArray() && filter.arrayGetLength() == 1) filter = filter.arrayGet(0);
+        if (!type.isName("Image") || !filter.isName("JPXDecode") || !d->lookup("Width").isInt() || !d->lookup("Height").isInt()) continue;
+        Dict* plain = d->copy(doc.getXRef());
+        for (const char* k : {"Filter", "DecodeParms", "Decode", "SMaskInData"}) plain->remove(k);
+        plain->set("BitsPerComponent", Object(8));
+        if (!plain->hasKey("ColorSpace")) plain->set("ColorSpace", Object(objName, "DeviceRGB"));
+        const Object length = d->lookup("Length");
+        plain->set("BinnLossy", Object(length.isInt() ? length.getInt() : 0));
+        plain->set("Length", Object(0));
+        Object put = stream_object(new MemStream("", 0, 0, Object(plain)));
+        doc.getXRef()->setModifiedObject(&put, entry.getRef());
+    }
+}
 
 int main(int argc, char** argv) {
     if (argc < 2) {
@@ -204,10 +255,12 @@ int main(int argc, char** argv) {
     int n = doc->getNumPages();
     if (argc > 2 && std::atoi(argv[2]) > 0) n = std::min(n, std::atoi(argv[2]));
     GlyphDev dev;
+    std::set<int> seen;
     for (int p = 1; p <= n; ++p) {
         double w = doc->getPageCropWidth(p), h = doc->getPageCropHeight(p);
         if (doc->getPageRotate(p) % 180) std::swap(w, h);
         std::printf("P\t%d\t%.2f\t%.2f\n", p - 1, w, h);
+        if (Page* page = doc->getPage(p)) hide_jpx(*doc, page->getResourceDict(), seen);
         doc->displayPageSlice(&dev, p, 72, 72, 0, false, true, false, -1, -1, -1, -1);
     }
     return 0;

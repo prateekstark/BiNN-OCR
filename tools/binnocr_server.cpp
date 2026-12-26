@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <future>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <map>
 #include <memory>
@@ -216,6 +217,13 @@ std::string extract_pdf_glyphs(const std::string& pdf_path, int max_pages) {
     return out;
 }
 
+int size_dpi(float w, float h, int dpi, float max_px = 1900.f, float limit = 2600.f) {
+    const float side = std::max(w, h) / 72.f;
+    // Pocket-sized pages need more than the default resolution for the same reason.
+    if (side * static_cast<float>(dpi) < 1000.f) return std::min(700, static_cast<int>(2400.f / side));
+    return side * static_cast<float>(dpi) > limit ? std::max(20, static_cast<int>(max_px / side)) : dpi;
+}
+
 int page_dpi(const std::string& pdf_path, int page_num, int dpi, float max_px = 1900.f, float limit = 2600.f) {
     std::string out;
     const std::string n = std::to_string(page_num);
@@ -224,10 +232,26 @@ int page_dpi(const std::string& pdf_path, int page_num, int dpi, float max_px = 
     if (p == std::string::npos) return dpi;
     float w = 0.f, h = 0.f;
     if (std::sscanf(out.c_str() + p + 5, " %f x %f", &w, &h) != 2) return dpi;
-    const float side = std::max(w, h) / 72.f;
-    // Pocket-sized pages need more than the default resolution for the same reason.
-    if (side * static_cast<float>(dpi) < 1000.f) return std::min(700, static_cast<int>(2400.f / side));
-    return side * static_cast<float>(dpi) > limit ? std::max(20, static_cast<int>(max_px / side)) : dpi;
+    return size_dpi(w, h, dpi, max_px, limit);
+}
+
+// Rows with two or more entries, most of them short, as in a table. Lines of text beside each other hold more words.
+int table_like_rows(std::vector<TWord> words) {
+    std::sort(words.begin(), words.end(), [](const TWord& a, const TWord& b) { return a.y0 + a.y1 < b.y0 + b.y1; });
+    int rows = 0;
+    for (size_t i = 0, j = 0; i < words.size(); i = j) {
+        const float h = words[i].y1 - words[i].y0;
+        for (j = i + 1; j < words.size() && words[j].y0 + words[j].y1 - words[i].y0 - words[i].y1 < 0.8f * h;) ++j;
+        std::sort(words.begin() + static_cast<long>(i), words.begin() + static_cast<long>(j), [](const TWord& a, const TWord& b) { return a.x0 < b.x0; });
+        int cells = 1, brief = 0, n = 1;
+        for (size_t k = i + 1; k <= j; ++k) {
+            if (k < j && words[k].x0 - words[k - 1].x1 < 1.2f * h) { ++n; continue; }
+            brief += n <= 3;
+            if (k < j) ++cells, n = 1;
+        }
+        rows += cells >= 2 && brief * 3 >= cells * 2;
+    }
+    return rows;
 }
 
 // Renders to PGM: compressing a temporary PNG took longer than reading the page.
@@ -465,6 +489,37 @@ void rejoin_lines(PdfBboxPage& page) {
     v = std::move(keep);
 }
 
+// The running head of a scanned page: a page number and a short title side by side in the top row, set apart from the text.
+void mark_running_head(std::vector<DocLine>& lines, float page_h) {
+    if (lines.size() < 7) return;
+    const DocLine* top = nullptr;
+    for (const auto& l : lines) if (!l.text.empty() && (!top || l.y0 < top->y0)) top = &l;
+    if (!top || top->y0 > 0.2f * page_h) return;
+    const float h = std::max(1.f, top->y1 - top->y0), cy = 0.5f * (top->y0 + top->y1);
+    std::vector<DocLine*> row;
+    for (auto& l : lines) if (std::abs(0.5f * (l.y0 + l.y1) - cy) < 0.7f * h && l.y1 - l.y0 < 2.f * h) row.push_back(&l);
+    if (row.size() < 2 || row.size() > 4) return;
+    std::sort(row.begin(), row.end(), [](const DocLine* a, const DocLine* b) { return a->x0 < b->x0; });
+    auto page_number = [](const std::string& t) {
+        size_t d = 0, other = 0;
+        for (unsigned char c : t) if (std::isdigit(c)) ++d; else if (!std::strchr("[]()-. ", c)) ++other;
+        return d >= 1 && d <= 4 && other == 0;
+    };
+    const DocLine* number = page_number(row.front()->text) ? row.front() : page_number(row.back()->text) ? row.back() : nullptr;
+    size_t chars = 0;
+    float bottom = 0.f, next = 1e9f;
+    for (const DocLine* l : row) chars += l->text.size(), bottom = std::max(bottom, l->y1);
+    if (!number || chars > 110) return;
+    for (const auto& l : lines) {
+        if (std::find(row.begin(), row.end(), &l) != row.end()) continue;
+        next = std::min(next, l.y0);
+        // In a table more numbers follow in the same column.
+        if (page_number(l.text) && l.y0 < bottom + 8.f * h && l.x0 < number->x1 && l.x1 > number->x0) return;
+    }
+    if (next < bottom + 0.5f * h) return;
+    for (DocLine* l : row) l->role = "header";
+}
+
 // Notes in the margin, line letters and line numbers stand beside the text, not in it: they follow at the end.
 void take_margin_notes(std::vector<LineBox>& p_boxes, std::vector<DocLine>& p_lines, float width, std::vector<LineBox>& n_boxes, std::vector<DocLine>& n_lines) {
     std::vector<float> x0, x1;
@@ -593,14 +648,33 @@ void add_labels(const std::vector<ReadLabel>& found, std::vector<TWord>& words, 
 }
 
 // Bar charts that a page holds as pictures: areas of even colour are the bars, the letters are read from the picture.
-std::vector<ReadChart> picture_charts(const std::string& pdf, const GlyphPage& gp, const std::string& prefix, const Recognizer& rec, int threads) {
+std::vector<ReadChart> picture_charts(const std::string& pdf, const GlyphPage& gp, const std::function<const GrayImage*()>& grey_page, const std::string& prefix, const Recognizer& rec, int threads) {
     std::vector<ReadChart> out;
     std::vector<PdfRule> pics;
-    for (auto r : gp.images) {
+    for (const auto& im : gp.images) {
+        if (im.photo) continue;
+        PdfRule r = im;
         r = {std::max(r.x0, 0.f), std::max(r.y0, 0.f), std::min(r.x1, gp.width), std::min(r.y1, gp.height)};
         if (r.x1 - r.x0 > 110.f && r.y1 - r.y0 > 70.f && (r.x1 - r.x0) * (r.y1 - r.y0) < 0.8f * gp.width * gp.height) pics.push_back(r);
     }
+    // The page is already there in grey. Only a picture with even areas is worth its colours.
     if (pics.empty() || pics.size() > 6 || gp.width * gp.height > 2e6f) return out;
+    if (const GrayImage* grey = grey_page()) {
+        const GrayImage& seen = *grey;
+        const float q = static_cast<float>(seen.w) / gp.width;
+        std::erase_if(pics, [&](const PdfRule& r) {
+            const int x0 = static_cast<int>(r.x0 * q), y0 = static_cast<int>(r.y0 * q), w = std::min(seen.w, static_cast<int>(r.x1 * q)) - x0, h = std::min(seen.h, static_cast<int>(r.y1 * q)) - y0;
+            if (w < 80 || h < 60) return true;
+            size_t flat = 0, all = 0;
+            for (int y = 0; y < h; y += 3)
+                for (int x = 2; x < w; x += 3) {
+                    const uint8_t* p = seen.px.data() + static_cast<size_t>(y0 + y) * static_cast<size_t>(seen.w) + static_cast<size_t>(x0 + x);
+                    ++all, flat += std::abs(p[0] - p[-2]) < 5;
+                }
+            return flat * 10 < all * 8;
+        });
+    }
+    if (pics.empty()) return out;
     const std::string page = std::to_string(gp.page_idx + 1);
     std::string log;
     constexpr int kDpi = 250;
@@ -822,13 +896,31 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         else for (auto& b : parts) cells.push_back({std::move(b), "", false, lang});
     }
     if (rules.size() < 2 && multi < 3) return {};
+    // Without rules, the gaps of at least three rows must stand above each other. In prose they do not.
+    if (rules.size() < 4) {
+        std::vector<std::pair<float, int>> ends;  // a gap opens or closes
+        for (size_t c = 1; c < cells.size(); ++c)
+            if (!cells[c].read && !cells[c - 1].read && std::abs(cells[c].box.y0 - cells[c - 1].box.y0) < 1.f && cells[c].box.x0 > cells[c - 1].box.x1) ends.push_back({cells[c - 1].box.x1, 1}), ends.push_back({cells[c].box.x0, -1});
+        for (size_t i = 0; i < boxes.size(); ++i)  // entries that the line finder already set apart
+            for (size_t j = 0; j < boxes.size(); ++j) {
+                if (i == j || std::abs(boxes[i].y0 + boxes[i].y1 - boxes[j].y0 - boxes[j].y1) > 0.6f * h || boxes[j].x0 <= boxes[i].x1) continue;
+                if (std::any_of(boxes.begin(), boxes.end(), [&](const LineBox& b) { return std::abs(b.y0 + b.y1 - boxes[i].y0 - boxes[i].y1) < 0.6f * h && b.x0 > boxes[i].x1 && b.x1 < boxes[j].x0; })) continue;
+                ends.push_back({boxes[i].x1, 1}), ends.push_back({boxes[j].x0, -1});
+            }
+        std::sort(ends.begin(), ends.end());
+        int open = 0, most = 0;
+        for (const auto& [x, d] : ends) open += d, most = std::max(most, open);
+        if (most < 3) return {};
+    }
     // The rows of formulas have wide spaces, too, but no ruling lines: nothing to look for, and every cell would be read again.
     if (rules.size() < 4 && std::count_if(lines.begin(), lines.end(), [](const DocLine& l) { return l.text.compare(0, 2, "$$") == 0; }) >= 3) return {};
     parallel_for(static_cast<int>(cells.size()), workers, [&](int k) {
         Cell& c = cells[static_cast<size_t>(k)];
         if (c.read) return;
         GrayImage cr = crop_line(img, c.box, 3);
-        c.text = rec.recognize_twice(cr.px.data(), cr.w, cr.h, c.lang).text;
+        RecResult first = rec.recognize(cr.px.data(), cr.w, cr.h, c.lang);
+        if (first.confidence < 0.9f) rec.second_look(cr.px.data(), cr.w, cr.h, first, c.lang);
+        c.text = std::move(first.text);
         if (c.lang == "en") c.text = fix_latin_confusions(c.text);
         if (c.lang == "ml") c.text = modern_malayalam(c.text);
     });
@@ -1597,13 +1689,21 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::stable_sort(line_order.begin(), line_order.end(), [&](int a, int b) { return boxes[a].x1 - boxes[a].x0 > boxes[b].x1 - boxes[b].x0; });
             parallel_for(static_cast<int>(nl), line_workers, [&](int k) { read_line(static_cast<size_t>(line_order[k])); });
             // Lines that the recognizer doubts get a second look, except on pages of formulas: those are read by the formula model.
-            if (std::count_if(reading.begin(), reading.end(), [](const RecResult& q) { return formula_like(q.text); }) < 3)
-                parallel_for(static_cast<int>(nl), line_workers, [&](int k) {
-                    const auto i = static_cast<size_t>(line_order[k]);
-                    if (reading[i].confidence >= Recognizer::kSure || reading[i].text.size() < 3 || formula_like(reading[i].text)) return;
+            if (std::count_if(reading.begin(), reading.end(), [](const RecResult& q) { return formula_like(q.text); }) < 3) {
+                std::vector<int> doubt;
+                for (size_t i = 0; i < nl; ++i) if (reading[i].confidence < Recognizer::kSure && reading[i].text.size() >= 3 && !formula_like(reading[i].text)) doubt.push_back(static_cast<int>(i));
+                // On a crowded page of small print nearly every line is in doubt: the forty worst, not the whole page twice.
+                if (doubt.size() > 40) {
+                    std::nth_element(doubt.begin(), doubt.begin() + 40, doubt.end(), [&](int a, int b) { return reading[static_cast<size_t>(a)].confidence < reading[static_cast<size_t>(b)].confidence; });
+                    doubt.resize(40);
+                }
+                std::stable_sort(doubt.begin(), doubt.end(), [&](int a, int b) { return boxes[static_cast<size_t>(a)].x1 - boxes[static_cast<size_t>(a)].x0 > boxes[static_cast<size_t>(b)].x1 - boxes[static_cast<size_t>(b)].x0; });
+                parallel_for(static_cast<int>(doubt.size()), line_workers, [&](int k) {
+                    const auto i = static_cast<size_t>(doubt[static_cast<size_t>(k)]);
                     const GrayImage crop = crop_line(img, boxes[i], 3);
                     if (rec->second_look(crop.px.data(), crop.w, crop.h, reading[i])) collapse_spaces(reading[i].text);
                 });
+            }
             // Black scanner borders and page edges read as "!", "|" or "I" between the lines of the text.
             {
                 std::vector<float> left, right;
@@ -1659,7 +1759,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             settle_page_kind();
             // Without a line that reads like a formula, tall lines are letterheads, signatures and large type: nothing for the
             // formula model, whatever the page network marked.
-            has_formulas = formula_cnt > 0;
+            has_formulas = formula_cnt > 0 && static_cast<size_t>(formula_cnt) * 50 >= nl;  // one odd line among 150 is no reason to search the page
             // On pages with formulas the line finder cuts rows at the wide spaces around operators: join them again.
             if (is_math_page && math_rec && math_rec->loaded()) {
                 std::vector<char> prose(nl, 0), keep, grown;
@@ -1927,6 +2027,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 for (const auto& t : page_outs[pi].tables) grids.push_back({t.x0, t.y0, t.x1, t.y1});
                 page_outs[pi].pictures = pictures_on(img, text, grids);
             }
+            mark_running_head(dlines, static_cast<float>(img.h));
+            for (size_t i = 0; i < boxes.size() && i < dlines.size(); ++i) if (dlines[i].role == "header") boxes[i].role = "header";
             page_outs[pi].boxes = std::move(boxes);
             page_outs[pi].lines = std::move(dlines);
             job->pages_done.fetch_add(1, std::memory_order_relaxed);
@@ -1970,9 +2072,10 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
         // 1. Fast path for born-digital PDFs when pdf_mode == "auto":
         //    pdftotext -bbox-layout -> exact word/line boxes -> table_detect -> flow_link_order (99.99% F1!)
         if (is_pdf && pdf_mode == "auto") {
+            auto glyph_dump = std::async(std::launch::async, [&] { return extract_pdf_glyphs(upload_path.string(), max_pages); });
             std::string xml = extract_pdf_bbox_xml(upload_path.string(), max_pages);
             // Exact math from glyph names and positions, spliced in as $...$ / $$...$$ words.
-            auto glyph_pages = parse_glyph_dump(extract_pdf_glyphs(upload_path.string(), max_pages));
+            auto glyph_pages = parse_glyph_dump(glyph_dump.get());
             const bool has_glyphs = !glyph_pages.empty();
             if (has_glyphs) correct_page_frames(xml, glyph_pages);
             if (has_glyphs) restore_lost_letters(xml, glyph_pages);
@@ -2018,6 +2121,20 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 int total_lines = 0;
                 size_t total_tables = 0;
                 page_outs.resize(bpages.size());
+                // The page in grey at reading size; the last one is kept, because several steps look at it.
+                GrayImage kept;
+                int kept_page = -1;
+                auto page_image = [&](int page, size_t bi) -> const GrayImage* {
+                    if (kept_page == page) return &kept;
+                    std::string path;
+                    const std::string pdf = upload_path.string();
+                    kept_page = -1;
+                    const bool ok = render_pdf_page(pdf, page + 1, size_dpi(bpages[bi].width, bpages[bi].height, 200), (tdir / ("pg_" + std::to_string(bi))).string(), path) && load_gray_image(path, kept, nullptr);
+                    if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
+                    if (!ok) return nullptr;
+                    kept_page = page;
+                    return &kept;
+                };
                 // Pages whose text layer is missing, or says something else than the page shows, are read as images.
                 auto read_as_image = [&](const PdfBboxPage& bp, size_t bi) {
                     const GlyphPage* gp = nullptr;
@@ -2037,32 +2154,38 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     const bool stamp = ((pic > 0.5f * bp.width * bp.height) || drawn) && chars < 260;  // a scan with a printed-on case number, or with hardly any text behind it
                     size_t letters = 0, signs = 0;
                     for (char32_t c : decode_utf8(all)) (c > 0xBF || std::isalnum(static_cast<int>(c)) ? letters : signs) += c > 32;
-                    const bool noise = signs > 20 && signs * 2 > letters && !stamp && std::count(all.begin(), all.end(), '.') * 3 < static_cast<long>(signs);  // not dot leaders
+                    const float theirs = english_ratio(all);  // a page of formulas is full of signs, but its words are words
+                    const bool noise = theirs < 0.5f && signs > 20 && signs * 2 > letters && !stamp && std::count(all.begin(), all.end(), '.') * 3 < static_cast<long>(signs);  // not dot leaders
                     // Fonts without a Unicode table: the page shows letters that the text layer does not contain.
                     const size_t mute = static_cast<size_t>(std::count_if(gp->glyphs.begin(), gp->glyphs.end(), [](const PdfGlyph& g) { return !g.uni && g.name.empty(); }));
                     const bool silent = !stamp && mute > 40 && mute * 10 > gp->glyphs.size() * 3;
                     const bool odd = !stamp && !noise && !silent && doubtful_text(all);
                     // A scan with somebody else's reading behind it: ours replaces it if it has clearly more real words.
-                    const float theirs = english_ratio(all);
                     const bool weak = !stamp && !noise && !silent && !odd && is_scanned_page(*gp) && theirs < 0.85f && letters > 150;
                     // The hidden text of a scan never holds usable formulas: a page with several of them is read from its image.
                     const auto formulas = std::count_if(bp.lines.begin(), bp.lines.end(), [](const DocLine& l) { return formula_like(l.text) && !running_text(l.text); });
                     const bool mathy = !stamp && !noise && !silent && !odd && gp->hidden > 100 && is_scanned_page(*gp) && formulas >= 3 && math_rec && math_rec->loaded();
                     const float garbled = stamp || odd || noise || silent ? 0.f : broken_indic(all);
                     if (!stamp && !odd && !noise && !silent && !weak && !mathy && garbled < 0.05f) return false;
-                    std::string path;
-                    GrayImage img;
-                    const std::string pdf = upload_path.string();
-                    const bool ok = render_pdf_page(pdf, bp.page_idx + 1, page_dpi(pdf, bp.page_idx + 1, 200), (tdir / ("oc_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr);
-                    if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
-                    if (!ok) return false;
+                    // Some of the lines are read and compared. Rendering the page takes time: a text layer whose long lines
+                    // hold mostly real words cannot lose, so it is not checked.
+                    std::vector<const DocLine*> pick;
                     if ((odd || weak) && !mathy) {
-                        // Read some of the lines and compare. The text layer loses only against a clear, different reading.
-                        std::vector<const DocLine*> pick;
                         for (const auto& l : bp.lines) if (l.text.size() >= 12 && l.x1 - l.x0 > 4 * (l.y1 - l.y0)) pick.push_back(&l);
                         std::stable_sort(pick.begin(), pick.end(), [](const DocLine* a, const DocLine* b) { return a->text.size() > b->text.size(); });
                         if (pick.size() < 3) return false;
-                        pick.resize(std::min<size_t>(pick.size(), weak ? 24 : 10));
+                        pick.resize(std::min<size_t>(pick.size(), weak ? 14 : 10));
+                        if (weak) {
+                            std::string a;
+                            for (const DocLine* l : pick) a += l->text + "\n";
+                            if (english_ratio(a) > 0.6f || word_share(a) > 0.75f) return false;
+                        }
+                    }
+                    const GrayImage* shown = page_image(bp.page_idx, bi);
+                    if (!shown) return false;
+                    GrayImage img = *shown;
+                    if ((odd || weak) && !mathy) {
+                        // The text layer loses only against a clear, different reading.
                         const float sx = static_cast<float>(img.w) / bp.width, sy = static_cast<float>(img.h) / bp.height;
                         std::vector<char> differs(pick.size(), 0);
                         std::vector<std::string> ours(pick.size());
@@ -2116,18 +2239,27 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     }
                     for (const auto& g : glyph_pages) if (g.page_idx == bp.page_idx && is_scanned_page(g) && (g.hidden > 100 || g.shapes.size() + g.rules.size() < 5)) {  // not a printed page with a background picture
                         rejoin_lines(bp);
+                        mark_running_head(bp.lines, bp.height);
+                        for (const auto& l : bp.lines) if (l.role == "header") for (auto& q : bp.boxes) if (q.id == l.id) q.role = "header";
                         // The text layer of a scan often holds "words" read in its photographs.
                         if (std::count_if(bp.lines.begin(), bp.lines.end(), [](const DocLine& l) { return photo_scrap(l, true); }) < 6) continue;
-                        std::string path;
-                        GrayImage img;
-                        const std::string pdf = upload_path.string();
-                        if (render_pdf_page(pdf, bp.page_idx + 1, 110, (tdir / ("ph_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr)) {
+                        if (const GrayImage* full = page_image(bp.page_idx, bi)) {
+                            // About 100 dots per inch are enough to tell photographs from print.
+                            const int f = std::max(1, static_cast<int>(std::lround(static_cast<float>(full->w) * 72.f / bp.width / 110.f)));
+                            GrayImage img;
+                            img.w = full->w / f, img.h = full->h / f;
+                            img.px.resize(static_cast<size_t>(img.w) * static_cast<size_t>(img.h));
+                            for (int y = 0; y < img.h; ++y)
+                                for (int x = 0; x < img.w; ++x) {
+                                    int sum = 0;
+                                    for (int k = 0; k < f * f; ++k) sum += full->px[static_cast<size_t>(y * f + k / f) * static_cast<size_t>(full->w) + static_cast<size_t>(x * f + k % f)];
+                                    img.px[static_cast<size_t>(y) * static_cast<size_t>(img.w) + static_cast<size_t>(x)] = static_cast<uint8_t>(sum / (f * f));
+                                }
                             const float sx = static_cast<float>(img.w) / bp.width, sy = static_cast<float>(img.h) / bp.height;
                             std::vector<PictureBox> text;
                             for (const auto& w : bp.words) if (w.text.size() >= 3) text.push_back({w.x0 * sx, w.y0 * sy, w.x1 * sx, w.y1 * sy});
                             drop_photo_scraps(bp.lines, find_pictures(img, text, {}), static_cast<float>(img.w) * static_cast<float>(img.h), sx, sy);
                         }
-                        if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                     }
                     total_lines += static_cast<int>(bp.lines.size());
                     std::vector<DocLine> disp_math, rest;
@@ -2166,16 +2298,17 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         std::vector<PdfRule> pics;
                         for (const auto& im : gp->images) {
                             PdfRule q{std::max(0.f, im.x0), std::max(0.f, im.y0), std::min(bp.width, im.x1), std::min(bp.height, im.y1)};
+                            if (im.photo) continue;
                             if (whole || q.x1 - q.x0 < 0.2f * bp.width || (q.x1 - q.x0) * (q.y1 - q.y0) < 0.05f * bp.width * bp.height) continue;
                             size_t inside = 0;
                             for (const auto& w : twords) inside += w.x0 > q.x0 && w.x1 < q.x1 && w.y0 > q.y0 && w.y1 < q.y1;
                             if (inside < 8) pics.push_back(q);
                         }
-                        std::string scan_path;
-                        GrayImage scan;
-                        if ((whole || !pics.empty()) &&
-                            render_pdf_page(upload_path.string(), bp.page_idx + 1, page_dpi(upload_path.string(), bp.page_idx + 1, 200), (tdir / ("tb_" + std::to_string(bp.page_idx))).string(), scan_path) &&
-                            load_gray_image(scan_path, scan, nullptr)) {
+                        static const GrayImage kNone;
+                        // The rules of a scan matter only where words stand in rows of short entries.
+                        const GrayImage* rendered = (whole && table_like_rows(twords) >= 3) || !pics.empty() ? page_image(bp.page_idx, bi) : nullptr;
+                        const GrayImage& scan = rendered ? *rendered : kNone;
+                        if (rendered) {
                             const float sx = bp.width / static_cast<float>(scan.w), sy = bp.height / static_cast<float>(scan.h);
                             if (whole) for (const auto& q : detect_image_rules(scan)) trules.push_back({q.x0 * sx, q.y0 * sy, q.x1 * sx, q.y1 * sy});
                             for (const auto& q : pics) {
@@ -2185,7 +2318,25 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 sub.h = std::min(scan.h - py0, static_cast<int>((q.y1 - q.y0) / sy));
                                 if (sub.w < 100 || sub.h < 60) continue;
                                 for (int y = 0; y < sub.h; ++y) sub.px.insert(sub.px.end(), scan.px.begin() + static_cast<long>(py0 + y) * scan.w + px0, scan.px.begin() + static_cast<long>(py0 + y) * scan.w + px0 + sub.w);
+                                // A table stands on an even ground, and its entries form rows.
+                                {
+                                    std::array<size_t, 32> tone{};
+                                    for (size_t k = 0; k < sub.px.size(); k += 7) ++tone[sub.px[k] >> 3];
+                                    const auto most = static_cast<size_t>(std::max_element(tone.begin(), tone.end()) - tone.begin());
+                                    const size_t ground = tone[most] + (most ? tone[most - 1] : 0) + (most < 31 ? tone[most + 1] : 0);
+                                    if (ground * 7 * 100 < sub.px.size() * 35) continue;
+                                }
                                 auto boxes = detect_printed_lines(sub, bp.page_idx, "pic");
+                                {
+                                    int rows = 0;
+                                    for (const auto& b : boxes) {
+                                        const float cy = b.y0 + b.y1, bh = b.y1 - b.y0;
+                                        const auto right = std::count_if(boxes.begin(), boxes.end(), [&](const LineBox& o) { return o.x0 > b.x1 && std::abs(o.y0 + o.y1 - cy) < 0.8f * bh; });
+                                        const bool first = std::none_of(boxes.begin(), boxes.end(), [&](const LineBox& o) { return o.x1 < b.x0 && std::abs(o.y0 + o.y1 - cy) < 0.8f * bh; });
+                                        rows += first && right >= 1;
+                                    }
+                                    if (boxes.size() < 6 || rows < 3) continue;
+                                }
                                 std::vector<DocLine> lines(boxes.size());
                                 parallel_for(static_cast<int>(boxes.size()), job->threads, [&](int i) {
                                     GrayImage cr = crop_line(sub, boxes[i], 3);
@@ -2200,7 +2351,6 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 }
                             }
                         }
-                        if (!scan_path.empty()) { std::error_code ec; fs::remove(scan_path, ec); }
                         // Charts drawn as shapes. They come first: a table around or across one is a mistake, and its other words stay text.
                         std::vector<ReadChart> drawn_charts;
                         if (!is_scanned_page(*gp) || gp->hidden < 20) {
@@ -2224,7 +2374,19 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 letters.push_back({q.x0, q.y0, q.x1, q.y1, q.rgb, q.box});
                                 curved += !q.box && h > 2.f;
                             }
-                            if (curved >= 30 && letters.size() < 8000) {
+                            // They matter only on pages with bars or curves; reading them takes a large image of the page.
+                            bool plotted = false;
+                            if (curved >= 30 && letters.size() >= 20 && letters.size() < 8000) {
+                                std::vector<PdfRule> bars;
+                                for (const auto& f : gp->fills) if (f.box && f.rgb != 0xFFFFFF && f.x1 - f.x0 > 1.f && f.y1 - f.y0 > 0.5f) bars.push_back({f.x0, f.y0, f.x1, f.y1});
+                                plotted = !find_bar_charts(bars, {}, bp.width, bp.height, true).empty();
+                                for (const auto& l : gp->lines) {
+                                    if (plotted || l.p.size() < 6) continue;
+                                    const auto [xa, xb] = std::minmax_element(l.p.begin(), l.p.end());
+                                    plotted = xb->first - xa->first > 80.f;
+                                }
+                            }
+                            if (plotted) {
                                 std::string path;
                                 GrayImage img;
                                 const std::string pdf = upload_path.string();
@@ -2234,7 +2396,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                             }
                             drawn_charts = read_charts(fills, strokes, twords, bp.width, bp.height, slanted);
-                            for (auto& c : picture_charts(upload_path.string(), *gp, (tdir / ("pc_" + std::to_string(bi))).string(), *rec, n_threads)) drawn_charts.push_back(std::move(c));
+                            for (auto& c : picture_charts(upload_path.string(), *gp, [&] { return page_image(bp.page_idx, bi); }, (tdir / ("pc_" + std::to_string(bi))).string(), *rec, n_threads)) drawn_charts.push_back(std::move(c));
                         }
                         auto on_chart = [&](const BuiltTable& t) {
                             return std::any_of(drawn_charts.begin(), drawn_charts.end(), [&](const ReadChart& c) {

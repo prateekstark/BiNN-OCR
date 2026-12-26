@@ -82,6 +82,22 @@ int main() {
             }
         }
     }
+    // Dense layer with packed weights against the plain one.
+    for (int m : {1, 15, 16, 17, 512, 932})
+        for (int n : {1, 7, 384})
+            for (int P : {1, 2, 5, 6, 7, 13}) {
+                cases++;
+                std::vector<int8_t> w(size_t(m) * n);
+                std::vector<float> scale(m), bias(m), x(size_t(P) * n), y(size_t(P) * m), z(size_t(P) * m);
+                for (auto& v : w) v = int8_t(int(rng() % 255) - 127);
+                for (auto& v : x) v = float(int(rng() % 2001) - 1000) / 500.f;
+                for (int o = 0; o < m; ++o) scale[o] = 0.001f * float(1 + rng() % 9), bias[o] = float(int(rng() % 21) - 10) / 10.f;
+                matmul_i8_f32(w.data(), scale.data(), bias.data(), x.data(), P, m, n, y.data());
+                FloatPanels f;
+                f.init(w.data(), scale.data(), m, n);
+                f.run(x.data(), P, bias.data(), z.data());
+                for (size_t k = 0; k < y.size(); ++k) if (std::abs(y[k] - z[k]) > 1e-3f * (1.f + std::abs(y[k]))) bad++;
+            }
     printf("%d cases, %d wrong outputs\n", cases, bad);
     return bad != 0;
 }

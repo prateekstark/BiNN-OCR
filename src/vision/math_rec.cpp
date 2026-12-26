@@ -447,7 +447,7 @@ struct MathRecognizer::Impl {
     std::vector<DecBlock> dec;
     LayerNormParam dec_norm;
 
-    std::vector<int8_t> head_w;
+    FloatPanels head;
     std::vector<float> head_scale, head_b;
     bool ready = false;
 };
@@ -535,9 +535,7 @@ void MathRecognizer::load(const std::string& binn_path) {
 
     {
         const auto& tv = mf.require("head.w", DType::I8);
-        impl_->head_w.resize(tv.numel());
-        std::memcpy(impl_->head_w.data(), tv.data, tv.numel());
-        impl_->head_scale = copy_f32(mf, "head.scale");
+        impl_->head.init(tv.as_i8(), copy_f32(mf, "head.scale").data(), impl_->V, impl_->D);
         impl_->head_b = copy_f32(mf, "head.b");
     }
     impl_->ready = true;
@@ -814,8 +812,7 @@ MathResult MathRecognizer::recognize(const uint8_t* gray, int w, int h, int max_
         }
 
         impl_->dec_norm.apply(x_b.data(), B, D, xn_b.data());
-        matmul_i8_f32(impl_->head_w.data(), impl_->head_scale.data(), impl_->head_b.data(),
-                      xn_b.data(), B, impl_->V, D, logits_b.data(), nth);
+        impl_->head.run(xn_b.data(), B, impl_->head_b.data(), logits_b.data());
 
         struct Cand { int bidx; int tok; float logp; float prob; };
         std::vector<Cand> cands;

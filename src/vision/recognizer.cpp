@@ -1,5 +1,9 @@
 #include "vision/recognizer.h"
 
+#if defined(__AVX2__)
+#include <immintrin.h>
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -443,6 +447,34 @@ struct Block2dW {
     }
 };
 
+// S = g * S + outer(k, v) and y += q * S for a square S, in strips of 32 columns that stay in registers.
+void retain(float* S, const float* k, const float* q, const float* v, float* y, float g, int n) {
+    int c = 0;
+#if defined(__AVX2__) && defined(__FMA__)
+    const __m256 vg = _mm256_set1_ps(g);
+    for (; c + 32 <= n; c += 32) {
+        const __m256 v0 = _mm256_loadu_ps(v + c), v1 = _mm256_loadu_ps(v + c + 8), v2 = _mm256_loadu_ps(v + c + 16), v3 = _mm256_loadu_ps(v + c + 24);
+        __m256 y0 = _mm256_loadu_ps(y + c), y1 = _mm256_loadu_ps(y + c + 8), y2 = _mm256_loadu_ps(y + c + 16), y3 = _mm256_loadu_ps(y + c + 24);
+        for (int r = 0; r < n; ++r) {
+            float* s = S + static_cast<size_t>(r) * static_cast<size_t>(n) + c;
+            const __m256 kk = _mm256_broadcast_ss(k + r), qq = _mm256_broadcast_ss(q + r);
+            const __m256 s0 = _mm256_fmadd_ps(kk, v0, _mm256_mul_ps(vg, _mm256_loadu_ps(s)));
+            const __m256 s1 = _mm256_fmadd_ps(kk, v1, _mm256_mul_ps(vg, _mm256_loadu_ps(s + 8)));
+            const __m256 s2 = _mm256_fmadd_ps(kk, v2, _mm256_mul_ps(vg, _mm256_loadu_ps(s + 16)));
+            const __m256 s3 = _mm256_fmadd_ps(kk, v3, _mm256_mul_ps(vg, _mm256_loadu_ps(s + 24)));
+            _mm256_storeu_ps(s, s0), _mm256_storeu_ps(s + 8, s1), _mm256_storeu_ps(s + 16, s2), _mm256_storeu_ps(s + 24, s3);
+            y0 = _mm256_fmadd_ps(qq, s0, y0), y1 = _mm256_fmadd_ps(qq, s1, y1), y2 = _mm256_fmadd_ps(qq, s2, y2), y3 = _mm256_fmadd_ps(qq, s3, y3);
+        }
+        _mm256_storeu_ps(y + c, y0), _mm256_storeu_ps(y + c + 8, y1), _mm256_storeu_ps(y + c + 16, y2), _mm256_storeu_ps(y + c + 24, y3);
+    }
+#endif
+    if (c == n) return;
+    for (int r = 0; r < n; ++r) {
+        float* s = S + static_cast<size_t>(r) * static_cast<size_t>(n);
+        for (int e = c; e < n; ++e) s[e] = g * s[e] + k[r] * v[e], y[e] += q[r] * s[e];
+    }
+}
+
 struct RetNetBlockW {
     LayerNormW n1, n2, n3, n4;
     std::vector<float> ai, ao, af, ag;
@@ -511,18 +543,8 @@ struct RetNetBlockW {
                     kr[2 * j + 1] = ku * sn + kv * cs;
                 }
 
-                // Fused S = g * S + outer(kr, v_raw) AND yt += qr @ S (row-major contiguous AVX2 FMA!)
                 float* __restrict yt = sc.attn_out.data() + static_cast<size_t>(t) * D + h * hd;
-                for (int r = 0; r < hd; ++r) {
-                    float* __restrict Sr = S.data() + r * hd;
-                    const float krr = kr[r];
-                    const float qrr = qr[r];
-                    for (int c = 0; c < hd; ++c) {
-                        const float sv = g * Sr[c] + krr * v_raw[c];
-                        Sr[c] = sv;
-                        yt[c] += qrr * sv;
-                    }
-                }
+                retain(S.data(), kr.data(), qr.data(), v_raw, yt, g, hd);
             }
         }
 
@@ -655,8 +677,8 @@ struct Recognizer::Impl {
     std::vector<Conv1BlockW> mix_conv;
     LayerNormW norm;
     std::vector<float> head_w_f32;
-    std::vector<int8_t> head_w_i8;
-    std::vector<float> head_scale, head_b;
+    FloatPanels head_panels;
+    std::vector<float> head_b;
 
     void forward(const uint8_t* gray, int w, std::vector<float>& logits, std::vector<float>& sc_out) const {
         const int W = ((w + 3) / 4) * 4;
@@ -792,8 +814,7 @@ struct Recognizer::Impl {
         norm.run(h.data(), valid_T, D, hn.data());
         logits.resize(static_cast<size_t>(valid_T) * n_cls);
         if (head_i8) {
-            matmul_i8_f32(head_w_i8.data(), head_scale.data(), head_b.data(),
-                          hn.data(), valid_T, n_cls, D, logits.data());
+            head_panels.run(hn.data(), valid_T, head_b.data(), logits.data());
         } else {
             for (int t = 0; t < valid_T; ++t) {
                 const float* hp = hn.data() + static_cast<size_t>(t) * D;
@@ -881,8 +902,7 @@ bool Recognizer::load(const std::string& model_path, std::string* err) {
         im->head_b = copy_f32(mf, "head.b");
         if (im->head_i8) {
             const auto& tv = mf.require("head.w", DType::I8);
-            im->head_w_i8.assign(tv.as_i8(), tv.as_i8() + tv.numel());
-            im->head_scale = copy_f32(mf, "head.scale");
+            im->head_panels.init(tv.as_i8(), copy_f32(mf, "head.scale").data(), im->n_cls, im->D);
         } else {
             im->head_w_f32 = copy_f32(mf, "head.w");
         }

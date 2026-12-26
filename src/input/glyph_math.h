@@ -19,6 +19,7 @@ struct PdfGlyph {
 };
 
 struct PdfRule { float x0, y0, x1, y1; };
+struct PdfImage : PdfRule { bool photo = false; };
 struct PdfFill { float x0, y0, x1, y1; uint32_t rgb; bool box; };  // filled shape; box: an upright rectangle
 struct PdfLine { uint32_t rgb; float width; std::vector<std::pair<float, float>> p; };       // stroked line
 
@@ -29,7 +30,7 @@ struct GlyphPage {
     std::vector<PdfGlyph> rotated;  // text that does not run left to right (margin stamps, sideways tables)
     size_t hidden = 0;              // invisible glyphs: the OCR layer of a scanned page
     std::vector<PdfRule> rules;
-    std::vector<PdfRule> images;
+    std::vector<PdfImage> images;
     std::vector<PdfRule> shapes, boxes;  // drawn shapes with curves or slanted lines; filled boxes
     std::vector<PdfFill> fills;  // every filled shape with its colour, in drawing order
     std::vector<PdfLine> lines;

@@ -71,6 +71,14 @@ void finish_w1a8(const int32_t* acc, float lo, float step, const float* w_sum, c
 // Patches per call of w1a8 that keep one panel of weights and the patches in the first-level cache.
 inline int patch_tile(size_t stride) { return stride <= 256 ? 64 : stride <= 700 ? 24 : 12; }
 
+// Weights of a dense layer (m outputs, n inputs) as floats, 16 outputs side by side. y = x * w' + bias for P rows of x.
+struct FloatPanels {
+    int m = 0, n = 0;
+    std::vector<float> w;  // panels of 16 outputs: n rows of 16
+    void init(const int8_t* weights, const float* scale, int outputs, int inputs);
+    void run(const float* x, int P, const float* bias, float* y) const;
+};
+
 // Fast AVX2 int8-weight x float32-activation matrix multiply:
 // Y[p, o] = (sum_d W_i8[o, d] * X[p, d]) * scale[o] + bias[o]
 void matmul_i8_f32(const int8_t* w, const float* scale, const float* bias,

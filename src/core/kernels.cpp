@@ -953,6 +953,63 @@ void bitorch_bgemm_w1a1(const uint64_t* A_packed, const uint64_t* B_packed, floa
     }
 }
 
+namespace {
+// R rows of x against one panel. Sixteen outputs take two registers a row, so six rows fill the register file.
+template <int R>
+AVX2 void panel_kernel(const float* w, int n, const float* x, size_t xs, float* out) {
+    __m256 a[R], b[R];
+    for (int r = 0; r < R; ++r) a[r] = b[r] = _mm256_setzero_ps();
+    for (int d = 0; d < n; ++d, w += 16) {
+        const __m256 w0 = _mm256_loadu_ps(w), w1 = _mm256_loadu_ps(w + 8);
+        for (int r = 0; r < R; ++r) {
+            const __m256 v = _mm256_broadcast_ss(x + static_cast<size_t>(r) * xs + d);
+            a[r] = _mm256_fmadd_ps(v, w0, a[r]);
+            b[r] = _mm256_fmadd_ps(v, w1, b[r]);
+        }
+    }
+    for (int r = 0; r < R; ++r) _mm256_storeu_ps(out + r * 16, a[r]), _mm256_storeu_ps(out + r * 16 + 8, b[r]);
+}
+}  // namespace
+
+void FloatPanels::init(const int8_t* weights, const float* scale, int outputs, int inputs) {
+    m = outputs, n = inputs;
+    const int panels = (m + 15) / 16;
+    w.assign(static_cast<size_t>(panels) * 16 * static_cast<size_t>(n), 0.f);
+    for (int o = 0; o < m; ++o)
+        for (int d = 0; d < n; ++d)
+            w[static_cast<size_t>(o / 16) * 16 * static_cast<size_t>(n) + static_cast<size_t>(d) * 16 + static_cast<size_t>(o % 16)] = scale[o] * static_cast<float>(weights[static_cast<size_t>(o) * static_cast<size_t>(n) + static_cast<size_t>(d)]);
+}
+
+void FloatPanels::run(const float* x, int P, const float* bias, float* y) const {
+    const auto N = static_cast<size_t>(n);
+    float out[6 * 16];
+    for (int p0 = 0; p0 * 16 < m; ++p0) {
+        const float* pw = w.data() + static_cast<size_t>(p0) * 16 * N;
+        const int o0 = p0 * 16, no = std::min(16, m - o0);
+        for (int p = 0; p < P; p += 6) {
+            const int r = std::min(6, P - p);
+            const float* xp = x + static_cast<size_t>(p) * N;
+            if (has_avx2) {
+                switch (r) {
+                    case 6: panel_kernel<6>(pw, n, xp, N, out); break;
+                    case 5: panel_kernel<5>(pw, n, xp, N, out); break;
+                    case 4: panel_kernel<4>(pw, n, xp, N, out); break;
+                    case 3: panel_kernel<3>(pw, n, xp, N, out); break;
+                    case 2: panel_kernel<2>(pw, n, xp, N, out); break;
+                    default: panel_kernel<1>(pw, n, xp, N, out);
+                }
+            } else {
+                std::fill(out, out + 96, 0.f);
+                for (int q = 0; q < r; ++q)
+                    for (int d = 0; d < n; ++d)
+                        for (int k = 0; k < 16; ++k) out[q * 16 + k] += xp[static_cast<size_t>(q) * N + static_cast<size_t>(d)] * pw[d * 16 + k];
+            }
+            for (int q = 0; q < r; ++q)
+                for (int k = 0; k < no; ++k) y[static_cast<size_t>(p + q) * static_cast<size_t>(m) + static_cast<size_t>(o0 + k)] = out[q * 16 + k] + bias[o0 + k];
+        }
+    }
+}
+
 void matmul_i8_f32(const int8_t* w, const float* scale, const float* bias,
                    const float* x, int P, int m, int n, float* y, int threads) {
 #if defined(__x86_64__)
