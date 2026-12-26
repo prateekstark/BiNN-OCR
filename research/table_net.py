@@ -194,16 +194,17 @@ def main():
     dev = "cuda" if torch.cuda.is_available() else "cpu"; net = Net(a.d, a.layers).to(dev); ema = Net(a.d, a.layers).to(dev); ema.load_state_dict(net.state_dict()); opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=0.02); first, best = 1, 0
     if os.path.exists(a.out + "/last.pt"): z = torch.load(a.out + "/last.pt", map_location=dev); net.load_state_dict(z["raw"]); ema.load_state_dict(z["net"]); opt.load_state_dict(z["opt"]); first, best = z["step"] + 1, z["best"] if z.get("nval") == len(D["val"]) else 0  # other data, other validation tables
     print(f"{len(D['train'])} train, {len(D['val'])} validation tables, {sum(p.numel() for p in net.parameters())} weights, from step {first}, {time.time() - t0:.0f} s", flush=True)
-    it = iter(torch.utils.data.DataLoader(Stream(D["train"], a.bs, first), batch_size=None, num_workers=a.workers, prefetch_factor=6 if a.workers else None, pin_memory=dev == "cuda")); t0 = time.time(); total = 0.0
+    it = iter(torch.utils.data.DataLoader(Stream(D["train"], a.bs, first), batch_size=None, num_workers=a.workers, prefetch_factor=6 if a.workers else None, pin_memory=dev == "cuda")); t0 = time.time(); total = recent = 0.0
     for step in range(first, a.steps + 1):
         for q in opt.param_groups: q["lr"] = a.lr * min(1, step / 1000) * (0.02 + 0.98 * 0.5 * (1 + math.cos(math.pi * step / a.steps)))
         b, col, new = next(it); b = {k: v.to(dev, non_blocking=True) for k, v in b.items()}; col, new = col.to(dev), new.to(dev); pc, pn = net(b); m = new >= 0
-        loss = F.binary_cross_entropy_with_logits(pc, col) + F.binary_cross_entropy_with_logits(pn[m], new[m]); opt.zero_grad(set_to_none=True); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step(); total += loss.detach()
+        loss = F.binary_cross_entropy_with_logits(pc, col) + F.binary_cross_entropy_with_logits(pn[m], new[m]); opt.zero_grad(set_to_none=True); loss.backward(); nn.utils.clip_grad_norm_(net.parameters(), 1.0); opt.step(); total += loss.detach(); recent += loss.detach()
         with torch.no_grad():
             k = min(0.9995, step / (step + 100))
             for p, q in zip(ema.parameters(), net.parameters()): p.lerp_(q, 1 - k) if p.is_floating_point() else None
+        if step % 100 == 0: v = (time.time() - t0) / (step - first + 1); print(f"{time.strftime('%H:%M:%S')}  {step:,} of {a.steps:,} ({100 * step / a.steps:.1f} %)  loss {float(recent) / min(100, step - first + 1):.4f}  {v:.2f} s/step  {(a.steps - step) * v / 3600:.1f} h left", flush=True); recent = 0.0
         if step % a.every == 0 or step == a.steps:
-            c, h = check(ema, clean, dev), check(ema, hard, dev); v = (c[2] + h[2]) / 2
+            c, h = check(ema, clean, dev), check(ema, hard, dev); v = float(c[2] + h[2]) / 2
             print(f"step {step} loss {float(total) / a.every:.4f} | as printed: columns {c[0]:.3f} rows {c[1]:.3f} both {c[2]:.3f} | augmented: columns {h[0]:.3f} rows {h[1]:.3f} both {h[2]:.3f} | {(time.time() - t0) / (step - first + 1):.3f} s/step", flush=True); total = 0.0
             z = dict(net=ema.state_dict(), d=a.d, layers=a.layers, step=step, both=v)
             if v >= best: best = v; torch.save(z, a.out + "/best.pt")
