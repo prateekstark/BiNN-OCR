@@ -447,3 +447,18 @@ Question: does a small model find columns and rows clearly better than the rules
 |---|---|---|---|---|
 | as printed | 0.873 | 0.491 | 0.908 | 0.724 |
 | augmented | 0.710 | 0.280 | 0.712 | 0.511 |
+
+**First answers (27 December).** The float model at a third of its training, put into the parser in place of the rules' grid but inside the regions that the rules find,
+on the tuning half of the ParseBench-2 table pages (weighted): rules 61.4, model on tables without a drawn grid 62.7, model on all tables 60.6. So drawn grids stay with the rules.
+
+**Leak found.** 35 papers of the benchmark (58 tables, behind `complex_table_headers`) were in the PubTables-1M sample of this float model. It will not ship and teaches no other
+model; its numbers for `complex_table_headers` do not count. `research/table_benchmark_papers.json` keeps all 101 papers out of every later run.
+
+**What ships is W1A8:** 1-bit weights and 8-bit activations in all large layers and in the word table (2.6 of 2.7 million weights); the small layers for the 20 features and the
+answers are not 1-bit. It is trained from scratch with straight-through signs; `--rule ivon` and `--rule bayes` learn the same model with IVON-sign or BayesBiNN 2.0 for comparison.
+
+## 19. Charts, second round (27 December)
+
+Tuning half 63.5 -> 67.3, check half 51.9 -> 55.2 (looked at once, for confirmation). 1,710 other pages (olmOCR dev set and ParseBench-2 tables, tuning half) did not change.
+New: pies and rings (share of a slice = its area, printed values where they agree), single and stacked areas, categories in two levels ("2020 Q2"), sideways names,
+scales on the right. The three scatter pages with a score of zero are pictures and stay unread.
