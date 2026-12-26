@@ -50,7 +50,7 @@ register_pipeline(PipelineSpec(pipeline_name="binnocr", provider_name="binnocr",
 def fingerprint(build, models):
     """SHA-256 of the programs and models that make the output. gate.py compares it with the build under test."""
     import hashlib
-    files = [Path(build) / n for n in ("binnocr-server", "binnocr-pdfglyphs")] + [Path(models) / n for n in ("best.binn", "math_1bit.binn", "pagenet_multi_1bit.binn")]
+    files = [Path(build) / n for n in ("binnocr-server", "binnocr-pdfglyphs")] + [Path(models) / n for n in ("best.binn", "math_1bit.binn", "pagenet_multi_1bit.binn", "indic_letters.bin")]
     return {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in files}
 
 

@@ -12,12 +12,14 @@
 #include <fstream>
 #include <functional>
 #include <limits>
+#include <map>
 #include <stdexcept>
 #include <unordered_map>
 #include <unordered_set>
 
 #include "core/kernels.h"
 #include "core/model_file.h"
+#include "text/letter_lm.h"
 #include "text/unicode.h"
 
 namespace binnocr {
@@ -678,6 +680,7 @@ struct Recognizer::Impl {
     LayerNormW norm;
     std::vector<float> head_w_f32;
     FloatPanels head_panels;
+    LetterLM letters;
     std::vector<float> head_b;
 
     void forward(const uint8_t* gray, int w, std::vector<float>& logits, std::vector<float>& sc_out) const {
@@ -836,10 +839,13 @@ Recognizer::Recognizer(Recognizer&&) noexcept = default;
 Recognizer& Recognizer::operator=(Recognizer&&) noexcept = default;
 
 bool Recognizer::load(const std::string& model_path, std::string* err) {
+    LetterLM letters;
+    letters.load(model_path.substr(0, model_path.find_last_of('/') + 1) + "indic_letters.bin");  // optional
     ModelFile mf;
     if (!mf.load_file(model_path, err)) return false;
     try {
         auto im = std::make_unique<Impl>();
+        im->letters = std::move(letters);
         im->file_bytes = mf.file_bytes();
         const std::string_view meta = mf.require("meta.json", DType::UTF8).as_utf8();
         im->mixer = json_str(meta, "mixer");
@@ -1069,6 +1075,65 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
             return out;
         };
 
+        // CTC prefix search over the likely letters of every frame, with a letter model inside of words.
+        auto decode_letters = [&](const LetterLM::Script& lm, bool mask, const std::string& lang) -> std::vector<Emit> {
+            constexpr float kLm = 0.35f, kLetter = 0.5f;
+            constexpr size_t kBeams = 8, kTop = 6;
+            const auto allowed = build_allowed(mask, lang);
+            struct Beam { std::vector<Emit> out; float blank = -1e9f, end = -1e9f, lm = 0; uint32_t last = LetterLM::kStart; bool word = false; float score() const { return add(blank, end) + lm; } static float add(float a, float b) { const float m = std::max(a, b); return m < -1e8f ? m : m + std::log1p(std::exp(std::min(a, b) - m)); } };
+            const auto inside = [&](char32_t cp) { return LetterLM::letter(cp) && (static_cast<uint32_t>(cp) & ~0x7Fu) == lm.base; };
+            std::vector<Beam> beams(1);
+            beams[0].blank = 0;
+            std::vector<std::pair<float, int>> top;
+            for (int t = 0; t < T; ++t) {
+                const float* lp = logits.data() + static_cast<size_t>(t) * impl_->n_cls;
+                top.clear();
+                float best = lp[0];
+                for (int c = 1; c < impl_->n_cls; ++c) if (allowed[c]) best = std::max(best, lp[c]);
+                float z = 0;
+                for (int c = 0; c < impl_->n_cls; ++c) if ((c == 0 || allowed[c]) && lp[c] > best - 16.f) { z += std::exp(lp[c] - best); if (c && lp[c] > best - 9.f) top.emplace_back(lp[c], c); }
+                const float norm = best + std::log(z), blank = lp[0] - norm;
+                if (blank > -0.0005f) { for (auto& b : beams) b.blank = Beam::add(b.blank, b.end) + blank, b.end = -1e9f; continue; }
+                if (top.size() > kTop) std::partial_sort(top.begin(), top.begin() + kTop, top.end(), std::greater<>()), top.resize(kTop);
+                std::map<std::u32string, Beam> next;
+                for (const auto& b : beams) {
+                    std::u32string s;
+                    for (const auto& e : b.out) s += e.cp;
+                    const float all = Beam::add(b.blank, b.end);
+                    auto stay = [&]() -> Beam& { auto [it, fresh] = next.try_emplace(s, b); if (fresh) it->second.blank = it->second.end = -1e9f; return it->second; };
+                    { Beam& q = stay(); q.blank = Beam::add(q.blank, all + blank); }
+                    for (const auto& [v, c] : top) {
+                        const char32_t cp = impl_->vocab[c - 1];
+                        const float p = v - norm;
+                        const bool again = !b.out.empty() && b.out.back().cp == cp;
+                        if (again) { Beam& q = stay(); q.end = Beam::add(q.end, b.end + p); }
+                        const float from = again ? b.blank : all;
+                        if (from < -1e8f) continue;
+                        auto [it, fresh] = next.try_emplace(s + cp, b);
+                        Beam& q = it->second;
+                        if (fresh) {
+                            q.blank = q.end = -1e9f;
+                            q.out.push_back({cp, t, v});
+                            if (inside(cp)) {
+                                const uint32_t letter = static_cast<uint32_t>(cp) & 0x7F;
+                                q.lm += kLm * lm.lp(b.last, letter) + kLetter;
+                                q.last = (b.last << 7 | letter) & 0x1FFFFF, q.word = true;
+                            } else {
+                                if (b.word) q.lm += kLm * lm.lp(b.last, LetterLM::kEdge);
+                                q.last = LetterLM::kStart, q.word = false;
+                            }
+                        }
+                        q.end = Beam::add(q.end, from + p);
+                    }
+                }
+                beams.clear();
+                for (auto& [s, b] : next) beams.push_back(std::move(b));
+                if (beams.size() > kBeams) std::partial_sort(beams.begin(), beams.begin() + kBeams, beams.end(), [](const Beam& a, const Beam& b) { return a.score() > b.score(); }), beams.resize(kBeams);
+            }
+            for (auto& b : beams) if (b.word) b.lm += kLm * lm.lp(b.last, LetterLM::kEdge);
+            return std::max_element(beams.begin(), beams.end(), [](const Beam& a, const Beam& b) { return a.score() < b.score(); })->out;
+        };
+
         auto decode_ctc_beam = [&](bool mask, const std::string& lang, float& c_sum, int& c_cnt) -> std::vector<Emit> {
             const auto allowed = build_allowed(mask, lang);
             const EnLexModel& lm = en_lex_model();
@@ -1258,6 +1323,14 @@ RecResult Recognizer::recognize(const uint8_t* gray, int w, int h, const std::st
             use_mask = true;
             emits = decode_greedy(true, slice_lang, c_sum, c_cnt);
             n_indic = 0;
+        }
+
+        // Doubtful lines of an Indic script: search again with the letter model of the script.
+        if (n_indic >= 2 && n_indic > n_latin && c_cnt && c_sum < 0.985f * static_cast<float>(c_cnt)) {
+            std::map<uint32_t, int> blocks;
+            for (const auto& e : emits) if (LetterLM::letter(e.cp)) ++blocks[static_cast<uint32_t>(e.cp) & ~0x7Fu];
+            const auto main = std::max_element(blocks.begin(), blocks.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+            if (const auto* lm = main == blocks.end() ? nullptr : impl_->letters.find(main->first + 5)) emits = decode_letters(*lm, use_mask, slice_lang);
         }
 
         // Upgrade English/Latin non-math prose lines from 1-step greedy to K=8 CTC Prefix Beam Search

@@ -420,3 +420,15 @@ Cutting 200 pages of Library of Congress letters again with the new finder gave 
 2,851), nearly all of it typed. The transcripts keep the line breaks on 16 of 200 pages, so lines cannot be matched by their number, and keeping lines by
 their position between two good ones adds about 1 to 3 %, some of them wrong. The line finding of section 11 is done, without a gain in the score. Old handwriting
 needs a recognizer trained for it (stage 6, about 40 Colab units).
+
+**Letter models.** `models/indic_letters.bin` (665 KB, made by `train/export_letter_lm.py` from the training texts) says for nine scripts how likely a letter is
+after the last three of its word. The recognizer uses it only for lines below a confidence of 0.985 and never for digits. Errors:
+
+| Set | Without | With |
+|---|---|---|
+| Scanned words, validation | 2.49 % | 2.10 % |
+| Printed lines, validation | 3.48 % | 2.37 % |
+| Mozhi test, character accuracy | 97.48 % | 97.92 % |
+| Mozhi line pages, character accuracy | 94.96 % | 95.76 % |
+
+Every language gains on every set. The printed lines come from the same generator as the training texts, so their gain is flattered.
