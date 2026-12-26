@@ -454,6 +454,10 @@ on the tuning half of the ParseBench-2 table pages (weighted): rules 61.4, model
 **Leak found.** 35 papers of the benchmark (58 tables, behind `complex_table_headers`) were in the PubTables-1M sample of this float model. It will not ship and teaches no other
 model; its numbers for `complex_table_headers` do not count. `research/table_benchmark_papers.json` keeps all 101 papers out of every later run.
 
+**W1A8 in the parser, unfinished (step 52,000 of the first run):** 61.2, below the rules (61.4). Taking the better of the two on every page would give 64.7. Two causes that more training
+does not remove: the model did not see ruling lines, and 128 places are too few for tables of 30 columns. The next run has synthetic ruling lines, 192 places and repeated
+columns, and starts from those weights.
+
 **What ships is W1A8:** 1-bit weights and 8-bit activations in all large layers and in the word table (2.6 of 2.7 million weights); the small layers for the 20 features and the
 answers are not 1-bit. It is trained from scratch with straight-through signs; `--rule ivon` and `--rule bayes` learn the same model with IVON-sign or BayesBiNN 2.0 for comparison.
 
@@ -462,3 +466,6 @@ answers are not 1-bit. It is trained from scratch with straight-through signs; `
 Tuning half 63.5 -> 67.3, check half 51.9 -> 55.2 (looked at once, for confirmation). 1,710 other pages (olmOCR dev set and ParseBench-2 tables, tuning half) did not change.
 New: pies and rings (share of a slice = its area, printed values where they agree), single and stacked areas, categories in two levels ("2020 Q2"), sideways names,
 scales on the right. The three scatter pages with a score of zero are pictures and stay unread.
+
+Third round, same night: tuning half 67.3 -> 69.2, check half 55.2 -> 56.3; 350 other pages did not change. New: bar panels side by side that share their row names,
+stacks drawn as nested bars, two-digit years, one series in two shades, numbers of a line that crosses the bars. About 1.2 of the 1.9 points come from one report.

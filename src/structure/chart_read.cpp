@@ -26,6 +26,18 @@ float mid(std::vector<float> v) {
     return v[v.size() / 2];
 }
 
+// The year of "1996", "'96" or "96"; 0 for other text.
+int year_of(std::string s) {
+    if (s.rfind("'", 0) == 0) s = s.substr(1); else if (s.rfind("\xE2\x80\x99", 0) == 0) s = s.substr(3);
+    if ((s.size() != 4 && s.size() != 2) || !std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); })) return 0;
+    const int v = std::atoi(s.c_str());
+    return s.size() == 2 ? (v >= 50 ? 1900 + v : 2000 + v) : v >= 1000 && v < 3000 ? v : 0;
+}
+std::string like_year(int y, const std::string& form) {  // written as the other years are
+    const std::string t = std::to_string(y);
+    return form.size() >= 4 && std::isdigit(static_cast<unsigned char>(form[0])) ? t : form.substr(0, form.size() - 2) + t.substr(2);
+}
+
 // "1,250", "-3.5%", "$4.2bn", "(12)", "−0.75"
 std::optional<Number> number(std::string s) {
     for (const char* minus : {"\xE2\x88\x92", "\xE2\x80\x93", "\xE2\x80\x90", "\xE2\x80\x91"})
@@ -125,6 +137,34 @@ public:
             if (!again) bars.push_back({f.b, f.rgb, {}, false});
         }
         if (bars.size() < 3 || bars.size() > 5000) return out;
+        // A stack drawn as bars over each other that all begin at the base line: of each only the part that no later one covers is seen.
+        {
+            std::vector<Seg> seen;
+            std::vector<char> done(bars.size(), 0);
+            for (size_t k = 0; k < bars.size(); ++k) {
+                if (done[k]) continue;
+                std::vector<size_t> up, down;
+                for (size_t q = k; q < bars.size(); ++q) {
+                    if (done[q] || std::abs(bars[q].b.x0 - bars[k].b.x0) > 0.15f || std::abs(bars[q].b.x1 - bars[k].b.x1) > 0.15f) continue;
+                    if (std::abs(bars[q].b.y1 - bars[k].b.y1) < 0.15f) up.push_back(q);
+                    if (std::abs(bars[q].b.y0 - bars[k].b.y0) < 0.15f) down.push_back(q);
+                }
+                const bool rises = up.size() >= down.size();
+                const auto& g = rises ? up : down;
+                float cover = 0;
+                for (size_t n = g.size(); n-- > 0;) {
+                    Seg q = bars[g[n]];
+                    done[g[n]] = 1;
+                    const float len = q.b.y1 - q.b.y0;
+                    if (len < cover + 0.3f && cover > 0) continue;
+                    if (rises) q.b.y1 -= cover; else q.b.y0 += cover;
+                    cover = len;
+                    seen.push_back(q);
+                }
+            }
+            bars = std::move(seen);
+        }
+        if (bars.size() < 3) return out;
         std::sort(bars.begin(), bars.end(), [](const Seg& a, const Seg& b) { return a.b.x1 - a.b.x0 < b.b.x1 - b.b.x0; });
         std::vector<std::pair<float, std::vector<Column>>> failed;
         for (size_t i = 0; i < bars.size();) {
@@ -728,7 +768,7 @@ private:
             std::map<int, std::vector<int>> rows;
             for (int w : band) {
                 const std::string& t = words_[static_cast<size_t>(w)].text;
-                if (t.size() == 4 && (t[0] == '1' || t[0] == '2') && std::all_of(t.begin(), t.end(), [](unsigned char ch) { return std::isdigit(ch); })) rows[static_cast<int>(std::lround(box_[static_cast<size_t>(w)].cy() / 2))].push_back(w);
+                if (year_of(t)) rows[static_cast<int>(std::lround(box_[static_cast<size_t>(w)].cy() / 2))].push_back(w);
             }
             for (auto it = rows.begin(); it != rows.end(); ++it) {
                 std::vector<int> row = it->second;
@@ -737,7 +777,7 @@ private:
                 double sx = 0, sy = 0, sxx = 0, sxy = 0;
                 const double n = static_cast<double>(row.size());
                 const auto X = [&](int w) { return static_cast<double>(box_[static_cast<size_t>(w)].cx()); };
-                const auto V = [&](int w) { return std::atof(words_[static_cast<size_t>(w)].text.c_str()); };
+                const auto V = [&](int w) { return static_cast<double>(year_of(words_[static_cast<size_t>(w)].text)); };
                 for (int w : row) sx += X(w), sy += V(w), sxx += X(w) * X(w), sxy += X(w) * V(w);
                 const double det = n * sxx - sx * sx;
                 if (det <= 0) continue;
@@ -753,7 +793,7 @@ private:
                 }
                 if (!fits) continue;
                 have = names.size();
-                for (size_t k = 0; k < names.size(); ++k) names[k] = std::to_string(std::lround(year[k] - off)), cat[k].clear();
+                for (size_t k = 0; k < names.size(); ++k) names[k] = like_year(static_cast<int>(std::lround(year[k] - off)), words_[static_cast<size_t>(row[0])].text), cat[k].clear();
                 cat[0] = row;
                 break;
             }
@@ -1596,7 +1636,7 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
         for (const auto& q : tk) {
             cat.push_back({tilted.empty() ? label(q.w) : slanted_[static_cast<size_t>(tilted[cat.size()])].text, q.b.cx()});
             const std::string& s = cat.back().first;
-            if (s.size() == 4 && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isdigit(c); }) && s[0] >= '1' && s[0] <= '2') year.push_back(std::atof(s.c_str()));
+            if (const int y = year_of(s)) year.push_back(y);
         }
         float slot = (cat.back().second - cat.front().second) / static_cast<float>(cat.size() - 1);
         ReadChart out;
@@ -1608,7 +1648,7 @@ void Reader::lines(const std::vector<ChartLine>& in, std::vector<ReadChart>& bar
                 const double per = (cat.back().second - cat.front().second) / (year.back() - year.front());
                 const auto x = [&](double y) { return static_cast<float>(cat.front().second + (y - year.front()) * per); };
                 std::vector<std::pair<std::string, float>> all;
-                for (int y = static_cast<int>(year.front()); ; ++y) { if (x(y) > u.x1 + 0.3 * per) break; all.push_back({std::to_string(y), x(y)}); }
+                for (int y = static_cast<int>(year.front()); ; ++y) { if (x(y) > u.x1 + 0.3 * per) break; all.push_back({like_year(y, cat[0].first), x(y)}); }
                 if (all.size() >= cat.size()) cat = all, slot = static_cast<float>(per);
             }
         }
@@ -1791,6 +1831,14 @@ std::vector<ReadChart> read_charts(const std::vector<ChartFill>& all, const std:
         upright.lines(bands, out);
     }
     if (const auto dots = upright.dot_series(lines, out); !dots.empty()) upright.lines(dots, out);
+    // One series in two shades, for instance dark where a difference is certain: two columns of one name that never have a value in the same row.
+    for (auto& c : out)
+        for (size_t a = 1; a < c.rows[0].size(); ++a)
+            for (size_t b = a + 1; b < c.rows[0].size();) {
+                const bool one = c.rows[0][a] == c.rows[0][b] && std::all_of(c.rows.begin() + 1, c.rows.end(), [&](const auto& row) { return row.size() == c.rows[0].size() && (row[a].empty() || row[b].empty()); });
+                if (!one) { ++b; continue; }
+                for (auto& row : c.rows) { if (row[a].empty()) row[a] = row[b]; row.erase(row.begin() + static_cast<long>(b)); }
+            }
     // Shaded cells of a table look like bars, but a chart leaves few numbers inside of it unexplained.
     std::erase_if(out, [&](const ReadChart& c) {
         size_t left = 0;

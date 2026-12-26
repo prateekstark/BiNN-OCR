@@ -14,7 +14,7 @@
 namespace binnocr {
 namespace {
 
-constexpr int kBins = 128, kMaxWords = 384, kMaxLines = 96, kFeat = 20;
+constexpr int kBins = 192, kMaxWords = 512, kMaxLines = 96, kFeat = 24;
 
 bool digit(char32_t c) { return (c >= '0' && c <= '9') || (c >= 0x966 && c < 0xD70 && (c & 0x7F) >= 0x66 && (c & 0x7F) <= 0x6F); }
 bool upper(char32_t c) { return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3A9) || (c >= 0x400 && c <= 0x42F); }
@@ -153,7 +153,7 @@ bool TableNet::load(const std::string& path) {
     return true;
 }
 
-bool TableNet::ask(const std::vector<TWord>& words, const std::vector<int>& ids, Answer& A) const {
+bool TableNet::ask(const std::vector<TWord>& words, const std::vector<int>& ids, const std::vector<TRule>& rules, Answer& A) const {
     A = {};
     struct W { float x0, y0, x1, y1; std::u32string t; };
     std::vector<W> w;
@@ -200,6 +200,23 @@ bool TableNet::ask(const std::vector<TWord>& words, const std::vector<int>& ids,
         for (int i : l) row[static_cast<size_t>(i)] = n, s += cy(i);
         at[static_cast<size_t>(n)] = s / static_cast<float>(l.size());
     }
+    // Ruling lines: level ones between two text lines, upright ones beside words and across places.
+    struct Ruled { float a, z, at; };
+    std::vector<Ruled> level, post;
+    float y0 = 1e9f, y1 = -1e9f;
+    for (const auto& q : w) y0 = std::min(y0, q.y0), y1 = std::max(y1, q.y1);
+    for (const auto& q : rules) {
+        if (q.x1 - q.x0 >= q.y1 - q.y0) level.push_back({q.x0, q.x1, 0.5f * (q.y0 + q.y1)});
+        else post.push_back({q.y0, q.y1, 0.5f * (q.x0 + q.x1)});
+    }
+    std::vector<std::vector<Ruled>> above(static_cast<size_t>(nl) + 1);
+    for (int n = 0; n <= nl; ++n) {
+        const float from = n ? at[static_cast<size_t>(n - 1)] : at[0] - 2.5f * h, to = n < nl ? at[static_cast<size_t>(n)] : at.back() + 2.5f * h;
+        for (const auto& q : level) if (q.at > from && q.at < to) above[static_cast<size_t>(n)].push_back(q);
+    }
+    auto share = [&](const std::vector<Ruled>& v) { float s = 0; for (const auto& q : v) s += std::max(0.f, std::min(q.z, x1) - std::max(q.a, x0)); return std::min(1.f, s / X); };
+    auto over = [&](const std::vector<Ruled>& v, float c) { return float(std::any_of(v.begin(), v.end(), [&](const Ruled& q) { return q.a < c && c < q.z; })); };
+    auto fence = [&](float a, float b, float y) { return float(std::any_of(post.begin(), post.end(), [&](const Ruled& q) { return a < q.at && q.at < b && q.a < y && y < q.z; })); };
     // tokens: words, places, lines
     const int T = nw + kBins + nl, d = d_;
     std::vector<float> z(static_cast<size_t>(T * d), 0.f);
@@ -219,6 +236,9 @@ bool TableNet::ask(const std::vector<TWord>& words, const std::vector<int>& ids,
             const float left = k ? (q.x0 - w[static_cast<size_t>(l[k - 1])].x1) / h : 9.f, right = k + 1 < l.size() ? (w[static_cast<size_t>(l[k + 1])].x0 - q.x1) / h : 9.f;
             float f[kFeat] = {(q.x0 - x0) / X, (q.x1 - x0) / X, static_cast<float>(n) / kMaxLines, std::min(4.f, (q.y1 - q.y0) / h) / 2, std::clamp(left, -1.f, 9.f) / 9, std::clamp(right, -1.f, 9.f) / 9, float(k == 0), X / h / 100};
             text_features(q.t, f + 8);
+            const float cx = 0.5f * (q.x0 + q.x1), my = 0.5f * (q.y0 + q.y1);
+            f[20] = over(above[static_cast<size_t>(n)], cx), f[21] = over(above[static_cast<size_t>(n) + 1], cx);
+            f[22] = fence(k ? w[static_cast<size_t>(l[k - 1])].x1 - 1 : q.x0 - 2 * h, q.x0 + 1, my), f[23] = fence(q.x1 - 1, k + 1 < l.size() ? w[static_cast<size_t>(l[k + 1])].x0 + 1 : q.x1 + 2 * h, my);
             add(word_, f, tok(i)); plus(emb_, hash_word(q.t), tok(i)); plus(pos_, n, tok(i)); wave(0.5f * (f[0] + f[1]), tok(i)); plus(kind_, 0, tok(i));
         }
         const auto& a = w[static_cast<size_t>(l.front())];
@@ -226,14 +246,18 @@ bool TableNet::ask(const std::vector<TWord>& words, const std::vector<int>& ids,
                           (a.x0 - x0) / X, (w[static_cast<size_t>(l.back())].x1 - x0) / X, static_cast<float>(l.size()) / 30, 0, static_cast<float>(nl) / kMaxLines};
         for (int i : l) f[6] += std::any_of(w[static_cast<size_t>(i)].t.begin(), w[static_cast<size_t>(i)].t.end(), digit) / static_cast<float>(l.size());
         text_features(a.t, f + 8);
+        const auto &up = above[static_cast<size_t>(n)], &under = above[static_cast<size_t>(n) + 1];
+        f[20] = share(up), f[21] = share(under), f[22] = std::min(1.f, static_cast<float>(up.size()) / 8), f[23] = float(!level.empty());
         float* t = tok(nw + kBins + n);
         add(line_, f, t); plus(pos_, n, t); wave(f[3], t); plus(kind_, 2, t);
     }
     for (int b = 0; b < kBins; ++b) {
         const float c = x0 + (x1 - x0) * (static_cast<float>(b) + 0.5f) / kBins;
-        float over = 0;
-        for (const auto& q : w) over += q.x0 < c && q.x1 > c;
-        const float f[kFeat] = {(static_cast<float>(b) + 0.5f) / kBins, over / static_cast<float>(nw), std::min(1.f, over / static_cast<float>(nl)), float(over == 0), X / h / 100};
+        float hit = 0, ruled = 0;
+        const float step = (x1 - x0) / kBins;
+        for (const auto& q : w) hit += q.x0 < c && q.x1 > c;
+        for (const auto& q : post) if (std::abs(q.at - c) <= step) ruled += std::max(0.f, std::min(q.z, y1) - std::max(q.a, y0)) / std::max(1.f, y1 - y0);
+        const float f[kFeat] = {(static_cast<float>(b) + 0.5f) / kBins, hit / static_cast<float>(nw), std::min(1.f, hit / static_cast<float>(nl)), float(hit == 0), X / h / 100, std::min(1.f, ruled), float(!post.empty())};
         add(bin_, f, tok(nw + b)); wave(f[0], tok(nw + b)); plus(kind_, 1, tok(nw + b));
     }
     // encoder
@@ -287,14 +311,16 @@ bool TableNet::ask(const std::vector<TWord>& words, const std::vector<int>& ids,
     return true;
 }
 
-bool TableNet::rebuild(BuiltTable& t, const std::vector<TWord>& words, float sure) const {
+bool TableNet::rebuild(BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules, float sure) const {
     std::vector<int> ids;
     for (size_t i = 0; i < words.size(); ++i) {
         const float cx = 0.5f * (words[i].x0 + words[i].x1), cy = 0.5f * (words[i].y0 + words[i].y1);
         if (cx > t.x0 - 1 && cx < t.x1 + 1 && cy > t.y0 - 1 && cy < t.y1 + 1) ids.push_back(static_cast<int>(i));
     }
     Answer a;
-    if (!ok() || !ask(words, ids, a)) return false;
+    std::vector<TRule> near;
+    for (const auto& q : rules) if (q.x1 > t.x0 - 5 && q.x0 < t.x1 + 5 && q.y1 > t.y0 - 8 && q.y0 < t.y1 + 8) near.push_back(q);
+    if (!ok() || !ask(words, ids, near, a)) return false;
     float doubt = 0;  // the least certain of the answers about columns and rows
     for (float p : a.start) doubt = std::max(doubt, std::min(p, 1 - p));
     const float X = a.x1 - a.x0;

@@ -23,10 +23,10 @@ public:
         float x0 = 0, x1 = 0;
     };
     // False when the table is too small or too large for the model.
-    bool ask(const std::vector<TWord>& words, const std::vector<int>& ids, Answer& a) const;
+    bool ask(const std::vector<TWord>& words, const std::vector<int>& ids, const std::vector<TRule>& rules, Answer& a) const;
 
     // Sets the grid of a table that was found by the rules anew. False, and no change, when the model has no clear answer.
-    bool rebuild(BuiltTable& t, const std::vector<TWord>& words, float sure = 0.f) const;
+    bool rebuild(BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules, float sure = 0.f) const;
 
 private:
     struct Linear { int in = 0, out = 0; std::vector<float> w, b; };
