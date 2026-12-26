@@ -4,8 +4,10 @@ Every training sample is made afresh by research/table_aug.py; training goes on 
 
     python research/table_net.py --data fintab.jsonl.gz pubtab.jsonl.gz --out research/full/table_v1 [--steps 200000]
 """
-import argparse, collections, gzip, json, math, os, random, re, time
+import argparse, collections, gzip, json, math, os, random, re, sys, time
 import numpy as np, torch, torch.nn as nn, torch.nn.functional as F
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ste_layers import STEBinaryLinear, sign_ste
 
 BINS, MAXW, MAXL = 128, 384, 96
 
@@ -52,11 +54,57 @@ def hash_word(t):
     return v % 2048
 
 
+def eight_bits(x):
+    """Values of a token on 255 even steps between its smallest and its largest one, as w1a8 in src/core/kernels.h takes them."""
+    lo, hi = x.amin(-1, keepdim=True), x.amax(-1, keepdim=True); step = ((hi - lo) / 255).clamp(min=1e-8)
+    return x + (((x - lo) / step).round() * step + lo - x).detach()
+
+
+BAYES = False  # --rule bayes: the stored value is the natural parameter of a Bernoulli posterior
+
+
+def one_bit(w, training):
+    """The 1-bit weights: signs with a straight-through gradient, or (BayesBiNN 2.0) a sample of the posterior while training and its mode afterwards."""
+    if not (BAYES and training): return sign_ste(w)
+    u = torch.rand_like(w).clamp_(1e-6, 1 - 1e-6); soft = torch.tanh(w + 0.5 * torch.log(u / (1 - u))); return torch.where(soft >= 0, 1.0, -1.0).to(w.dtype) + (soft - soft.detach())
+
+
+class BitLinear(STEBinaryLinear):
+    """1-bit weights, 8-bit activations."""
+    def forward(s, x): return F.linear(eight_bits(x), one_bit(s.weight, s.training) * s.alpha[:, None], s.bias)
+
+
+class BitBlock(nn.Module):
+    def __init__(s, d, heads):
+        super().__init__(); s.h = heads; s.n1, s.n2, s.n3, s.n4 = (nn.LayerNorm(d) for _ in range(4)); s.qkv, s.out = BitLinear(d, 3 * d, True), BitLinear(d, d, True); s.up, s.down = BitLinear(d, 3 * d, True), BitLinear(3 * d, d, True)
+
+    def forward(s, x, mask):
+        B, T, d = x.shape; q, k, v = s.qkv(s.n1(x)).view(B, T, 3, s.h, d // s.h).permute(2, 0, 3, 1, 4)
+        y = F.scaled_dot_product_attention(q, k, v, attn_mask=~mask[:, None, None]).transpose(1, 2).reshape(B, T, d); x = x + s.n2(s.out(y))
+        return x + s.n4(s.down(F.relu(s.up(s.n3(x)))))
+
+
+class BitEncoder(nn.Module):
+    def __init__(s, d, layers, heads): super().__init__(); s.b = nn.ModuleList(BitBlock(d, heads) for _ in range(layers))
+
+    def forward(s, x, src_key_padding_mask):
+        for b in s.b: x = b(x, src_key_padding_mask)
+        return x
+
+
+class BitEmbedding(nn.Module):
+    def __init__(s, n, d): super().__init__(); s.weight = nn.Parameter(torch.empty(n, d).uniform_(-1, 1)); s.weight._ste = True; s.alpha = nn.Parameter(torch.full((d,), 0.05))
+
+    def forward(s, i): return F.embedding(i, one_bit(s.weight, s.training)) * s.alpha
+
+
 class Net(nn.Module):
-    def __init__(s, d=128, layers=4, heads=4):
+    """w1a8: all large layers and the word table have 1-bit weights and 8-bit activations; the small layers for the 20 features and the answers do not."""
+    def __init__(s, d=128, layers=4, heads=4, w1a8=False):
         super().__init__(); s.word, s.bin, s.line = nn.Linear(20, d), nn.Linear(20, d), nn.Linear(20, d); s.emb = nn.Embedding(2048, d); s.pos = nn.Embedding(MAXL, d); s.kind = nn.Embedding(3, d); nn.init.normal_(s.emb.weight, std=0.02); nn.init.normal_(s.pos.weight, std=0.02); nn.init.normal_(s.kind.weight, std=0.02)
         s.freq = nn.Parameter(2 ** torch.arange(6).float() * math.pi, requires_grad=False); s.xs = nn.Linear(12, d)
         l = nn.TransformerEncoderLayer(d, heads, 3 * d, 0.05, "gelu", batch_first=True, norm_first=True); s.enc = nn.TransformerEncoder(l, layers, enable_nested_tensor=False); s.norm = nn.LayerNorm(d); s.col, s.new = nn.Linear(d, 1), nn.Linear(d, 1)
+        if w1a8: s.enc, s.emb = BitEncoder(d, layers, heads), BitEmbedding(2048, d)
         s.ask, s.at, s.up, s.top = nn.Linear(d, 96), nn.Linear(d, 48), nn.Linear(d, 48), nn.Linear(d, 48)  # every word points at the place of its first and last column and at the first line of its row
 
     def wave(s, x): a = x[..., None] * s.freq; return s.xs(torch.cat([a.sin(), a.cos()], -1))
@@ -146,6 +194,8 @@ def example(T, g, plain=False):
 
 
 def read(paths, limit=0):
+    # Papers whose tables are in the benchmark (ParseBench-2, complex_table_headers) are never read.
+    banned = set(json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "table_benchmark_papers.json")))); left_out = 0
     """Packed tables, by part. Validation: a tenth of the companies or papers, none of whose tables is trained on; the test part is left out."""
     import zlib, table_aug as A
     out = dict(train=[], val=[])
@@ -154,12 +204,13 @@ def read(paths, limit=0):
         with gzip.open(p, "rt") as z:
             for l in z:
                 d = json.loads(l)
+                if d["id"].split("_")[0] in banned: left_out += 1; continue
                 if d["objects"][-1] == ["split", "test"] or not 4 <= len(d["words"]) <= MAXW: continue
                 T = A.parse(d)
                 if not T: continue
                 v = zlib.crc32(d["id"].split("_")[0].encode()) % 10 == 0; out["val" if v else "train"].append((len(d["words"]), zlib.compress(json.dumps(T[:3] + (list(T[3].items()),), separators=(",", ":")).encode(), 1))); n += 1
                 if limit and n >= limit: break
-    return out
+    print(left_out, "tables of benchmark papers left out", flush=True); return out
 
 
 def unpack(b):
@@ -196,19 +247,27 @@ def check(net, V, dev):
 
 
 def main():
-    ap = argparse.ArgumentParser(); ap.add_argument("--data", required=True, nargs="+"); ap.add_argument("--out", required=True); ap.add_argument("--steps", type=int, default=200000); ap.add_argument("--bs", type=int, default=24); ap.add_argument("--lr", type=float, default=6e-4); ap.add_argument("--d", type=int, default=128); ap.add_argument("--layers", type=int, default=4); ap.add_argument("--max", type=int, default=0); ap.add_argument("--workers", type=int, default=3); ap.add_argument("--every", type=int, default=2000); ap.add_argument("--amp", action="store_true"); a = ap.parse_args()
+    ap = argparse.ArgumentParser(); ap.add_argument("--data", required=True, nargs="+"); ap.add_argument("--out", required=True); ap.add_argument("--steps", type=int, default=200000); ap.add_argument("--bs", type=int, default=24); ap.add_argument("--lr", type=float, default=6e-4); ap.add_argument("--d", type=int, default=128); ap.add_argument("--layers", type=int, default=4); ap.add_argument("--max", type=int, default=0); ap.add_argument("--workers", type=int, default=3); ap.add_argument("--every", type=int, default=2000); ap.add_argument("--amp", action="store_true"); ap.add_argument("--w1a8", action="store_true"); ap.add_argument("--rule", default="ste", choices=["ste", "ivon", "bayes"], help="how 1-bit weights are learned: straight-through, IVON-sign, BayesBiNN 2.0 (the last two need bayesbinn2.0)"); a = ap.parse_args()
+    global BAYES; BAYES = a.rule == "bayes"; torch.manual_seed(0)
     os.makedirs(a.out, exist_ok=True); t0 = time.time(); D = read(a.data, a.max); g = random.Random(7); pick = g.sample(D["val"], min(480, len(D["val"])))
     clean = [e for e in (example(unpack(x[1]), g, True) for x in pick) if e]; hard = [e for e in (example(unpack(x[1]), g) for x in pick) if e]
-    dev = "cuda" if torch.cuda.is_available() else "cpu"; net = Net(a.d, a.layers).to(dev); ema = Net(a.d, a.layers).to(dev); ema.load_state_dict(net.state_dict()); opt = torch.optim.AdamW(net.parameters(), a.lr, weight_decay=0.02); first, best = 1, 0; scale = torch.amp.GradScaler(dev, enabled=a.amp, init_scale=1024.0)
+    dev = "cuda" if torch.cuda.is_available() else "cpu"; net = Net(a.d, a.layers, w1a8=a.w1a8).to(dev); ema = Net(a.d, a.layers, w1a8=a.w1a8).to(dev); ema.load_state_dict(net.state_dict()); bits = [p for p in net.parameters() if getattr(p, "_ste", False)]; rest = [p for p in net.parameters() if not getattr(p, "_ste", False)]
+    opt = torch.optim.AdamW([dict(params=rest, weight_decay=0.02)] + ([dict(params=bits, weight_decay=0.0)] if bits else []), a.lr); ivon, wide = None, 8.0 if BAYES else 1.0
+    if BAYES: [p.data.mul_(0.5) for p in bits + [p for p in ema.parameters() if getattr(p, "_ste", False)]]; opt.param_groups[1]["times"] = 8.0
+    if a.rule == "ivon":
+        sys.path.insert(0, os.path.expanduser("~/Projects/bayesbinn2.0")); from bayesbinn2.ivon import IVONSign
+        opt = torch.optim.AdamW(rest, a.lr, weight_decay=0.02); ivon = IVONSign([dict(params=bits, ivon=True, lr=a.lr, weight_decay=1e-6, ess=1e11, hess_init=1e-8, estimator="vadam")])  # the best setting of its sweep
+    first, best = 1, 0; scale = torch.amp.GradScaler(dev, enabled=a.amp, init_scale=1024.0)
     if os.path.exists(a.out + "/last.pt"): z = torch.load(a.out + "/last.pt", map_location=dev); net.load_state_dict(z["raw"]); ema.load_state_dict(z["net"]); opt.load_state_dict(z["opt"]); first, best = z["step"] + 1, z["best"] if z.get("nval") == len(D["val"]) else 0  # other data, other validation tables
-    print(f"{len(D['train'])} train, {len(D['val'])} validation tables, {sum(p.numel() for p in net.parameters())} weights, from step {first}, {time.time() - t0:.0f} s", flush=True)
+    print(f"{len(D['train'])} train, {len(D['val'])} validation tables, {sum(p.numel() for p in net.parameters())} weights, {sum(p.numel() for p in bits)} of them 1-bit, from step {first}, {time.time() - t0:.0f} s", flush=True)
     it = iter(torch.utils.data.DataLoader(Stream(D["train"], a.bs, first), batch_size=None, num_workers=a.workers, prefetch_factor=6 if a.workers else None, pin_memory=dev == "cuda")); t0 = time.time(); total = recent = 0.0
     for step in range(first, a.steps + 1):
-        for q in opt.param_groups: q["lr"] = a.lr * min(1, step / 1000) * (0.02 + 0.98 * 0.5 * (1 + math.cos(math.pi * step / a.steps)))
+        for q in opt.param_groups + (ivon.param_groups if ivon else []): q["lr"] = q.get("times", 1.0) * a.lr * min(1, step / 1000) * (0.02 + 0.98 * 0.5 * (1 + math.cos(math.pi * step / a.steps)))
         b, col, new, word = next(it); b = {k: v.to(dev, non_blocking=True) for k, v in b.items()}; col, new, word = col.to(dev), new.to(dev), word.to(dev); m = new >= 0
+        if ivon: ivon.sample()
         with torch.autocast(dev, dtype=torch.float16, enabled=a.amp): pc, pn, *pw = net(b)
         loss = F.binary_cross_entropy_with_logits(pc.float(), col) + F.binary_cross_entropy_with_logits(pn.float()[m], new[m]) + 0.3 * sum(F.cross_entropy(q.float().flatten(0, 1), word[..., k].flatten(), ignore_index=-1) for k, q in enumerate(pw))
-        opt.zero_grad(set_to_none=True); scale.scale(loss).backward(); scale.unscale_(opt); nn.utils.clip_grad_norm_(net.parameters(), 1.0); scale.step(opt); scale.update(); total += loss.detach(); recent += loss.detach()
+        net.zero_grad(set_to_none=True); scale.scale(loss).backward(); scale.unscale_(opt); nn.utils.clip_grad_norm_(net.parameters(), 1.0); scale.step(opt); scale.update(); ivon and ivon.step(); [p.data.clamp_(-wide, wide) for p in bits]; total += loss.detach(); recent += loss.detach()
         with torch.no_grad():
             k = min(0.9995, step / (step + 100))
             for p, q in zip(ema.parameters(), net.parameters()): p.lerp_(q, 1 - k) if p.is_floating_point() else None
@@ -216,7 +275,7 @@ def main():
         if step % a.every == 0 or step == a.steps:
             c, h = check(ema, clean, dev), check(ema, hard, dev); v = float(c[2] + h[2]) / 2
             print(f"step {step} loss {float(total) / a.every:.4f} | as printed: columns {c[0]:.3f} rows {c[1]:.3f} all {c[2]:.3f} words {c[3]:.4f} | augmented: columns {h[0]:.3f} rows {h[1]:.3f} all {h[2]:.3f} words {h[3]:.4f} | {(time.time() - t0) / (step - first + 1):.3f} s/step", flush=True); total = 0.0
-            z = dict(net=ema.state_dict(), d=a.d, layers=a.layers, step=step, both=v)
+            z = dict(net=ema.state_dict(), d=a.d, layers=a.layers, w1a8=a.w1a8, rule=a.rule, step=step, both=v)
             if v >= best: best = v; torch.save(z, a.out + "/best.pt")
             torch.save(dict(z, raw=net.state_dict(), opt=opt.state_dict(), best=best, nval=len(D["val"])), a.out + "/last.tmp"); os.replace(a.out + "/last.tmp", a.out + "/last.pt")
 
