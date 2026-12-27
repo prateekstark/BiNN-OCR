@@ -43,6 +43,7 @@
 #include "input/text_style.h"
 #include "structure/chart_read.h"
 #include "structure/rule_table.h"
+#include "structure/table_net.h"
 #include "text/unicode.h"
 #include "vision/image_rules.h"
 #include "input/pdf_bbox.h"
@@ -310,6 +311,7 @@ struct ServerState {
     std::map<std::string, std::shared_ptr<Recognizer>> cache;
     std::shared_ptr<MathRecognizer> math_rec;
     std::shared_ptr<PageNet> page_net;
+    std::shared_ptr<TableNet> table_net;
 
     std::mutex job_mu;
     std::map<std::string, std::shared_ptr<ParseJob>> jobs;
@@ -417,6 +419,11 @@ float text_similarity(const std::string& a, const std::string& b) {
         }
     }
     return 1.f - static_cast<float>(d[y.size()]) / static_cast<float>(std::max(x.size(), y.size()));
+}
+
+// The table model sets the grid of every table without drawn columns, unless it is unsure.
+void model_grid(const TableNet* net, BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules) {
+    if (net && !ruled_grid(t, words, rules)) net->rebuild(t, words, rules);
 }
 
 // Share of the text that stands in words of four and more letters, in any script. Scattered signs have hardly any.
@@ -1129,7 +1136,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                    bool is_pdf, int max_pages, int dpi, std::string pdf_mode,
                    std::shared_ptr<Recognizer> rec,
                    std::shared_ptr<MathRecognizer> math_rec,
-                   std::shared_ptr<PageNet> page_net) {
+                   std::shared_ptr<PageNet> page_net, std::shared_ptr<TableNet> table_net) {
     struct Cleanup { fs::path p; ~Cleanup() { std::error_code ec; fs::remove_all(p, ec); } } cleanup{tdir};
 
     auto fail = [&](const std::string& msg) {
@@ -2453,6 +2460,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             });
                         }
                         for (auto& t : built) {
+                            model_grid(table_net.get(), t, twords, trules);
                             for (auto& row : t.block.table_rows) for (auto& c : row) c = rtl_line(c);
                             for (auto& row : t.block.table_cells) for (auto& c : row) c.text = rtl_line(c.text);
                         }
@@ -2505,6 +2513,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 split.table_y0.erase(split.table_y0.begin() + static_cast<long>(ti));
                                 continue;
                             }
+                            if (rebuilt) model_grid(table_net.get(), b, twords, trules);
                             if (rebuilt) t.table_rows = std::move(b.block.table_rows), t.table_cells = std::move(b.block.table_cells);
                             ++ti;
                         }
@@ -2908,8 +2917,9 @@ std::string job_to_json(const ParseJob& job, bool include_output) {
 
 // Pages can need hundreds of megabytes for a moment: give them back, or a long-running server keeps them.
 void run_job_and_trim(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload_path, bool is_pdf, int max_pages, int dpi, std::string pdf_mode,
-                      std::shared_ptr<Recognizer> rec, std::shared_ptr<MathRecognizer> math_rec, std::shared_ptr<PageNet> page_net) {
-    run_parse_job(std::move(job), std::move(tdir), std::move(upload_path), is_pdf, max_pages, dpi, std::move(pdf_mode), std::move(rec), std::move(math_rec), std::move(page_net));
+                      std::shared_ptr<Recognizer> rec, std::shared_ptr<MathRecognizer> math_rec, std::shared_ptr<PageNet> page_net,
+                      std::shared_ptr<TableNet> table_net) {
+    run_parse_job(std::move(job), std::move(tdir), std::move(upload_path), is_pdf, max_pages, dpi, std::move(pdf_mode), std::move(rec), std::move(math_rec), std::move(page_net), std::move(table_net));
 #ifdef __GLIBC__
     malloc_trim(0);
 #endif
@@ -3087,10 +3097,10 @@ void handle_client(int fd, ServerState* st) {
                         return a.first.size() != b.first.size() ? a.first.size() < b.first.size() : a.first < b.first; }));
                 st->jobs[job->id] = job;
             }
-            std::thread(run_job_and_trim, job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net).detach();
+            std::thread(run_job_and_trim, job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net, st->table_net).detach();
             send_http(fd, 202, "Accepted", "application/json", job_to_json(*job, false));
         } else {
-            run_job_and_trim(job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net);
+            run_job_and_trim(job, tdir, upload_path, is_pdf, max_pages, dpi, pdf_mode, rec, st->math_rec, st->page_net, st->table_net);
             int code = (job->status == "done") ? 200 : 400;
             send_http(fd, code, code == 200 ? "OK" : "Bad Request", "application/json; charset=utf-8",
                       job_to_json(*job, true));
@@ -3166,6 +3176,12 @@ int main(int argc, char** argv) {
         } else {
             std::cerr << "binnocr-server: warning: failed to load pagenet_multi_1bit.binn: " << perr << "\n";
         }
+    }
+
+    auto tnet = std::make_shared<TableNet>();
+    if (tnet->load((fs::path(st.models_dir) / "table_1bit.bin").string())) {
+        st.table_net = std::move(tnet);
+        std::printf("Table model loaded: table_1bit.bin\n");
     }
 
     int srv = ::socket(AF_INET, SOCK_STREAM, 0);

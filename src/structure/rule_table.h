@@ -16,6 +16,7 @@ struct BuiltTable {
     std::vector<float> cuts;  // column borders, left to right
     bool drawn = false;       // framed by at least three wide rules
     DocBlock block;  // role "table"; table_rows (plain grid) and table_cells (with spans)
+    std::vector<float> row_y;  // middle of the first text line of every row
 };
 
 // A sentence cut into one word per cell: real cells do not consist of "of" or "the" alone.

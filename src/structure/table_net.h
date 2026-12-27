@@ -25,8 +25,12 @@ public:
     // False when the table is too small or too large for the model.
     bool ask(const std::vector<TWord>& words, const std::vector<int>& ids, const std::vector<TRule>& rules, Answer& a) const;
 
-    // Sets the grid of a table that was found by the rules anew. False, and no change, when the model has no clear answer.
-    bool rebuild(BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules, float sure = 0.f) const;
+    // Sets the grid of a table that was found by the rules anew. False, and no change, when the model has no clear answer:
+    // the mean doubt about the columns and the row of a word and the share of words outside their columns are limited.
+    static constexpr float kDoubt = 0.06f, kAstray = 0.1f, kOutside = 0.05f;
+    // Borders and rows of the rules count when the model gives them at least this share.
+    static constexpr float kMaybe = 0.15f;
+    bool rebuild(BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules) const;
 
 private:
     struct Linear { int in = 0, out = 0; std::vector<float> w, b; };

@@ -8,6 +8,7 @@
 #include "emit/ir.h"
 #include "structure/reading_order.h"
 #include "structure/table_detect.h"
+#include "structure/table_net.h"
 
 using namespace binnocr;
 
@@ -111,6 +112,28 @@ int main() {
         const std::string js = emit_json(doc);
         assert(js.find("\"page_sizes\": [[612,792]]") != std::string::npos);
         assert(js.find("\"box\": [50,100,100,110]") != std::string::npos);
+    }
+
+    // Table model: a damaged file is refused; with the shipped file a plain table keeps its rows and columns.
+    {
+        TableNet none;
+        assert(!none.load("/dev/null") && !none.ok());
+        std::vector<TWord> words;
+        const char* text[5][4] = {{"Item", "2023", "2024", "Total"}, {"Revenue", "1,250", "1,310", "2,560"}, {"Costs", "830", "865", "1,695"}, {"Taxes", "120", "131", "251"}, {"Profit", "300", "314", "614"}};
+        for (int r = 0; r < 5; ++r) for (int c = 0; c < 4; ++c) words.push_back({50.f + 90 * c, 100.f + 16 * r, 50.f + 90 * c + 40, 110.f + 16 * r, text[r][c]});
+        BuiltTable t;
+        t.x0 = 48, t.y0 = 98, t.x1 = 362, t.y1 = 176;
+        const BuiltTable before = t;
+        assert(!none.rebuild(t, words, {}) && t.block.table_rows.empty());
+        TableNet net;
+        for (const char* path : {"models/table_1bit.bin", "../models/table_1bit.bin"}) if (net.load(path)) break;
+        if (net.ok()) {
+            assert(net.rebuild(t, words, {}));
+            assert(t.block.table_rows.size() == 5 && t.cuts.size() == 3);
+            for (size_t r = 0; r < 5; ++r) for (size_t c = 0; c < 4; ++c) assert(t.block.table_rows[r][c] == text[r][c]);
+            BuiltTable small = before;
+            assert(!net.rebuild(small, {words[0], words[1]}, {}));  // too few words
+        }
     }
 
     std::cout << "test_parser: all assertions passed\n";

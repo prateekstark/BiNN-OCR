@@ -1021,7 +1021,8 @@ bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule
     }
 
     const auto wide_rules = std::count_if(H.begin(), H.end(), [&](const TRule& r) { return r.x1 - r.x0 > 0.6f * W; });
-    out = BuiltTable{X0, Y0, X1, Y1, cuts, wide_rules >= 3, {}};
+    out = BuiltTable{X0, Y0, X1, Y1, cuts, wide_rules >= 3, {}, {}};
+    for (size_t li = 0; li < lines.size(); ++li) if (li == 0 || row_of[li] != row_of[li - 1]) out.row_y.push_back(lines[li].cy());
     out.block.role = "table";
     for (size_t r = 0; r < nr; ++r) {
         std::vector<std::string> plain(nc);

@@ -1,20 +1,23 @@
 #include "structure/table_net.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <numbers>
 #include <set>
 
+#include "core/parallel.h"
 #include "text/unicode.h"
 
 namespace binnocr {
 namespace {
 
-constexpr int kBins = 192, kMaxWords = 512, kMaxLines = 96, kFeat = 24;
+constexpr int kBins = 192, kMaxWords = 512, kMaxLines = 96, kFeat = 24, kWorkers = 8;
 
 bool digit(char32_t c) { return (c >= '0' && c <= '9') || (c >= 0x966 && c < 0xD70 && (c & 0x7F) >= 0x66 && (c & 0x7F) <= 0x6F); }
 bool upper(char32_t c) { return (c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3A9) || (c >= 0x400 && c <= 0x42F); }
@@ -61,11 +64,46 @@ void norm(float* x, int n, int d, const std::vector<float>& w, const std::vector
     }
 }
 
+// e^x for x <= 0 in a form that the compiler turns into vector code; relative error below 1e-6.
+inline float exp_below(float x) {
+    x = std::max(x, -80.f);
+    const auto n = static_cast<int32_t>(x * 1.44269504f - 0.5f);
+    const float r = x - static_cast<float>(n) * 0.693147181f;
+    const float p = 1.f + r * (1.f + r * (0.5f + r * (0.166666667f + r * (0.0416666667f + r * (0.00833333333f + r * 0.00138888889f)))));
+    return p * std::bit_cast<float>((n + 127) << 23);
+}
+
 void softmax(float* x, int n) {
-    const float m = *std::max_element(x, x + n);
-    float s = 0;
-    for (int i = 0; i < n; ++i) s += x[i] = std::exp(x[i] - m);
+    float m = x[0], s = 0;
+    for (int i = 1; i < n; ++i) m = std::max(m, x[i]);
+    for (int i = 0; i < n; ++i) x[i] = exp_below(x[i] - m);
+    for (int i = 0; i < n; ++i) s += x[i];
     for (int i = 0; i < n; ++i) x[i] /= s;
+}
+
+// Matrix product c = a * b. b lies in panels of 16 columns (panel, row, column), and c has room for whole panels.
+typedef float V8 __attribute__((vector_size(32), aligned(4)));
+constexpr int kPanel = 16;
+
+template <int R>
+void tile(const float* a, size_t lda, const float* b, int inner, float* c, size_t ldc) {
+    V8 s[R][2] = {};
+    for (int i = 0; i < inner; ++i, b += kPanel) {
+        const V8 x = *reinterpret_cast<const V8*>(b), y = *reinterpret_cast<const V8*>(b + 8);
+        for (int r = 0; r < R; ++r) {
+            const float v = a[static_cast<size_t>(r) * lda + static_cast<size_t>(i)];
+            s[r][0] += x * v, s[r][1] += y * v;
+        }
+    }
+    for (int r = 0; r < R; ++r) std::memcpy(c + static_cast<size_t>(r) * ldc, s[r], sizeof s[r]);
+}
+
+void product(const float* a, size_t lda, int rows, const float* b, int inner, int cols, float* c, size_t ldc) {
+    for (int k = 0; k < cols; k += kPanel, b += static_cast<size_t>(inner) * kPanel) {
+        int r = 0;
+        for (; r + 4 <= rows; r += 4) tile<4>(a + static_cast<size_t>(r) * lda, lda, b, inner, c + static_cast<size_t>(r) * ldc + k, ldc);
+        for (; r < rows; ++r) tile<1>(a + static_cast<size_t>(r) * lda, lda, b, inner, c + static_cast<size_t>(r) * ldc + k, ldc);
+    }
 }
 
 float sigmoid(float x) { return 1.f / (1.f + std::exp(-x)); }
@@ -261,35 +299,55 @@ bool TableNet::ask(const std::vector<TWord>& words, const std::vector<int>& ids,
         add(bin_, f, tok(nw + b)); wave(f[0], tok(nw + b)); plus(kind_, 1, tok(nw + b));
     }
     // encoder
+    // Only attention looks at other tokens. All the rest of a layer, and the first step of the next one, is done block by block
+    // in one parallel loop.
     const int hd = d / heads_;
-    const auto size = static_cast<size_t>(T * d);
-    std::vector<float> x, q(size * 3), y(size), part(size), s(static_cast<size_t>(T)), keys(static_cast<size_t>(T * hd)), values(static_cast<size_t>(T * hd));
+    const auto whole = [](int n) { return static_cast<size_t>((n + kPanel - 1) / kPanel * kPanel); };
+    const size_t wide = whole(T), deep = whole(hd), key_size = wide * static_cast<size_t>(hd), value_size = deep * static_cast<size_t>(T);
+    std::vector<float> q(static_cast<size_t>(T * d) * 3), keys(key_size * static_cast<size_t>(heads_)), values(value_size * static_cast<size_t>(heads_));
     const float scale = 1.f / std::sqrt(static_cast<float>(hd));
-    for (const auto& L : layers_) {
-        x = z;
-        norm(x.data(), T, d, L.n[0], L.b[0]);
-        L.qkv.run(x.data(), T, q.data());
-        std::fill(y.begin(), y.end(), 0.f);
-        for (int k = 0; k < heads_; ++k) {
-            for (int u = 0; u < T; ++u) std::copy_n(q.data() + u * 3 * d + d + k * hd, hd, keys.data() + u * hd), std::copy_n(q.data() + u * 3 * d + 2 * d + k * hd, hd, values.data() + u * hd);
-            for (int t = 0; t < T; ++t) {
-                const float* a = q.data() + t * 3 * d + k * hd;
-                for (int u = 0; u < T; ++u) s[static_cast<size_t>(u)] = scale * dotp(a, keys.data() + u * hd, hd);
-                softmax(s.data(), T);
-                float* out = y.data() + t * d + k * hd;
-                for (int u = 0; u < T; ++u) { const float p = s[static_cast<size_t>(u)], *v = values.data() + u * hd; for (int i = 0; i < hd; ++i) out[i] += p * v[i]; }
+    constexpr int kBlock = 16;
+    auto blocks = [&](const std::function<void(int, int)>& fn) { parallel_for((T + kBlock - 1) / kBlock, kWorkers, [&](int k) { fn(k * kBlock, std::min(kBlock, T - k * kBlock)); }); };
+    auto ask_all = [&](const Layer& L, int t, int n, std::vector<float>& x) {  // queries, keys and values
+        std::copy_n(tok(t), n * d, x.data());
+        norm(x.data(), n, d, L.n[0], L.b[0]);
+        L.qkv.run(x.data(), n, q.data() + t * 3 * d);
+    };
+    blocks([&](int t, int n) { std::vector<float> x(static_cast<size_t>(n * d)); ask_all(layers_[0], t, n, x); });
+    for (size_t at_layer = 0; at_layer < layers_.size(); ++at_layer) {
+        const Layer& L = layers_[at_layer];
+        parallel_for(heads_, kWorkers, [&](int k) {
+            float *key = keys.data() + static_cast<size_t>(k) * key_size, *value = values.data() + static_cast<size_t>(k) * value_size;
+            for (int u = 0; u < T; ++u) {
+                const float* from = q.data() + u * 3 * d + d + k * hd;
+                float* to = key + static_cast<size_t>(u / kPanel * kPanel) * static_cast<size_t>(hd) + u % kPanel;
+                for (int i = 0; i < hd; ++i) to[i * kPanel] = scale * from[i];
+                for (int i = 0; i < hd; ++i) value[static_cast<size_t>(i / kPanel * T + u) * kPanel + static_cast<size_t>(i % kPanel)] = from[d + i];
             }
-        }
-        L.proj.run(y.data(), T, part.data());
-        norm(part.data(), T, d, L.n[1], L.b[1]);
-        for (size_t k = 0; k < size; ++k) z[k] += part[k];
-        x = z;
-        norm(x.data(), T, d, L.n[2], L.b[2]);
-        L.up.run(x.data(), T, q.data());
-        for (float& v : q) v = std::max(v, 0.f);
-        L.down.run(q.data(), T, part.data());
-        norm(part.data(), T, d, L.n[3], L.b[3]);
-        for (size_t k = 0; k < size; ++k) z[k] += part[k];
+        });
+        // The queries are kept apart: the loop below already writes those of the next layer.
+        std::vector<float> asked(static_cast<size_t>(T * d));
+        for (int t = 0; t < T; ++t) std::copy_n(q.data() + t * 3 * d, d, asked.data() + t * d);
+        blocks([&](int t, int n) {
+            std::vector<float> s(wide * kBlock), out(deep * kBlock), x(static_cast<size_t>(n * d)), part(x.size()), up(x.size() * 3);
+            for (int k = 0; k < heads_; ++k) {
+                product(asked.data() + t * d + k * hd, static_cast<size_t>(d), n, keys.data() + static_cast<size_t>(k) * key_size, hd, T, s.data(), wide);
+                for (int r = 0; r < n; ++r) softmax(s.data() + static_cast<size_t>(r) * wide, T);
+                product(s.data(), wide, n, values.data() + static_cast<size_t>(k) * value_size, T, hd, out.data(), deep);
+                for (int r = 0; r < n; ++r) std::copy_n(out.data() + static_cast<size_t>(r) * deep, hd, x.data() + r * d + k * hd);
+            }
+            float* to = tok(t);
+            L.proj.run(x.data(), n, part.data());
+            norm(part.data(), n, d, L.n[1], L.b[1]);
+            for (size_t k = 0; k < x.size(); ++k) x[k] = to[k] += part[k];
+            norm(x.data(), n, d, L.n[2], L.b[2]);
+            L.up.run(x.data(), n, up.data());
+            for (float& v : up) v = std::max(v, 0.f);
+            L.down.run(up.data(), n, part.data());
+            norm(part.data(), n, d, L.n[3], L.b[3]);
+            for (size_t k = 0; k < x.size(); ++k) to[k] += part[k];
+            if (at_layer + 1 < layers_.size()) ask_all(layers_[at_layer + 1], t, n, x);
+        });
     }
     norm(z.data(), T, d, norm_, normb_);
     // answers
@@ -311,7 +369,7 @@ bool TableNet::ask(const std::vector<TWord>& words, const std::vector<int>& ids,
     return true;
 }
 
-bool TableNet::rebuild(BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules, float sure) const {
+bool TableNet::rebuild(BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules) const {
     std::vector<int> ids;
     for (size_t i = 0; i < words.size(); ++i) {
         const float cx = 0.5f * (words[i].x0 + words[i].x1), cy = 0.5f * (words[i].y0 + words[i].y1);
@@ -321,17 +379,28 @@ bool TableNet::rebuild(BuiltTable& t, const std::vector<TWord>& words, const std
     std::vector<TRule> near;
     for (const auto& q : rules) if (q.x1 > t.x0 - 5 && q.x0 < t.x1 + 5 && q.y1 > t.y0 - 8 && q.y0 < t.y1 + 8) near.push_back(q);
     if (!ok() || !ask(words, ids, near, a)) return false;
-    float doubt = 0;  // the least certain of the answers about columns and rows
-    for (float p : a.start) doubt = std::max(doubt, std::min(p, 1 - p));
     const float X = a.x1 - a.x0;
+    // A small raised or lowered sign belongs to the word it touches, also when it stands in a text line of its own.
+    std::vector<int> host(a.words.size(), -1);
+    for (size_t i = 0; i < a.words.size(); ++i) {
+        const auto& q = words[static_cast<size_t>(a.words[i])];
+        for (size_t k = 0; k < a.words.size() && host[i] < 0; ++k) {
+            const auto& w = words[static_cast<size_t>(a.words[k])];
+            const float h = w.y1 - w.y0;
+            if (k != i && host[k] < 0 && q.y1 - q.y0 <= 0.8f * h && q.x1 - q.x0 <= 2 * h && std::abs(q.x0 - w.x1) <= 0.3f * h && q.y1 >= w.y0 + 0.1f * h && q.y0 <= w.y1 - 0.1f * h) host[i] = static_cast<int>(k);
+        }
+    }
+    for (size_t i = 0; i < host.size(); ++i) {
+        if (host[i] < 0) continue;
+        for (auto& l : a.lines) std::erase(l, static_cast<int>(i));
+        for (auto& l : a.lines) if (const auto k = std::find(l.begin(), l.end(), host[i]); k != l.end()) { l.insert(k + 1, static_cast<int>(i)); break; }
+    }
     // The emptiest place of every run of places that were called a gap.
     std::vector<float> cuts;
     for (int b = 0; b < kBins;) {
         if (a.col[static_cast<size_t>(b)] < 0.5f) { ++b; continue; }
         int e = b;
-        float peak = 0;
-        while (e < kBins && a.col[static_cast<size_t>(e)] >= 0.5f) peak = std::max(peak, a.col[static_cast<size_t>(e)]), ++e;
-        doubt = std::max(doubt, 1 - peak);
+        while (e < kBins && a.col[static_cast<size_t>(e)] >= 0.5f) ++e;
         float best_x = 0, best_far = 0;
         int best = 1 << 30;
         for (int k = 0; k <= 4 * (e - b); ++k) {
@@ -344,31 +413,174 @@ bool TableNet::rebuild(BuiltTable& t, const std::vector<TWord>& words, const std
         cuts.push_back(best_x);
         b = e;
     }
+    // A border that the rules found and the model does not rule out.
+    for (float x : t.cuts) {
+        const auto at = static_cast<int>((x - a.x0) / X * kBins);
+        float p = 0;
+        for (int b = std::max(0, at - 1); b <= std::min(kBins - 1, at + 1); ++b) p = std::max(p, a.col[static_cast<size_t>(b)]);
+        if (p < kMaybe) continue;
+        const bool known = std::any_of(cuts.begin(), cuts.end(), [&](float y) {
+            const auto between = std::count_if(a.words.begin(), a.words.end(), [&](int i) { const auto& q = words[static_cast<size_t>(i)]; const float c = 0.5f * (q.x0 + q.x1); return c > std::min(x, y) && c < std::max(x, y); });
+            return between * 5 <= static_cast<long>(a.lines.size());
+        });
+        if (!known) cuts.push_back(x);
+    }
+    std::sort(cuts.begin(), cuts.end());
     std::erase_if(cuts, [&](float x) {
         bool l = false, r = false;
         for (int i : a.words) { const auto& q = words[static_cast<size_t>(i)]; (0.5f * (q.x0 + q.x1) < x ? l : r) = true; }
         return !l || !r;
     });
-    const size_t nc = cuts.size() + 1, nl = a.lines.size();
+    size_t nc = cuts.size() + 1;
+    const size_t nl = a.lines.size();
     std::vector<size_t> col(kBins), start;
     for (int b = 0; b < kBins; ++b) col[static_cast<size_t>(b)] = static_cast<size_t>(std::upper_bound(cuts.begin(), cuts.end(), a.x0 + (static_cast<float>(b) + 0.5f) / kBins * X) - cuts.begin());
-    for (size_t n = 0; n < nl; ++n) if (n == 0 || a.start[n] >= 0.5f) start.push_back(n);
+    for (size_t n = 0; n < nl; ++n) if (!a.lines[n].empty() && (start.empty() || a.start[n] >= 0.5f)) start.push_back(n);
+    if (nc < 2 || start.size() < 2) return false;
+    // Words with no more than a space between them are one phrase and stand in one cell: they answer together. Two numbers are no phrase.
+    {
+        std::vector<float> high;
+        for (int i : a.words) high.push_back(words[static_cast<size_t>(i)].y1 - words[static_cast<size_t>(i)].y0);
+        std::nth_element(high.begin(), high.begin() + static_cast<long>(high.size() / 2), high.end());
+        const float space = 0.4f * high[high.size() / 2];
+        auto number = [&](int i) { const auto& s = words[static_cast<size_t>(a.words[static_cast<size_t>(i)])].text; return std::any_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; }) || s.size() < 2; };
+        auto share = [&](std::vector<float>& p, size_t n, const std::vector<int>& l, size_t from, size_t to) {
+            for (size_t b = 0; b < n; ++b) {
+                float sum = 0;
+                for (size_t k = from; k < to; ++k) sum += p[static_cast<size_t>(l[k]) * n + b];
+                for (size_t k = from; k < to; ++k) p[static_cast<size_t>(l[k]) * n + b] = sum / static_cast<float>(to - from);
+            }
+        };
+        for (const auto& l : a.lines)
+            for (size_t k = 0; k < l.size();) {
+                size_t e = k + 1;
+                auto at = [&](size_t j) -> const TWord& { return words[static_cast<size_t>(a.words[static_cast<size_t>(l[j])])]; };
+                while (e < l.size() && at(e).x0 - at(e - 1).x1 < space && !(number(l[e]) && number(l[e - 1])) &&
+                       std::none_of(near.begin(), near.end(), [&](const TRule& q) { return q.y1 - q.y0 > q.x1 - q.x0 && q.x0 > at(e - 1).x1 - 1 && q.x1 < at(e).x0 + 1 && q.y0 < at(e).y1 && q.y1 > at(e).y0; })) ++e;
+                if (e - k > 1) share(a.left, kBins, l, k, e), share(a.right, kBins, l, k, e), share(a.up, nl, l, k, e);
+                k = e;
+            }
+    }
+    for (size_t i = 0; i < host.size(); ++i) {
+        if (host[i] < 0) continue;
+        const long k = host[i], to = static_cast<long>(i), n = static_cast<long>(nl);
+        std::copy_n(a.left.begin() + k * kBins, kBins, a.left.begin() + to * kBins);
+        std::copy_n(a.right.begin() + k * kBins, kBins, a.right.begin() + to * kBins);
+        std::copy_n(a.up.begin() + k * n, n, a.up.begin() + to * n);
+    }
+    // The words of a text line mostly stand in one row: each word's answer is weighed with that of its line.
+    for (const auto& l : a.lines) {
+        if (l.size() < 2) continue;
+        std::vector<float> mean(nl, 0.f);
+        for (int i : l) for (size_t n = 0; n < nl; ++n) mean[n] += a.up[static_cast<size_t>(i) * nl + n] / static_cast<float>(l.size());
+        for (int i : l) for (size_t n = 0; n < nl; ++n) a.up[static_cast<size_t>(i) * nl + n] = 0.5f * (a.up[static_cast<size_t>(i) * nl + n] + mean[n]);
+    }
+    std::vector<float> in(nc);
+    auto most = [&](const float* p) {  // the column with the largest share, and how large it is
+        std::fill(in.begin(), in.end(), 0.f);
+        for (size_t b = 0; b < kBins; ++b) in[col[b]] += p[b];
+        const auto top = std::max_element(in.begin(), in.end());
+        return std::pair(static_cast<size_t>(top - in.begin()), *top);
+    };
+    struct Place { size_t row = 0, c = 0, e = 0; };
+    std::vector<Place> place(a.words.size());
+    float doubt = 0, outside = 0, astray = 0;
+    for (size_t i = 0; i < place.size(); ++i) {
+        const float* u = a.up.data() + i * nl;
+        auto& q = place[i];
+        for (size_t k = 1; k < start.size(); ++k) if (u[start[k]] > u[start[q.row]]) q.row = k;
+        astray += 1 - u[start[q.row]];
+        q.row = start[q.row];
+        const auto l = most(a.left.data() + i * kBins), e = most(a.right.data() + i * kBins);
+        q.c = l.first, q.e = std::max(l.first, e.first);
+        doubt += 1 - std::min(l.second, e.second);
+        const auto& w = words[static_cast<size_t>(a.words[i])];
+        const auto at = static_cast<size_t>(std::upper_bound(cuts.begin(), cuts.end(), 0.5f * (w.x0 + w.x1)) - cuts.begin());
+        outside += at < q.c || at > q.e;
+    }
+    // Unsure about the columns or rows of its words, or words that do not stand in their columns: the grid stays as it was.
+    const auto count = static_cast<float>(place.size());
+    if (doubt > kDoubt * count || outside > kOutside * count || astray > kAstray * count) return false;
+    // Two lines are two rows when a number stands under a number, or when the rules saw it so and the model does not rule it out.
+    {
+        struct Seen { int words = 0, letters = 0, digits = 0; bool number() const { return digits > 0 && letters == 0; } };
+        auto cell = [&](size_t from, size_t to, size_t r, size_t c) {
+            Seen v;
+            for (size_t n = from; n <= to; ++n) for (int i : a.lines[n]) {
+                const auto& q = place[static_cast<size_t>(i)];
+                if (q.row != r || q.c != c) continue;
+                const auto& s = words[static_cast<size_t>(a.words[static_cast<size_t>(i)])].text;
+                ++v.words;
+                v.letters += std::any_of(s.begin(), s.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; });
+                v.digits += std::any_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+            }
+            return v;
+        };
+        for (size_t n = 1, up = 0; n < nl; ++n) {
+            if (!a.lines[n - 1].empty()) up = n - 1;  // the text line above
+            if (a.lines[n].empty()) continue;
+            std::vector<int> votes(nl, 0);
+            for (int i : a.lines[n]) ++votes[place[static_cast<size_t>(i)].row];
+            const auto r = static_cast<size_t>(std::max_element(votes.begin(), votes.end()) - votes.begin());  // the row of this line
+            if (r >= n) continue;
+            float y0 = 1e9f, y1 = -1e9f;
+            for (int i : a.lines[n]) { const auto& w = words[static_cast<size_t>(a.words[static_cast<size_t>(i)])]; y0 = std::min(y0, w.y0), y1 = std::max(y1, w.y1); }
+            bool split = false;
+            size_t under = 0, other = 0;
+            for (size_t c = 0; c < nc; ++c) {
+                const Seen x = cell(r, up, r, c), y = cell(n, n, r, c);
+                if (x.words && y.words) ++(x.number() && y.number() ? under : other);
+            }
+            // A line with nothing but a first cell above a line with one: a group heading or a wrapped label. The rules know the distances.
+            const bool ruled = std::any_of(t.row_y.begin(), t.row_y.end(), [&](float y) { return y > y0 && y < y1; });
+            const bool alone = !a.lines[up].empty() && std::all_of(a.lines[up].begin(), a.lines[up].end(), [&](int i) { return place[static_cast<size_t>(i)].c == 0; });
+            split = split || under > other || under >= 2 || (ruled && (a.start[n] >= kMaybe || (alone && cell(n, n, r, 0).words > 0)));
+            if (!split) continue;
+            if (!std::binary_search(start.begin(), start.end(), n)) start.insert(std::upper_bound(start.begin(), start.end(), n), n);
+            for (size_t m = n; m < nl; ++m) for (int i : a.lines[m]) if (place[static_cast<size_t>(i)].row == r) place[static_cast<size_t>(i)].row = n;
+        }
+    }
     const size_t nr = start.size();
-    if (nc < 2 || nr < 2 || doubt > 1.f - sure) return false;
-    auto most = [&](const float* p) { std::vector<float> s(nc, 0.f); for (size_t b = 0; b < kBins; ++b) s[col[b]] += p[b]; return static_cast<size_t>(std::max_element(s.begin(), s.end()) - s.begin()); };
-    struct C { std::string t; size_t to = 0; int n = 0; };
+    // No column for cells that only span others, and none that is all but empty and shares no row with the next one.
+    size_t left = nc;
+    auto drop = [&](size_t j) {
+        for (auto& p : place) p.c -= p.c > j, p.e -= p.e > j;
+        cuts.erase(cuts.begin() + static_cast<long>(j));
+        --left;
+    };
+    for (size_t j = 0; j < left && left > 1;) {
+        if (std::none_of(place.begin(), place.end(), [&](const Place& p) { return p.c == j && p.e == j; })) drop(j + 1 < left ? j : j - 1);
+        else ++j;
+    }
+    for (size_t j = 0; j + 1 < left;) {
+        std::vector<char> has(2 * nr, 0);
+        for (const auto& p : place) if (p.c == j || p.c == j + 1) has[2 * static_cast<size_t>(std::find(start.begin(), start.end(), p.row) - start.begin()) + (p.c - j)] = 1;
+        size_t x = 0, y = 0, both = 0;
+        for (size_t r = 0; r < nr; ++r) x += has[2 * r], y += has[2 * r + 1], both += has[2 * r] && has[2 * r + 1];
+        if (both > 0 || std::min(x, y) * 8 > nr) ++j;
+        else drop(j);
+    }
+    if (left < 2) return false;
+    nc = left;
+    // A row with nothing but a first cell reaches as far as its text does.
+    for (size_t r = 0; r < nr; ++r) {
+        bool alone = true;
+        float x1 = -1e9f;
+        for (size_t i = 0; i < place.size(); ++i) if (place[i].row == start[r]) alone = alone && place[i].c == 0, x1 = std::max(x1, words[static_cast<size_t>(a.words[i])].x1);
+        if (!alone) continue;
+        const auto e = static_cast<size_t>(std::upper_bound(cuts.begin(), cuts.end(), x1) - cuts.begin());
+        for (auto& p : place) if (p.row == start[r]) p.e = std::min(p.e, e);
+    }
+    struct C { std::string t; size_t to = 0; };
     std::vector<std::vector<C>> g(nr, std::vector<C>(nc));
     for (const auto& l : a.lines)
         for (int i : l) {
-            const float* u = a.up.data() + static_cast<size_t>(i) * nl;
-            size_t r = 0;
-            for (size_t k = 1; k < nr; ++k) if (u[start[k]] > u[start[r]]) r = k;
-            const size_t c = most(a.left.data() + i * kBins), e = std::max(c, most(a.right.data() + i * kBins));
-            auto& q = g[r][c];
+            const auto& p = place[static_cast<size_t>(i)];
+            auto& q = g[static_cast<size_t>(std::find(start.begin(), start.end(), p.row) - start.begin())][p.c];
             const std::string& s = words[static_cast<size_t>(a.words[static_cast<size_t>(i)])].text;
-            if (!q.t.empty()) q.t += ' ';
+            if (!q.t.empty() && !join_hyphen(q.t, s)) q.t += ' ';
             q.t += s;
-            q.to = std::max(q.to, e);
+            q.to = std::max(q.to, p.e);
         }
     // As many letters as before are headings.
     size_t head = 0, seen = 0;

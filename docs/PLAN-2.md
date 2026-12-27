@@ -433,7 +433,7 @@ after the last three of its word. The recognizer uses it only for lines below a 
 
 Every language gains on every set. The printed lines come from the same generator as the training texts, so their gain is flattered.
 
-## 18. Table-structure model: float test (running since 2026-12-26)
+## 18. Table-structure model: first tests (26 and 27 December)
 
 Question: does a small model find columns and rows clearly better than the rules? If not, this part stops here.
 
@@ -469,3 +469,30 @@ scales on the right. The three scatter pages with a score of zero are pictures a
 
 Third round, same night: tuning half 67.3 -> 69.2, check half 55.2 -> 56.3; 350 other pages did not change. New: bar panels side by side that share their row names,
 stacks drawn as nested bars, two-digit years, one series in two shades, numbers of a line that crosses the bars. About 1.2 of the 1.9 points come from one report.
+
+## 20. The table model is in the parser (27 December)
+
+`models/table_1bit.bin` (0.47 MB, W1A8, 0.95 million weights; all models together 4.98 of 5 MB). It sets the grid of every table without drawn columns. Drawn grids stay with the rules.
+Without the file the parser works with the rules alone.
+
+| | rules | with the model |
+|---|---|---|
+| ParseBench-2 table pages, tuning half (weighted) | 61.42 | 63.97 |
+| ParseBench-2 table pages, check half (looked at once) | 58.74 | 60.64 |
+| olmOCR-bench tables, dev half | 76.7 | 77.6 |
+
+Every one of the five ParseBench-2 table groups gains on both halves. The other olmOCR groups that were tested (headers and footers, columns, tiny text) did not change.
+
+- **Final training:** 202,000 steps on a T4 with synthetic ruling lines, 192 places and repeated columns. Validation tables fully right: 72 % as printed, 67 % with scan damage.
+- **The model alone was not enough.** Put in as it was, it lost 3 points on olmOCR tables (76.7 -> 73.4). What it needed around it (`TableNet::rebuild`): words one space apart
+  answer together; the words of a text line vote on their row; a number under a number begins a new row; borders and rows of the rules count when the model gives them at least 15 %;
+  no columns that hold only spanning cells; and when it is unsure about columns or rows, the grid of the rules stays.
+- **Straight-through signs against Bayesian rules**, 8,000 steps each on the same data: loss 1.29 (straight-through), 1.40 (IVON-sign), 1.89 (BayesBiNN); tables fully right as printed
+  12.9 %, 9.4 %, 2.5 %. Straight-through stays. A longer run could still order the first two differently.
+- **Speed:** 15 ms for a table of 240 words. The table group of the gate takes about 66 ms a page against 57 ms for the release, measured side by side; the times were noisy that day,
+  so the gate has to confirm it on a quiet machine. (The recorded 41 ms of the release cannot be reached on this machine at present, by the release either.)
+- **Next lever:** tables that stand close together are read as one (24 of 242 pages in the heaviest group score zero, several for this reason). The model could learn to mark the first
+  line of a new table from stacked pairs of training tables.
+
+**Fault of the release found on the way:** the English word list was looked for in the working folder only. A server started elsewhere with `--models-dir` ran without it and without a
+warning: scans were read slightly worse, and pages with broken fonts came out as garbage. The published numbers are not affected, they were measured from the project folder. Fixed.
