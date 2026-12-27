@@ -907,15 +907,15 @@ std::vector<Comp> ink_components(const GrayImage& img) {
     for (size_t i = 0; i < parent.size(); ++i) if (parent[i] == static_cast<int>(i) && box[i].area >= 4) out.push_back(box[i]);
     return out;
 }
-}  // namespace
 
-std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, const std::string& page_id) {
+std::vector<LineBox> printed_lines(const GrayImage& img, int page_idx, const std::string& page_id, size_t least, int tall) {  // least: components a page must have; tall: smallest height that counts
     std::vector<LineBox> out;
     if (img.w < 60 || img.h < 60) return out;
-    const auto comps = ink_components(img);
+    auto comps = ink_components(img);
+    if (tall) std::erase_if(comps, [&](const Comp& c) { return c.h() < tall; });
     std::vector<float> hs;
-    for (const auto& c : comps) if (c.h() >= 5 && c.w() >= 2 && c.h() < img.h / 15 && c.w() < 8 * c.h()) hs.push_back(static_cast<float>(c.h()));
-    if (hs.size() < 20) return out;
+    for (const auto& c : comps) if (c.h() >= 5 && c.w() >= 2 && c.h() < img.h / (tall ? 6 : 15) && c.w() < 8 * c.h()) hs.push_back(static_cast<float>(c.h()));
+    if (hs.size() < least) return out;
     const float hm = median_f(hs);  // close to the x-height
 
     // Two passes: body text, then display sizes made of components too large for the first.
@@ -1115,7 +1115,7 @@ std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, co
         for (int c : l.c) { const float y = l.at(comps[c].cx()); up.push_back(y - static_cast<float>(comps[c].y0)); dn.push_back(static_cast<float>(comps[c].y1) - y); }
         std::sort(up.begin(), up.end());
         std::sort(dn.begin(), dn.end());
-        const float top = std::clamp(up[(up.size() - 1) * 97 / 100], 1.0f * l.sz, 2.3f * l.sz), bot = std::clamp(dn[(dn.size() - 1) * 97 / 100], 0.15f * l.sz, 0.75f * l.sz);
+        const float top = std::clamp(up[(up.size() - 1) * 97 / 100], 1.0f * l.sz, (tall ? 3.3f : 2.3f) * l.sz), bot = std::clamp(dn[(dn.size() - 1) * 97 / 100], 0.15f * l.sz, 0.75f * l.sz);
         LineBox b;
         b.id = page_id + "_l" + std::to_string(out.size());
         b.page_id = page_id; b.page_idx = page_idx; b.role = l.sz > 1.5f * hm ? "heading" : "text";
@@ -1125,6 +1125,39 @@ std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, co
         if (b.x1 - b.x0 >= 4.f && b.y1 - b.y0 >= 5.f) out.push_back(std::move(b));
     }
     std::sort(out.begin(), out.end(), [](const LineBox& a, const LineBox& b) { return a.y0 < b.y0; });
+    return out;
+}
+}  // namespace
+
+std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, const std::string& page_id) { return printed_lines(img, page_idx, page_id, 20, 0); }
+
+std::vector<LineBox> detect_headlines(const GrayImage& img, const std::vector<LineBox>& lines, int page_idx, const std::string& page_id) {
+    constexpr int k = 4;
+    std::vector<LineBox> out;
+    if (lines.size() < 8 || img.w < 100 * k || img.h < 100 * k) return out;
+    std::vector<float> hs;
+    for (const auto& l : lines) hs.push_back(l.y1 - l.y0);
+    const float usual = median_f(hs);
+    GrayImage small;
+    small.w = img.w / k, small.h = img.h / k;
+    small.px.resize(static_cast<size_t>(small.w) * small.h);
+    for (int y = 0; y < small.h; ++y)
+        for (int x = 0; x < small.w; ++x) {
+            int sum = 0;
+            for (int j = 0; j < k; ++j) for (int i = 0; i < k; ++i) sum += img.px[static_cast<size_t>(y * k + j) * img.w + static_cast<size_t>(x * k + i)];
+            small.px[static_cast<size_t>(y) * small.w + x] = static_cast<uint8_t>(sum / (k * k));
+        }
+    for (auto b : printed_lines(small, page_idx, page_id + "_h", 3, std::max(6, static_cast<int>(1.4f * usual / k)))) {
+        b.x0 *= k, b.x1 *= k, b.y0 *= k, b.y1 *= k, b.xref *= k, b.curve /= k;
+        const float h = b.y1 - b.y0;
+        if (h < 2.f * usual || b.x1 - b.x0 < 1.5f * h) continue;
+        const bool known = std::any_of(lines.begin(), lines.end(), [&](const LineBox& l) {
+            return l.y1 - l.y0 > 0.6f * h && std::min(l.x1, b.x1) - std::max(l.x0, b.x0) > 0.6f * (b.x1 - b.x0) && std::min(l.y1, b.y1) - std::max(l.y0, b.y0) > 0.5f * h;
+        });
+        if (known) continue;
+        b.role = "heading";
+        out.push_back(std::move(b));
+    }
     return out;
 }
 

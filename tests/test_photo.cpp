@@ -50,6 +50,18 @@ int main() {
         }
     GrayImage same = page;
     check(!straighten_sheet(same, 2) && !even_light(same, 2) && same.px == page.px, "a normal page is left alone");
+
+    // Small print with a headline fourteen times its size: the usual finder misses it, the second one does not.
+    GrayImage paperwork;
+    paperwork.w = W, paperwork.h = H, paperwork.px.assign(static_cast<size_t>(W) * H, 250);
+    auto letter = [&](int x0, int y0, int w, int h) { for (int y = y0; y < y0 + h; ++y) for (int x = x0; x < x0 + w; ++x) paperwork.px[static_cast<size_t>(y) * W + x] = 20; };
+    for (int row = 0; row < 30; ++row) for (int i = 0; i < 80; ++i) if (i % 6 != 5) letter(100 + 12 * i, 700 + 24 * row, 8, 10);
+    for (int i = 0; i < 9; ++i) letter(100 + 105 * i, 300, 80, 140);
+    const auto usual = detect_printed_lines(paperwork);
+    const auto large = detect_headlines(paperwork, usual);
+    check(usual.size() >= 25, "small print found");
+    check(large.size() == 1 && large[0].x0 < 110.f && large[0].x1 > 1010.f && large[0].y0 <= 304.f && large[0].y1 >= 436.f, "headline found whole");
+
     std::printf("%s\n", fails ? "photo: FAILED" : "photo: ok");
     return fails != 0;
 }

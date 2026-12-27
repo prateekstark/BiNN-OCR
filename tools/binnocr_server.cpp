@@ -1452,6 +1452,44 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     }
                 }
             }
+            if (!hand && !small_print) {
+                std::vector<LineBox> large = detect_headlines(img, boxes, pi, "p" + std::to_string(pi));
+                std::sort(large.begin(), large.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
+                large.resize(std::min<size_t>(large.size(), 12));
+                std::vector<RecResult> read(large.size());
+                parallel_for(static_cast<int>(large.size()), line_workers, [&](int k) {
+                    GrayImage cr = crop_line(img, large[static_cast<size_t>(k)], 3);
+                    read[static_cast<size_t>(k)] = rec->recognize(cr.px.data(), cr.w, cr.h);
+                });
+                for (size_t k = 0; k < large.size(); ++k) {
+                    const LineBox& h = large[k];
+                    auto letters = [](const RecResult& r) { return r.confidence < 0.88f ? 0 : std::count_if(r.text.begin(), r.text.end(), [](unsigned char c) { return std::isalpha(c) || c >= 0x80; }); };
+                    const auto now = letters(read[k]);
+                    if (now < 4) continue;
+                    // The lines there now are often pieces of these letters; they stay when they read as much.
+                    auto within = [&](const LineBox& b) {
+                        const float in = std::max(0.f, std::min(b.x1, h.x1) - std::max(b.x0, h.x0)) * std::max(0.f, std::min(b.y1, h.y1) - std::max(b.y0, h.y0));
+                        return in > 0.6f * (b.x1 - b.x0) * (b.y1 - b.y0);
+                    };
+                    long before = 0;
+                    bool cuts = false;  // through a line that goes on beyond it
+                    for (const LineBox& b : boxes) {
+                        cuts = cuts || (b.x1 - b.x0 > 1.15f * (h.x1 - h.x0) && std::min(b.x1, h.x1) - std::max(b.x0, h.x0) > 0.8f * (h.x1 - h.x0) && std::min(b.y1, h.y1) - std::max(b.y0, h.y0) > 0.5f * (b.y1 - b.y0));
+                        if (!within(b)) continue;
+                        auto [it, fresh] = already_read.try_emplace(crop_key(b));
+                        if (fresh) {
+                            GrayImage cr = crop_line(img, b, 3);
+                            it->second = rec->recognize(cr.px.data(), cr.w, cr.h);
+                        }
+                        before += letters(it->second);
+                    }
+                    if (cuts || before * 5 > now * 4) continue;
+                    std::fprintf(stderr, "[lines] headline %s\n", read[k].text.c_str());
+                    std::erase_if(boxes, within);
+                    boxes.push_back(h);
+                    already_read.emplace(crop_key(h), std::move(read[k]));
+                }
+            }
             // 8-head BiPageUNet-Multi neural layout:
             //   ch 7 (gutter): split lines that accidentally bridged a column gutter
             //   ch 4+5 (tbl + tgrid): split table rows into clean cells & tag role="table"

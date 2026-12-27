@@ -547,11 +547,11 @@ that come out (recall). The new steps were developed on these same 40 pages, so 
 
 | Condition | before | now |
 |---|---:|---:|
-| flat scan | 0.854 | 0.921 |
-| tilted | 0.625 | 0.886 |
-| bent paper | 0.766 | 0.813 |
-| bad light | 0.773 | 0.863 |
-| photo of a screen | 0.799 | 0.877 |
+| flat scan | 0.854 | 0.922 |
+| tilted | 0.625 | 0.887 |
+| bent paper | 0.766 | 0.814 |
+| bad light | 0.773 | 0.866 |
+| photo of a screen | 0.799 | 0.881 |
 
 What was added (`src/vision/photo.cpp`):
 
@@ -560,11 +560,16 @@ What was added (`src/vision/photo.cpp`):
 - **Even light.** The page is divided by the brightness of the paper when that varies (shadow of a hand, a lamp from one side).
 - **White letters on dark ground** (slides, banners, table headings) could not be read at all, also in plain scans: three slides went from nearly nothing to nearly everything. A dark area is turned over only
   when the recognizer then reads clearly more there, so photographs and pages in deep shade stay as they are.
+- **Headlines** many times larger than the text are looked for in a smaller copy of the page. One is taken only when it reads surely and reads more than the lines found there before.
 - The test for sideways pages uses both line finders; without a sheet a photo may lean up to 20 degrees; PNG files are turned upright by their EXIF tag, as JPEG files already were.
 
-The steps for sheets and dark areas also run on scanned PDF pages. olmOCR-bench dev stays at 71.3, and 200 archive pages read as before. In JSON, the coordinates of a photo refer to the flattened page.
+The steps for sheets and dark areas also run on scanned PDF pages. olmOCR-bench dev stays at 71.3. The first version, before dark areas and headlines, changed none of 40 archive pages by more than 0.013. In JSON, the coordinates of a photo refer to the flattened page.
 
-**Open:** strongly crumpled paper (the curl is taken from the edges only), motion blur, white-on-black print in pictures that are photographs at the same time, large newspaper headlines (lost), and speed (4 to 9 seconds for a 12-megapixel photo while a training runs
+**Open:** strongly crumpled paper (the curl is taken from the edges only), motion blur, white-on-black print in pictures that are photographs at the same time, and speed (4 to 9 seconds for a 12-megapixel photo while a training runs
 on the same laptop).
 
 **Recognizer training:** single states of 1-bit weights swing between the languages (Indic words 2.4 % errors at 128,000 lines, 2.8 % at 192,000). `train_rec.py --ema 0.999` keeps a running average, which is what gets checked and kept.
+The first check of the average, at 256,000 lines, is the best so far: every set is better than with the shipped model (Indic words 2.49 against 2.56 %, small print 11.3 against 20.3 %, typed and handwritten letters 15.0 against 17.0 %).
+
+**Table model trained on all 304,091 tables** (192,000 steps, Colab): no clear win over the shipped one, which saw 39,000 of them. Validation tables fully right 75.3 against 75.1 %. ParseBench-2 tables, tuning half: 64.83 against 64.60, but insurance filings
+70.1 against 72.0. olmOCR tables dev: 77.5 against 78.3. The shipped weights stay unless decided otherwise. More tables do not help this model any further; the errors left are in the words and the rules around it.

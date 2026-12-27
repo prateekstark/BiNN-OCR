@@ -34,6 +34,9 @@ std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx = 0,
 // baselines, so tightly set lines are not merged. Not meant for cursive writing.
 std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx = 0, const std::string& page_id = "p0");
 
+// Lines several times larger than the ones already found (newspaper headlines). Pictures give false ones, so their reading must be checked.
+std::vector<LineBox> detect_headlines(const GrayImage& img, const std::vector<LineBox>& lines, int page_idx = 0, const std::string& page_id = "p0");
+
 // Line finder for handwritten pages: whole lines at an even pitch, also on two pages side by side.
 std::vector<LineBox> detect_hand_lines(const GrayImage& img, int page_idx = 0, const std::string& page_id = "p0");
 
