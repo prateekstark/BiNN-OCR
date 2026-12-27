@@ -40,6 +40,7 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--per-category", type=int, default=1)
     ap.add_argument("--name", default="BiNN-OCR")
+    ap.add_argument("--note", default="", help="a sentence about the run, for example that only the development split was scored")
     a = ap.parse_args()
     ours, theirs = os.path.join(score.S, "out", a.tag), os.path.join(score.S, "cache", "ocria_markdown")
     r = json.load(open(os.path.join(ours, "score_all.json")))
@@ -73,7 +74,7 @@ def main():
 <title>{html.escape(a.name)} and OCRia-nano-1</title><style>{STYLE}</style></head><body><main>
 <h1>{html.escape(a.name)} and OCRia-nano-1 on the same pages</h1>
 <p>olmOCR-bench, {r['pdfs']:,} documents, {len(r['tests']):,} tests, run <code>{html.escape(a.tag)}</code>. Numbers are per cent of tests passed, scored for both systems by the same program,
-<code>eval/official/score.py</code>. The higher value of a row is bold.</p>
+<code>eval/official/score.py</code>. The higher value of a row is bold. {html.escape(a.note)}</p>
 <div class="scroll"><table><tr><th>Category</th><th>Tests</th><th>{html.escape(a.name)}</th><th>OCRia-nano-1</th></tr>{rows}</table></div>
 <p class="soft">Below: pages drawn at random, {a.per_category} per category (seed {a.seed}), from those that were open during development. They are samples, not proof; the table counts.</p>
 {blocks}</main></body></html>"""
