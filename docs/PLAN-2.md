@@ -571,5 +571,17 @@ on the same laptop).
 **Recognizer training:** single states of 1-bit weights swing between the languages (Indic words 2.4 % errors at 128,000 lines, 2.8 % at 192,000). `train_rec.py --ema 0.999` keeps a running average, which is what gets checked and kept.
 The first check of the average, at 256,000 lines, is the best so far: every set is better than with the shipped model (Indic words 2.49 against 2.56 %, small print 11.3 against 20.3 %, typed and handwritten letters 15.0 against 17.0 %).
 
-**Table model trained on all 304,091 tables** (192,000 steps, Colab): no clear win over the shipped one, which saw 39,000 of them. Validation tables fully right 75.3 against 75.1 %. ParseBench-2 tables, tuning half: 64.83 against 64.60, but insurance filings
-70.1 against 72.0. olmOCR tables dev: 77.5 against 78.3. The shipped weights stay unless decided otherwise. More tables do not help this model any further; the errors left are in the words and the rules around it.
+**Table model trained on all 304,091 tables** (192,000 steps, Colab; the shipped one saw 39,000 of them). The model alone is better, most of all on tables with text around them:
+
+| Validation tables fully right | shipped | new |
+|---|---:|---:|
+| as printed | 72.7 % | 74.4 % |
+| with scan damage | 67.3 % | 70.4 % |
+| with scan damage and text around | 60.6 % | 66.0 % |
+
+In the parser most of that does not arrive. ParseBench-2 tables, tuning half: 64.60 -> 64.83 (95 % interval of the difference -0.4 to +0.9; 114 of 893 pages changed). olmOCR tables dev: 78.3 -> 77.5 (6 tests won, 11 lost of 644, which can be chance).
+Insurance filings, 72.0 -> 70.1, is the only group with a difference beyond chance. Of its largest losses, one page has a better header than before (right column names where the shipped model mixes two up) and two merge a label cell with the sentence beside it.
+The limits and votes around the model were set with the shipped weights, which favours them. Decided on 27 December: the shipped weights stay for now. Before the new ones are judged for good, the rules need to be fitted to them.
+
+**Indian-language blocks from real pages** (small split of Sarvam Indic OCR Bench, Apache-2.0, 51 blocks per language, only for measuring; the full test split is untouched): 50.7 % of words and 75.5 % of characters right over 18 languages with the
+shipped recognizer, empty output counted as wrong. Best English 76.0 % of words, Hindi 52.4 %, weakest Odia 29.7 % and Sanskrit 33.3 %. Mozhi (single clean words, 97.9 % of characters) hides this gap.
