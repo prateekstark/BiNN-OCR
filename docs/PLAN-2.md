@@ -525,3 +525,17 @@ tuning half: text 64.46 -> 64.60, formatting 82.18 -> 83.19.
 - **Accepted:** two tests of olmOCR fail because they expect `S K` where the page has a lowered K.
 - **Still worse than it should be:** papers from the 1990s with Type 3 fonts have no headings; words that a PDF draws twice come out twice; pull quotes break into parts; handwriting and
   determinants are not read. Rule for later work: read a fresh random sample by hand before a release, not only the scores.
+
+## 23. 200 real documents (27 December)
+
+Pages of the National Archives and the Library of Congress (olmOCR-mix-1025, ODC-BY; none of them is a benchmark page), parsed without a crash or an error. Words found: 73 % on the National Archives
+(typed letters, forms, some handwriting), 41 % on the Library of Congress (mostly handwriting). These pages serve to find faults and are also training material for the recognizer, so the numbers are no score.
+
+- **Speed fault:** a scan with a colour profile took up to 78 s, nearly all of it in `pdftoppm -gray`, which sends every pixel through the profile. Such pages are now rendered in colour and made gray by us: 78 s -> 4 s.
+- **Mirrored scans** (thin paper scanned from behind) came out as garbage. When hardly a line reads, a few lines are tried mirrored, and the page is turned over if they read clearly better.
+- **Pictures and posters:** single stray signs, also of other scripts, are dropped on pages with six or more of them.
+- Words that a PDF draws twice come out once; papers with Type 3 fonts get their section headings.
+- **Open:** blurred carbon copies (a typed profit and loss statement: right table, wrong letters) and handwriting; both depend on the recognizer round that is running. Still to test: phone photos, invoices, Indian-language scans.
+
+**Recognizer round, corrected:** after 192,000 lines the small print was at 10.9 % errors (from 20.3 %), but Indic words had gone from 2.6 to 3.1 % and old print from 3.2 to 3.9 %. The guard showed it; the round
+starts again from its best checkpoint with half the learning rate, twice the tie to the shipped model, less small print, and the real letters.

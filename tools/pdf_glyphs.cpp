@@ -71,6 +71,8 @@ public:
     void eoFill(GfxState* st) override { path(st, false); }
 
     void drawImage(GfxState* st, Object*, Stream* str, int w, int h, GfxImageColorMap* map, bool, const int*, bool) override {
+        // Large pictures with a colour profile: Poppler renders them in gray through the profile, pixel by pixel, which takes ten times as long.
+        if (map && map->getColorSpace() && map->getColorSpace()->getMode() == csICCBased && map->getNumPixelComps() == 3 && static_cast<double>(w) * h > 3e6) std::printf("Q\n");
         // Large colour pictures with lossy compression are photographs, unless they compress as well as a drawing does.
         double bytes = 0;
         if (Dict* d = str ? str->getDict() : nullptr) {

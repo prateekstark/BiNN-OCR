@@ -1234,6 +1234,8 @@ std::vector<GlyphPage> parse_glyph_dump(const std::string& d) {
             const bool thin = (rh <= 1.6f && rw > 2 * rh && rw > 1.5f) || (rw <= 1.6f && rh > 2 * rw && rh > 1.5f);
             if (f[0] == "R" || thin) pages.back().rules.push_back(r);
             else pages.back().images.push_back({r, f.size() > 5 && f[5] == "p"});
+        } else if (f[0] == "Q" && !pages.empty()) {
+            pages.back().profiled = true;
         } else if (f[0] == "V" && f.size() >= 6 && !pages.empty()) {
             PdfRule r{std::strtof(f[1].c_str(), nullptr), std::strtof(f[2].c_str(), nullptr), std::strtof(f[3].c_str(), nullptr), std::strtof(f[4].c_str(), nullptr)};
             (f[5] == "b" ? pages.back().boxes : pages.back().shapes).push_back(r);
@@ -1888,6 +1890,31 @@ void restore_lost_letters(std::string& xml, const std::vector<GlyphPage>& pages)
         xml.replace(ps, pe - ps, out);
         pos = ps + out.size();
     }
+}
+
+void drop_double_words(std::string& xml) {
+    struct Seen { float x0, y0, x1, y1; };
+    std::unordered_multimap<std::string, Seen> seen;
+    std::vector<std::pair<size_t, size_t>> gone;
+    for (size_t p = 0;;) {
+        const size_t ws = xml.find("<word ", p), page = xml.find("<page ", p);
+        if (ws == std::string::npos) break;
+        if (page != std::string::npos && page < ws) { seen.clear(); p = page + 6; continue; }
+        const size_t te = xml.find('>', ws), we = te == std::string::npos ? te : xml.find("</word>", te);
+        if (we == std::string::npos) break;
+        const Seen w{xml_attr(xml, ws, te, "xMin"), xml_attr(xml, ws, te, "yMin"), xml_attr(xml, ws, te, "xMax"), xml_attr(xml, ws, te, "yMax")};
+        const std::string text = xml.substr(te + 1, we - te - 1);
+        const float h = w.y1 - w.y0, width = w.x1 - w.x0;
+        bool twice = false;
+        for (auto [a, b] = seen.equal_range(text); a != b && !twice; ++a) {
+            const Seen& q = a->second;
+            twice = std::abs(q.y0 - w.y0) < 0.25f * h && std::abs(q.y1 - w.y1) < 0.25f * h && std::abs(q.x1 - q.x0 - width) < 0.1f * h && std::min(q.x1, w.x1) - std::max(q.x0, w.x0) > 0.25f * width;  // words of a line never overlap
+        }
+        if (twice) gone.push_back({ws, we + 7});
+        else seen.emplace(text, w);
+        p = we + 7;
+    }
+    for (size_t k = gone.size(); k-- > 0;) xml.erase(gone[k].first, gone[k].second - gone[k].first);
 }
 
 void join_split_words(std::string& xml, const std::vector<GlyphPage>& pages) {

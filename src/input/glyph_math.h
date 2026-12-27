@@ -29,6 +29,7 @@ struct GlyphPage {
     float width = 0, height = 0;
     std::vector<PdfGlyph> glyphs;  // horizontal, visible glyphs only
     std::vector<PdfGlyph> rotated;  // text that does not run left to right (margin stamps, sideways tables)
+    bool profiled = false;          // holds a large picture with a colour profile
     size_t hidden = 0;              // invisible glyphs: the OCR layer of a scanned page
     std::vector<PdfRule> rules;
     std::vector<PdfImage> images;
@@ -78,6 +79,9 @@ MarginNotice margin_notice(const GlyphPage& page);
 // sizes and removes those words.
 // Puts letters that the file calls spaces, and whose names could be found, back into their words.
 void restore_lost_letters(std::string& bbox_xml, const std::vector<GlyphPage>& pages);
+
+// Words that a file draws twice, a little apart, as a shadow or to look bold: the second one goes.
+void drop_double_words(std::string& xml);
 
 // Joins word pieces that pdftotext took apart although the page has typed spaces and none stands between the two.
 void join_split_words(std::string& bbox_xml, const std::vector<GlyphPage>& pages);

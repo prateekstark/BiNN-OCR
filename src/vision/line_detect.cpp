@@ -28,7 +28,7 @@ bool load_pgm(const std::string& path, GrayImage& out, std::string* err) {
     if (!f) { if (err) *err = "cannot open " + path; return false; }
     std::string magic;
     f >> magic;
-    if (magic != "P5") { if (err) *err = "not a P5 PGM"; return false; }
+    if (magic != "P5" && magic != "P6") { if (err) *err = "not a P5 or P6 file"; return false; }
     auto skip_ws = [&]() {
         while (f && (std::isspace(f.peek()) || f.peek() == '#')) {
             if (f.peek() == '#') { std::string dummy; std::getline(f, dummy); }
@@ -43,7 +43,13 @@ bool load_pgm(const std::string& path, GrayImage& out, std::string* err) {
     if (w <= 0 || h <= 0 || maxv != 255) { if (err) *err = "unsupported PGM header"; return false; }
     out.w = w; out.h = h;
     out.px.resize(static_cast<size_t>(w) * h);
-    f.read(reinterpret_cast<char*>(out.px.data()), out.px.size());
+    if (magic == "P5") {
+        f.read(reinterpret_cast<char*>(out.px.data()), static_cast<std::streamsize>(out.px.size()));
+        return static_cast<bool>(f);
+    }
+    std::vector<uint8_t> rgb(out.px.size() * 3);
+    f.read(reinterpret_cast<char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+    for (size_t i = 0; i < out.px.size(); ++i) out.px[i] = static_cast<uint8_t>((77 * rgb[3 * i] + 151 * rgb[3 * i + 1] + 28 * rgb[3 * i + 2] + 128) >> 8);
     return static_cast<bool>(f);
 }
 
@@ -179,7 +185,7 @@ float median_f(std::vector<float> v) {
 }  // namespace
 
 bool load_gray_image(const std::string& path, GrayImage& out, std::string* err) {
-    if (path.size() >= 4 && path.substr(path.size() - 4) == ".pgm") return load_pgm(path, out, err);
+    if (path.size() >= 4 && (path.substr(path.size() - 4) == ".pgm" || path.substr(path.size() - 4) == ".ppm")) return load_pgm(path, out, err);
     if (load_png(path, out, err)) return true;
 #ifdef BINNOCR_JPEG
     if (load_jpeg(path, out, err)) return true;

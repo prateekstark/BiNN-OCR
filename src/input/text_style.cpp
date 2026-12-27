@@ -57,6 +57,11 @@ std::vector<StyleWord> style_words(const GlyphPage& pg, std::vector<StyleWord> w
     std::vector<const PdfGlyph*> g;
     for (const auto& q : pg.glyphs) if (q.uni > 32 && std::abs(q.dir_y) < 0.1f) g.push_back(&q);
     std::sort(g.begin(), g.end(), [](const PdfGlyph* a, const PdfGlyph* b) { return a->base < b->base; });
+    // Type 3 fonts may tell sizes in units of their own: then the height of the words stands for the size.
+    std::vector<float> all;
+    for (const auto* q : g) all.push_back(q->size);
+    if (!all.empty()) std::nth_element(all.begin(), all.begin() + static_cast<long>(all.size() / 2), all.end());
+    const bool unscaled = all.empty() || all[all.size() / 2] < 2.f;
     std::vector<float> base(words.size(), 0.f);
     for (size_t i = 0; i < words.size(); ++i) {
         auto& w = words[i];
@@ -73,12 +78,16 @@ std::vector<StyleWord> style_words(const GlyphPage& pg, std::vector<StyleWord> w
             bs.push_back((*it)->base);
             letters.push_back(*it);
         }
-        if (size.empty()) continue;
+        if (size.empty()) {  // letters without a known character
+            if (unscaled) w.size = 0.7f * (w.y1 - w.y0);
+            continue;
+        }
         std::nth_element(size.begin(), size.begin() + static_cast<long>(size.size() / 2), size.end());
         std::nth_element(bs.begin(), bs.begin() + static_cast<long>(bs.size() / 2), bs.end());
         w.size = size[size.size() / 2];
         std::sort(letters.begin(), letters.end(), [](const PdfGlyph* a, const PdfGlyph* b) { return a->x < b->x; });
-        w.scripts = mark_scripts(letters, w.text);
+        if (unscaled) w.size = 0.7f * (w.y1 - w.y0);
+        else w.scripts = mark_scripts(letters, w.text);
         base[i] = w.base = bs[bs.size() / 2];
         w.style = std::max_element(style.begin(), style.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
     }

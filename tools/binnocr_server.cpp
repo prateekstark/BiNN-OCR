@@ -259,12 +259,13 @@ int table_like_rows(std::vector<TWord> words) {
 
 // Renders to PGM: compressing a temporary PNG took longer than reading the page.
 bool render_pdf_page(const std::string& pdf_path, int page_num, int dpi,
-                         const std::string& prefix, std::string& out_path) {
+                         const std::string& prefix, std::string& out_path, bool colour = false) {
     std::vector<std::string> args = {
         "pdftoppm", "-cropbox", "-gray", "-r", std::to_string(std::clamp(dpi, 20, 700)),
         "-f", std::to_string(page_num), "-l", std::to_string(page_num),
         pdf_path, prefix
     };
+    if (colour) args.erase(args.begin() + 2);  // see GlyphPage::profiled; the loader makes it gray
     std::string dummy;
     if (!run_exec_capture(args, dummy)) return false;
     // pdftoppm names output <prefix>-<padded_page>.pgm
@@ -272,7 +273,7 @@ bool render_pdf_page(const std::string& pdf_path, int page_num, int dpi,
     std::string stem = fs::path(prefix).filename().string() + "-";
     for (const auto& e : fs::directory_iterator(dir)) {
         const std::string fn = e.path().filename().string();
-        if (fn.rfind(stem, 0) == 0 && e.path().extension() == ".pgm") {
+        if (fn.rfind(stem, 0) == 0 && (e.path().extension() == ".pgm" || e.path().extension() == ".ppm")) {
             out_path = e.path().string();
             return true;
         }
@@ -1362,13 +1363,14 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::vector<DocLine> lines;
             std::vector<BuiltTable> tables;
             std::vector<PdfRule> pictures;  // only for JSON, which reports the layout
+            bool mirrored = false;          // the scan showed the page from behind and was turned over
             std::string err;
         };
         std::vector<PageOut> page_outs;
         const int n_threads = std::max(1, job->threads);
 
         // Helper: process one page image (auto-rotate 90/270 -> deskew -> detect -> recognize). If line_workers > 1, parallelize lines!
-        auto process_page_image = [&](int pi, GrayImage& img, int line_workers, bool small_print) {  // small_print: a picture, not a page
+        std::function<void(int, GrayImage&, int, bool)> process_page_image = [&](int pi, GrayImage& img, int line_workers, bool small_print) {  // small_print: a picture, not a page
             orient_page(img, *rec);
             deskew_image(img, line_workers);
             // The page network waits for memory most of the time, so it runs beside the line finder and the first readings.
@@ -1414,6 +1416,30 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 const float q_old = boxes.empty() ? 0.f : conf[0] / len[0], q_new = conf[1] / len[1];
                 if (q_new > q_old - 0.015f) boxes = std::move(printed);  // it keeps margin notes and columns apart
                 std::fprintf(stderr, "[lines] printed %.3f vs strips %.3f\n", q_new, q_old);
+                // Thin paper scanned from behind: hardly a line reads, but mirrored they do.
+                if (std::max(q_old, q_new) < 0.85f && !page_outs[pi].mirrored && boxes.size() >= 5) {
+                    std::vector<LineBox> longest = boxes;
+                    std::sort(longest.begin(), longest.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
+                    longest.resize(std::min<size_t>(longest.size(), 8));
+                    std::vector<std::array<float, 2>> sure(longest.size());
+                    parallel_for(static_cast<int>(longest.size()), line_workers, [&](int k) {
+                        GrayImage cr = crop_line(img, longest[static_cast<size_t>(k)], 3);
+                        sure[static_cast<size_t>(k)][0] = rec->recognize(cr.px.data(), cr.w, cr.h).confidence;
+                        for (int y = 0; y < cr.h; ++y) std::reverse(cr.px.begin() + static_cast<long>(y) * cr.w, cr.px.begin() + static_cast<long>(y + 1) * cr.w);
+                        sure[static_cast<size_t>(k)][1] = rec->recognize(cr.px.data(), cr.w, cr.h).confidence;
+                    });
+                    float plain = 0, turned = 0;
+                    size_t better = 0;
+                    for (const auto& q : sure) plain += q[0], turned += q[1], better += q[1] > q[0];
+                    const auto n = static_cast<float>(sure.size());
+                    if (turned / n > plain / n + 0.08f && better * 4 >= sure.size() * 3) {
+                        if (masks.valid()) masks.wait();  // it reads the image
+                        for (int y = 0; y < img.h; ++y) std::reverse(img.px.begin() + static_cast<long>(y) * img.w, img.px.begin() + static_cast<long>(y + 1) * img.w);
+                        page_outs[pi].mirrored = true;
+                        process_page_image(pi, img, line_workers, small_print);
+                        return;
+                    }
+                }
                 // Neither reads: it may be handwriting, which has a finder of its own.
                 if (const float q = std::max(q_old, q_new); q < 0.82f) {
                     auto lines = detect_hand_lines(img, pi, "p" + std::to_string(pi));
@@ -2275,9 +2301,13 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             }
             // On a page of unread handwriting, single letters and signs are pieces of writing.
             {
-                auto piece = [](const DocLine& l) {
+                size_t own = 0, foreign = 0;  // letters of longer lines, Latin and other
+                for (const auto& l : split.non_table) if (const auto u = decode_utf8(l.text); u.size() >= 6) for (char32_t c : u) own += c < 0x250 && c > 64, foreign += c >= 0x900 && c < 0x1200;
+                const bool spare = foreign * 5 > own;  // signs of other scripts are text on such a page
+                auto piece = [spare](const DocLine& l) {
                     const auto n = decode_utf8(l.text).size();
-                    return l.role == "text" && l.confidence < 0.95f && n <= 3 && std::none_of(l.text.begin(), l.text.end(), [](unsigned char c) { return std::isdigit(c) || (c >= 0xE0 && c < 0xE2); }) && scraps({{l.text}}, 0.f);
+                    return l.role == "text" && l.confidence < 0.95f && n <= 3 && std::none_of(l.text.begin(), l.text.end(), [](unsigned char c) { return std::isdigit(c) != 0; }) && (!spare || std::none_of(l.text.begin(), l.text.end(), [](unsigned char c) { return c >= 0xE0 && c < 0xE2; })) &&
+                           (std::any_of(l.text.begin(), l.text.end(), [](unsigned char c) { return c >= 0xE0; }) || scraps({{l.text}}, 0.f));
                 };
                 const auto pieces = std::count_if(split.non_table.begin(), split.non_table.end(), piece);
                 if (pieces >= 6 && pieces * 4 > static_cast<long>(split.non_table.size())) std::erase_if(split.non_table, piece);
@@ -2314,13 +2344,16 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
 
         // 1. Fast path for born-digital PDFs when pdf_mode == "auto":
         //    pdftotext -bbox-layout -> exact word/line boxes -> table_detect -> flow_link_order (99.99% F1!)
+        std::set<int> profiled;  // pages that render faster in colour
         std::vector<std::pair<float, float>> page_sizes;  // in points, when the glyph dump has told them
         if (is_pdf && pdf_mode == "auto") {
             auto glyph_dump = std::async(std::launch::async, [&] { return extract_pdf_glyphs(upload_path.string(), max_pages); });
             std::string xml = extract_pdf_bbox_xml(upload_path.string(), max_pages);
+            drop_double_words(xml);
             // Exact math from glyph names and positions, spliced in as $...$ / $$...$$ words.
             auto glyph_pages = parse_glyph_dump(glyph_dump.get());
             const bool has_glyphs = !glyph_pages.empty();
+            for (const auto& g : glyph_pages) if (g.profiled) profiled.insert(g.page_idx);
             for (const auto& g : glyph_pages) page_sizes.emplace_back(g.width, g.height);
             if (has_glyphs) correct_page_frames(xml, glyph_pages);
             if (has_glyphs) restore_lost_letters(xml, glyph_pages);
@@ -2374,7 +2407,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     std::string path;
                     const std::string pdf = upload_path.string();
                     kept_page = -1;
-                    const bool ok = render_pdf_page(pdf, page + 1, size_dpi(bpages[bi].width, bpages[bi].height, 200), (tdir / ("pg_" + std::to_string(bi))).string(), path) && load_gray_image(path, kept, nullptr);
+                    const bool ok = render_pdf_page(pdf, page + 1, size_dpi(bpages[bi].width, bpages[bi].height, 200), (tdir / ("pg_" + std::to_string(bi))).string(), path, profiled.count(page) > 0) && load_gray_image(path, kept, nullptr);
                     if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
                     if (!ok) return nullptr;
                     kept_page = page;
@@ -2655,7 +2688,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 std::string path;
                                 GrayImage img;
                                 const std::string pdf = upload_path.string();
-                                if (render_pdf_page(pdf, bp.page_idx + 1, page_dpi(pdf, bp.page_idx + 1, 300, 3600.f, 4400.f), (tdir / ("lb_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr)) {
+                                if (render_pdf_page(pdf, bp.page_idx + 1, page_dpi(pdf, bp.page_idx + 1, 300, 3600.f, 4400.f), (tdir / ("lb_" + std::to_string(bi))).string(), path, profiled.count(bp.page_idx) > 0) && load_gray_image(path, img, nullptr)) {
                                     add_labels(read_drawn_labels(letters, img, static_cast<float>(img.w) / bp.width, *rec, n_threads), twords, slanted);
                                 }
                                 if (!path.empty()) { std::error_code ec; fs::remove(path, ec); }
@@ -2853,7 +2886,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             std::string page_path;
                             std::string pref = (tdir / ("m_" + std::to_string(bp.page_idx))).string();
                             GrayImage pimg;
-                            if (render_pdf_page(upload_path.string(), bp.page_idx + 1, page_dpi(upload_path.string(), bp.page_idx + 1, 200), pref, page_path) &&
+                            if (render_pdf_page(upload_path.string(), bp.page_idx + 1, page_dpi(upload_path.string(), bp.page_idx + 1, 200), pref, page_path, profiled.count(bp.page_idx) > 0) &&
                                 load_gray_image(page_path, pimg, nullptr)) {
                                 const float sx = static_cast<float>(pimg.w) / std::max(1.f, bp.width);
                                 const float sy = static_cast<float>(pimg.h) / std::max(1.f, bp.height);
@@ -2998,7 +3031,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         std::string path;
                         GrayImage img;
                         const std::string pdf = upload_path.string();
-                        if (render_pdf_page(pdf, bp.page_idx + 1, 110, (tdir / ("fg_" + std::to_string(bi))).string(), path) && load_gray_image(path, img, nullptr)) {
+                        if (render_pdf_page(pdf, bp.page_idx + 1, 110, (tdir / ("fg_" + std::to_string(bi))).string(), path, profiled.count(bp.page_idx) > 0) && load_gray_image(path, img, nullptr)) {
                             const float sx = static_cast<float>(img.w) / bp.width, sy = static_cast<float>(img.h) / bp.height;
                             std::vector<PictureBox> text, grids;
                             for (const auto& w : bp.words) if (w.text.size() >= 3) text.push_back({w.x0 * sx, w.y0 * sy, w.x1 * sx, w.y1 * sy});
@@ -3064,7 +3097,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     int at_dpi = static_cast<size_t>(pi) < page_sizes.size() ? size_dpi(page_sizes[static_cast<size_t>(pi)].first, page_sizes[static_cast<size_t>(pi)].second, dpi) : page_dpi(upload_path.string(), pi + 1, dpi);
                     if (at_dpi > dpi)  // a small page
                         if (const int ppi = single_picture_ppi(upload_path.string(), pi + 1); ppi >= 40 && ppi * 9 < at_dpi * 5) at_dpi = ppi;
-                    if (!render_pdf_page(upload_path.string(), pi + 1, at_dpi, prefix, img_path)) {
+                    if (!render_pdf_page(upload_path.string(), pi + 1, at_dpi, prefix, img_path, profiled.count(pi) > 0)) {
                         page_outs[pi].err = "failed to render page " + std::to_string(pi + 1);
                         continue;
                     }
