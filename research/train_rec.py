@@ -13,7 +13,7 @@ from data_rec import DATA, Mix, Split, collate
 from optim import make
 
 SOURCES = "train13_v2:0.34,mozhi_full:0.36:join,old_scans_train:0.14,cursive_train:0.06,fin_tables_train:0.06,inline_math:0.04"
-VALS = dict(mozhi_val=0.35, val13=0.25, old_scans_val=0.15, tiny=0.15, cursive_val=0.10, letters_val=0.20, latin_val=0.15, spaced_val=0.10, screen_val=0.25)  # weights of the selection score; missing sets do not count
+VALS = dict(mozhi_val=0.35, val13=0.25, old_scans_val=0.15, tiny=0.15, cursive_val=0.10, letters_val=0.20, latin_val=0.15, spaced_val=0.10, screen_val=0.25, receipt_val=0.20)  # weights of the selection score; missing sets do not count
 
 
 def edit(a, b):
@@ -111,7 +111,7 @@ def main():
                     "source have other statistics than the average, and a model tuned with fixed ones loses its gains")
     ap.add_argument("--ema", type=float, default=0, help="running average of the weights (0.999 = about 1000 steps); it is what gets checked and kept as best.pt, "
                     "because single states of 1-bit weights swing between the languages")
-    ap.add_argument("--free", default="letters,latin,spaced,screen", help="sources without the anchor (comma list of name parts): what the warm start cannot read yet")
+    ap.add_argument("--free", default="letters,latin,spaced,screen,receipt,joined", help="sources without the anchor (comma list of name parts): what the warm start cannot read yet")
     ap.add_argument("--amp", choices=["no", "fp16", "bf16"], default="no")
     ap.add_argument("--every", type=float, default=64e3, help="lines between validations")
     ap.add_argument("--save-minutes", type=float, default=10)

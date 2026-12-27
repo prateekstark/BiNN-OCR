@@ -624,3 +624,24 @@ On the untouched half the new weights win by 0.77 over the shipped ones with new
 lose 10 of 642, which can be chance. Blends of the old and new weights (they differ in 9.6 % of the bits) are worse than either.
 
 **Decided on 28 December: the new weights are in `models/table_1bit.bin`**, with `kDoubt` 0.15 and `kAstray` 0.14. The parser gives the tested output on all 305 pages compared. The certainty curve `right_share` was measured for the new weights as well and stays. This replaces the advice of section 24.
+
+## 27. Recognizer v18 finished (28 December)
+
+900,000 lines on the laptop: small screen print, European Latin, letters of archives, all Indian scripts and handwriting, averaged weights. Same parser in both columns.
+
+| | shipped (v16) | v18 |
+|---|---:|---:|
+| Mozhi words, six languages, characters right | 97.92 % | 98.20 % |
+| Indian-language blocks, words right | 63.2 % | 64.7 % |
+| tables in pictures (ParseBench-2, tuning half) | 23.0 | 31.7 |
+| olmOCR dev overall | 70.3 | 70.8 |
+| of which old scans | 25.6 | 27.8 |
+| of which old scanned math | 40.2 | 39.3 |
+| receipts, words found | 75.5 % | 79.3 % |
+| phone photos, words found (mean of five conditions) | 87.4 % | 88.0 % |
+
+Losses: English blocks of the Indian-language set 91.3 -> 89.3 % of words (51 blocks, at the edge of chance; the largest is one block set as a table), old scanned math (7 tests won, 11 lost), receipt dates 85 -> 80 % (3 won, 7 lost, single letters such as 06/O1/2018, now corrected
+by a rule). Punjabi words are 0.65 points over the limit on one training check, but 75.3 -> 77.2 % on real blocks. Same size and speed. The swap waits for a decision.
+
+**Next round, running on the laptop** (800,000 lines, from v18): lines of 566 real receipts of the SROIE training part (`research/prepare_receipts.py`; its transcripts are all in capitals, the true case is the spelling the recognizer finds most likely), drawn till-printer lines, and lines
+rich in joined letters of Indian scripts (`prepare_indic_lines.py --joined`), because most errors in Odia and Sanskrit are joined letters. The limits for every language are now those of v18.

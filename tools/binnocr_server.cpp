@@ -481,6 +481,7 @@ void interleave_page_tables(std::vector<DocBlock>& blocks, std::vector<DocBlock>
 }
 
 std::string fix_latin_confusions(const std::string& s);
+std::string fix_dates(std::string s);
 std::string modern_malayalam(const std::string& s);
 
 // Share of equal characters between two readings of a line: 1 - edit distance / length, without spaces and case.
@@ -1123,7 +1124,7 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         RecResult first = rec.recognize(cr.px.data(), cr.w, cr.h, c.lang);
         if (first.confidence < 0.9f) rec.second_look(cr.px.data(), cr.w, cr.h, first, c.lang);
         c.text = std::move(first.text), c.sure = first.confidence;
-        if (c.lang == "en") c.text = fix_latin_confusions(c.text);
+        if (c.lang == "en") c.text = fix_dates(fix_latin_confusions(c.text));
         if (c.lang == "ml") c.text = modern_malayalam(c.text);
     });
     for (auto& c : cells)
@@ -1243,6 +1244,28 @@ void settle_scripts(std::vector<DocLine>& lines) {
         }
         if (changed) lines[k].text = encode_utf8(u);
     }
+}
+
+// Dates with a letter for a digit: 06/O1/2018. Two equal separators, two or four places at the end, and mostly digits.
+std::string fix_dates(std::string s) {
+    auto place = [](char c) { return std::isdigit(static_cast<unsigned char>(c)) || c == 'O' || c == 'o' || c == 'I' || c == 'l'; };
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (!place(s[i]) || (i && std::isalnum(static_cast<unsigned char>(s[i - 1])))) continue;
+        size_t at = i, digits = 0, letters = 0, len[3] = {};
+        char sep = 0;
+        bool ok = true;
+        for (int k = 0; k < 3 && ok; ++k) {
+            for (; at < s.size() && place(s[at]); ++at, ++len[k]) ++(std::isdigit(static_cast<unsigned char>(s[at])) ? digits : letters);
+            if (k == 2) break;
+            ok = at < s.size() && (s[at] == '/' || s[at] == '-') && (!sep || s[at] == sep);
+            if (ok) sep = s[at++];
+        }
+        ok = ok && len[0] >= 1 && len[0] <= 2 && len[1] >= 1 && len[1] <= 2 && (len[2] == 2 || len[2] == 4) && (at >= s.size() || !std::isalnum(static_cast<unsigned char>(s[at])));
+        if (!ok || !letters || digits < 4 || letters > 2) continue;
+        for (size_t k = i; k < at; ++k) if (s[k] == 'O' || s[k] == 'o') s[k] = '0'; else if (s[k] == 'I' || s[k] == 'l') s[k] = '1';
+        i = at;
+    }
+    return s;
 }
 
 std::string fix_latin_confusions(const std::string& s) {
@@ -2348,7 +2371,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     }
                 }
             }
-            for (auto& dl : dlines) if (dl.lang == "en" && dl.text.compare(0, 2, "$$") != 0) dl.text = fix_latin_confusions(dl.text);
+            for (auto& dl : dlines) if (dl.lang == "en" && dl.text.compare(0, 2, "$$") != 0) dl.text = fix_dates(fix_latin_confusions(dl.text));
             for (auto& dl : dlines) if (dl.lang == "ml") dl.text = modern_malayalam(dl.text);
             settle_scripts(dlines);
             clean_english_page(dlines);

@@ -4,8 +4,9 @@ Text: phrases of the training set train13_v2 and words of mozhi_full (the Mozhi 
 Pillow must be built with Raqm, or conjuncts are drawn wrongly. Damage and cropping are those of prepare_print_lines.py.
 
     python research/prepare_indic_lines.py --chars warm.pt --n 400000 --out data/indic_print --jobs 8
+    python research/prepare_indic_lines.py --chars warm.pt --n 150000 --out data/indic_joined --langs or:4,sa:4,kn:3,te:3,hi:2,bn:2,ml:1,gu:1 --joined 0.6
 """
-import argparse, glob, json, os, random, sys
+import argparse, glob, json, os, random, re, sys
 from multiprocessing import Pool
 
 import cv2
@@ -19,11 +20,20 @@ SCRIPT = dict(hi=0x900, mr=0x900, sa=0x900, bn=0x980, **{"as": 0x980}, pa=0xA00,
 SCRIPT["or"] = 0xB00
 DANDA = {"hi", "mr", "sa", "bn", "as", "pa", "or"}
 WORDS = LINES = FONTS = OK = None
+LANGS, JOINED, GROUPS = sorted(SCRIPT), 0.0, {}
+
+
+def groups(words):
+    """Words by the joined letters in them (consonants held together by a virama): drawn evenly, the rare joins come up as often as the common ones."""
+    out = {}
+    for w in set(words):
+        for m in re.finditer(r"(?:[\u0900-\u0D7F][\u094D\u09CD\u0A4D\u0ACD\u0B4D\u0BCD\u0C4D\u0CCD\u0D4D])+[\u0900-\u0D7F]", w): out.setdefault(m[0], []).append(w)
+    return [v[:200] for v in out.values()]
 
 
 def init(*a):
-    global WORDS, LINES, FONTS, OK
-    WORDS, LINES, FONTS, OK = a
+    global WORDS, LINES, FONTS, OK, LANGS, JOINED, GROUPS
+    WORDS, LINES, FONTS, OK, LANGS, JOINED, GROUPS = a
     cv2.setNumThreads(1)
 
 
@@ -41,13 +51,13 @@ def find_fonts():
 
 
 def phrase(pr, l):
-    if pr.random() < 0.4: return " ".join(pr.choice(LINES[l]).split())
+    if pr.random() < 0.4 * (1 - JOINED): return " ".join(pr.choice(LINES[l]).split())
     n, b, o = pr.choice([1, 2, 3, 4, 5, 6, 8]), SCRIPT[l], []
     for _ in range(n):
         q = pr.random()
         if q < 0.05: w = "".join(chr((b + 0x66 if pr.random() < 0.5 else 0x30) + pr.randint(0, 9)) for _ in range(1)) if pr.random() < 0.3 else str(pr.randint(1, 9999))
         elif q < 0.08: w = "".join(chr(b + 0x66 + pr.randint(0, 9)) for _ in range(pr.randint(1, 4)))
-        else: w = pr.choice(WORDS[l])
+        else: w = pr.choice(pr.choice(GROUPS[l])) if JOINED and GROUPS[l] and pr.random() < JOINED else pr.choice(WORDS[l])
         o.append(w + (pr.choice([",", ",", ".", ":", ";", "?", "!", "-"]) if pr.random() < 0.08 else ""))
     t = " ".join(o)
     if pr.random() < 0.12: t = pr.choice(["({})", '"{}"', "'{}'"]).format(t)
@@ -58,9 +68,8 @@ def phrase(pr, l):
 def batch(job):
     seed, n = job
     pr, r, out = random.Random(seed), np.random.default_rng(seed), []
-    langs = sorted(SCRIPT)
     while len(out) < n:
-        l = pr.choice(langs)
+        l = pr.choice(LANGS)
         t = phrase(pr, l)
         f, cm = pr.choice(FONTS[SCRIPT[l]])
         if not t or not set(t) <= OK or not {ord(c) for c in t if c not in "\u200c\u200d "} <= cm: continue
@@ -86,6 +95,9 @@ def main():
     ap.add_argument("--n", type=int, default=400000)
     ap.add_argument("--out", required=True)
     ap.add_argument("--jobs", type=int, default=8)
+    ap.add_argument("--langs", default="", help="language:weight list; default all alike")
+    ap.add_argument("--joined", type=float, default=0, help="share of words chosen by their joined letters")
+    ap.add_argument("--seed", type=int, default=7)
     a = ap.parse_args()
     assert features.check("raqm"), "Pillow lacks Raqm: conjuncts would be wrong"
     if a.chars.endswith(".json"): k = json.load(open(a.chars, encoding="utf-8"))  # {"chars": ..., "langs": [...]}, for a Python without PyTorch
@@ -100,10 +112,13 @@ def main():
     for l in SCRIPT:
         if l not in words: words[l] = [w for t in lines[l] for w in t.split()]
     fnt = find_fonts()
+    use = [l for q in a.langs.split(",") for l in [q.split(":")[0]] * int((q + ":1").split(":")[1])] if a.langs else sorted(SCRIPT)
+    joined = {l: groups(words[l]) if a.joined else [] for l in set(use)}
+    if a.joined: print({l: len(v) for l, v in joined.items()}, "joined letters", flush=True)
     print({hex(b): len(v) for b, v in fnt.items()}, "fonts per script", flush=True)
     off, text, lang = [0], [], []
-    with Pool(a.jobs, init, (words, lines, fnt, set(k["chars"]))) as pool, open(a.out + ".bin", "wb") as f:
-        for res in pool.imap_unordered(batch, [(7 * 1000003 + i, 250) for i in range(a.n // 250)]):
+    with Pool(a.jobs, init, (words, lines, fnt, set(k["chars"]), use, a.joined, joined)) as pool, open(a.out + ".bin", "wb") as f:
+        for res in pool.imap_unordered(batch, [(a.seed * 1000003 + i, 250) for i in range(a.n // 250)]):
             for px, w, t, l in res:
                 f.write(px)
                 off.append(off[-1] + w)
