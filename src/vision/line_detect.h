@@ -28,11 +28,15 @@ float deskew_image(GrayImage& img, int threads = 1, float max_deg = 3.5f);
 
 // Detect text line boxes on a grayscale page image.
 std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx = 0,
-                                       const std::string& page_id = "p0");
+                                       const std::string& page_id = "p0", float letter = 0.f);  // letter: height of the letters when known (cut-out images)
 
 // Line detector for printed scans: links connected components at full resolution and follows sloped or curved
 // baselines, so tightly set lines are not merged. Not meant for cursive writing.
 std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx = 0, const std::string& page_id = "p0");
+
+// Indian scripts put vowel signs above the letters and half letters below them. The line finders often leave those outside
+// the line or take them for lines of their own. Gives every such piece back to the line it belongs to.
+void gather_signs(const GrayImage& img, std::vector<LineBox>& lines);
 
 // Lines several times larger than the ones already found (newspaper headlines). Pictures give false ones, so their reading must be checked.
 std::vector<LineBox> detect_headlines(const GrayImage& img, const std::vector<LineBox>& lines, int page_idx = 0, const std::string& page_id = "p0");

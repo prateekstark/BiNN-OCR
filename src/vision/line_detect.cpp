@@ -292,7 +292,7 @@ GrayImage crop_line(const GrayImage& img, const LineBox& box, int pad) {
         }
         // Trim vertical whitespace caused by tall left-margin checkmarks/annotations:
         // measure row ink over the middle 70% of line width so margin marks cannot vertically squish text.
-        if (crop.w >= 4 * crop.h && crop.h >= 16) {
+        if (!box.whole && crop.w >= 4 * crop.h && crop.h >= 16) {
             const int mx0 = crop.w / 7;
             const int mx1 = crop.w - crop.w / 7;
             int ty0 = crop.h, ty1 = 0;
@@ -507,7 +507,7 @@ namespace {
 
 std::vector<LineBox> detect_lines_impl(const GrayImage& img, int rx0, int ry0, int rx1, int ry1,
                                        int ds, float max_merge_mult, bool table_mode,
-                                       int page_idx, const std::string& page_id) {
+                                       int page_idx, const std::string& page_id, float letter = 0.f) {
     std::vector<LineBox> result;
     rx0 = std::clamp(rx0, 0, img.w);
     ry0 = std::clamp(ry0, 0, img.h);
@@ -695,7 +695,8 @@ std::vector<LineBox> detect_lines_impl(const GrayImage& img, int rx0, int ry0, i
     // 5. Estimate median line height and split vertically merged boxes via row projection valleys
     std::vector<float> hs;
     for (const auto& b : raw) hs.push_back(static_cast<float>(b.y1 - b.y0));
-    const float med_h = std::max(6.f, median_f(hs));
+    float med_h = std::max(6.f, median_f(hs));
+    if (letter > 0.f) med_h = std::clamp(med_h, 0.8f * letter / static_cast<float>(ds), 1.7f * letter / static_cast<float>(ds));  // tight lines stick together
 
     std::vector<RawBox> split_boxes;
     for (const auto& b : raw) {
@@ -1131,6 +1132,72 @@ std::vector<LineBox> printed_lines(const GrayImage& img, int page_idx, const std
 
 std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, const std::string& page_id) { return printed_lines(img, page_idx, page_id, 20, 0); }
 
+void gather_signs(const GrayImage& img, std::vector<LineBox>& lines) {
+    if (lines.empty()) return;
+    // Usual height of a line, by width: rows of signs are low and mostly short.
+    std::vector<std::pair<float, float>> hw;
+    float total = 0, half = 0, usual = 0;
+    for (const auto& l : lines) hw.emplace_back(l.y1 - l.y0, l.x1 - l.x0), total += l.x1 - l.x0;
+    std::sort(hw.begin(), hw.end());
+    for (const auto& [h, w] : hw) if (half += w; half * 2.f >= total) { usual = h; break; }
+    const std::vector<Comp> comps = ink_components(img);
+    // A low box is a row of signs, unless it is packed like small print.
+    std::vector<char> body(lines.size(), 1);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const LineBox& l = lines[i];
+        const float h = l.y1 - l.y0, w = l.x1 - l.x0;
+        if (h >= 0.6f * usual) continue;
+        float inked = 0;
+        for (const Comp& c : comps) {
+            const float cy = 0.5f * static_cast<float>(c.y0 + c.y1);
+            if (c.cx() > l.x0 && c.cx() < l.x1 && cy > l.y0 && cy < l.y1) inked += static_cast<float>(c.w());
+        }
+        body[i] = w > 5.f * h && inked > 0.65f * w;
+    }
+    std::vector<float> up(lines.size(), 0.f), down(lines.size(), 0.f);
+    for (const Comp& c : comps) {
+        if (c.h() < 2 || c.w() < 2) continue;
+        size_t best = lines.size();
+        float nearest = 1e9f, over = 0, under = 0;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const LineBox& l = lines[i];
+            const float h = l.y1 - l.y0;
+            if (!body[i] || c.cx() < l.x0 - 0.3f * h || c.cx() > l.x1 + 0.3f * h) continue;
+            const float u = c.cx() - l.xref, dy = l.slope * u + l.curve * u * u;
+            const float y0 = static_cast<float>(c.y0) - dy, y1 = static_cast<float>(c.y1) - dy;
+            const float gap = std::max({0.f, l.y0 - y1, y0 - l.y1});  // 0: it touches the line
+            const float share = std::max(0.f, std::min(y1, l.y1) - std::max(y0, l.y0)) / static_cast<float>(c.h());
+            const float far = gap > 0.f ? gap : -share * h;
+            if (far < nearest) nearest = far, best = i, over = l.y0 - y0, under = y1 - l.y1;
+        }
+        if (best == lines.size()) continue;
+        const float h = lines[best].y1 - lines[best].y0;
+        if (nearest > 0.25f * h || static_cast<float>(c.h()) > 1.8f * h) continue;
+        if (over > 0.f && over < 0.7f * h) up[best] = std::max(up[best], over);
+        if (under > 0.f && under < 0.9f * h) down[best] = std::max(down[best], under);
+    }
+    std::vector<LineBox> out;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (!body[i]) continue;
+        lines[i].y0 = std::max(0.f, lines[i].y0 - up[i]), lines[i].y1 = std::min(static_cast<float>(img.h), lines[i].y1 + down[i]);
+        lines[i].whole = true, lines[i].grown_up = up[i], lines[i].grown_down = down[i];
+        out.push_back(lines[i]);
+    }
+    const size_t kept = out.size();
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (body[i]) continue;
+        const LineBox& s = lines[i];
+        const bool taken = std::any_of(out.begin(), out.begin() + static_cast<long>(kept), [&](const LineBox& l) {
+            const float u = 0.5f * (s.x0 + s.x1) - l.xref, dy = l.slope * u + l.curve * u * u;
+            const float in = std::max(0.f, std::min(s.x1, l.x1 + 0.3f * usual) - std::max(s.x0, l.x0 - 0.3f * usual)) * std::max(0.f, std::min(s.y1, l.y1 + dy) - std::max(s.y0, l.y0 + dy));
+            return in > 0.5f * (s.x1 - s.x0) * (s.y1 - s.y0);
+        });
+        if (!taken) out.push_back(s);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const LineBox& a, const LineBox& b) { return a.y0 < b.y0; });
+    lines = std::move(out);
+}
+
 std::vector<LineBox> detect_headlines(const GrayImage& img, const std::vector<LineBox>& lines, int page_idx, const std::string& page_id) {
     constexpr int k = 4;
     std::vector<LineBox> out;
@@ -1161,7 +1228,8 @@ std::vector<LineBox> detect_headlines(const GrayImage& img, const std::vector<Li
     return out;
 }
 
-std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const std::string& page_id) {
+std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const std::string& page_id, float letter) {
+    if (letter > 0.f) return detect_lines_impl(img, 0, 0, img.w, img.h, std::max(1, static_cast<int>(letter / 14.f)), 4.2f, false, page_idx, page_id, letter);
     // Keep effective detection width near ~900-1400 px for huge >=3200 px archival scans
     // while preserving exact ds=2 behavior on standard scans (<3200 px).
     const int ds = (img.w < 1000) ? 1 : ((img.w >= 3200) ? std::max(2, (img.w + 400) / 1100) : 2);

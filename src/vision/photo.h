@@ -16,4 +16,9 @@ bool even_light(GrayImage& img, int threads = 1);
 // then reads lines, so photographs stay as they are. Returns the number of areas.
 int turn_dark_areas(GrayImage& img, const Recognizer& rec, int threads = 1);
 
+// A cut-out (a line, a heading, a paragraph) has letters that are large for its size and hardly a margin, which the line
+// finders take for rules and edges. It gets margins like a page. `letter` is the usual height of its letters.
+struct Cutout { float letter = 0; int left = 0, top = 0; };
+Cutout set_on_page(GrayImage& img);  // letter is 0 and the image unchanged when it is a page already
+
 }  // namespace binnocr

@@ -515,4 +515,67 @@ int turn_dark_areas(GrayImage& img, const Recognizer& rec, int threads) {
     return turned;
 }
 
+Cutout set_on_page(GrayImage& img) {
+    Cutout cut;
+    const int W = img.w, H = img.h;
+    if (W < 8 || H < 8 || H > 2000) return cut;
+    // Threshold between ink and paper that parts the grey values best (Otsu).
+    std::array<double, 256> count{};
+    for (uint8_t v : img.px) ++count[v];
+    double all = 0, below = 0, n_below = 0, best = -1;
+    const double n = static_cast<double>(img.px.size());
+    for (int v = 0; v < 256; ++v) all += v * count[static_cast<size_t>(v)];
+    int limit = 128;
+    for (int v = 0; v < 255; ++v) {
+        n_below += count[static_cast<size_t>(v)], below += v * count[static_cast<size_t>(v)];
+        if (n_below < 1 || n - n_below < 1) continue;
+        const double d = below / n_below - (all - below) / (n - n_below), apart = n_below * (n - n_below) * d * d;
+        if (apart > best) best = apart, limit = v;
+    }
+    // Heights of the pieces of ink, each counted by its width: words joined by a headline weigh more than dots.
+    std::vector<uint8_t> seen(img.px.size(), 0);
+    std::vector<int> todo;
+    std::vector<std::pair<int, int>> pieces;  // height, width
+    size_t ink = 0;
+    for (int at = 0; at < W * H; ++at) {
+        if (seen[static_cast<size_t>(at)] || img.px[static_cast<size_t>(at)] > limit) continue;
+        int x0 = W, x1 = 0, y0 = H, y1 = 0;
+        const size_t before = ink;
+        todo.assign(1, at), seen[static_cast<size_t>(at)] = 1;
+        while (!todo.empty()) {
+            const int p = todo.back(), x = p % W, y = p / W;
+            todo.pop_back(), ++ink;
+            x0 = std::min(x0, x), x1 = std::max(x1, x), y0 = std::min(y0, y), y1 = std::max(y1, y);
+            for (int j = std::max(0, y - 1); j <= std::min(H - 1, y + 1); ++j)
+                for (int i = std::max(0, x - 1); i <= std::min(W - 1, x + 1); ++i) {
+                    const size_t q = static_cast<size_t>(j) * static_cast<size_t>(W) + static_cast<size_t>(i);
+                    if (!seen[q] && img.px[q] <= limit) seen[q] = 1, todo.push_back(static_cast<int>(q));
+                }
+        }
+        const int h = y1 - y0 + 1, w = x1 - x0 + 1;
+        const bool frame = w * 5 > W * 3 && h * 5 > H * 3 && (ink - before) * 12 < static_cast<size_t>(w) * static_cast<size_t>(h);
+        if (h >= 5 && w <= 30 * h && !(h > 12 * w) && !frame) pieces.emplace_back(h, w);
+    }
+    if (pieces.empty() || ink * 2 > img.px.size()) return cut;
+    std::sort(pieces.begin(), pieces.end());
+    long total = 0, half = 0;
+    for (const auto& [h, w] : pieces) total += w;
+    float letter = 0;
+    for (const auto& [h, w] : pieces) if (half += w; half * 2 >= total) { letter = static_cast<float>(h); break; }
+    if (static_cast<float>(H) > 30.f * letter) return cut;
+    // Margins in the usual grey of the border.
+    std::vector<uint8_t> rim;
+    for (int x = 0; x < W; ++x) rim.push_back(img.px[static_cast<size_t>(x)]), rim.push_back(img.px[static_cast<size_t>(H - 1) * static_cast<size_t>(W) + static_cast<size_t>(x)]);
+    for (int y = 0; y < H; ++y) rim.push_back(img.px[static_cast<size_t>(y) * static_cast<size_t>(W)]), rim.push_back(img.px[static_cast<size_t>(y + 1) * static_cast<size_t>(W) - 1]);
+    std::nth_element(rim.begin(), rim.begin() + static_cast<long>(rim.size() / 2), rim.end());
+    const uint8_t paper = rim[rim.size() / 2];
+    cut.letter = letter, cut.left = static_cast<int>(3.f * letter), cut.top = std::max(static_cast<int>(3.f * letter), static_cast<int>(0.5f * (32.f * letter - static_cast<float>(H))));
+    GrayImage page;
+    page.w = W + 2 * cut.left, page.h = H + 2 * cut.top;
+    page.px.assign(static_cast<size_t>(page.w) * static_cast<size_t>(page.h), paper);
+    for (int y = 0; y < H; ++y) std::copy_n(img.px.begin() + static_cast<long>(y) * W, W, page.px.begin() + static_cast<long>(y + cut.top) * page.w + cut.left);
+    img = std::move(page);
+    return cut;
+}
+
 }  // namespace binnocr

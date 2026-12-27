@@ -302,10 +302,11 @@ int single_picture_ppi(const std::string& pdf_path, int page_num) {
 }
 
 // Pictures of a page at screen resolution: letters of a few pixels. Enlarged smoothly and with full contrast they read much better.
-bool enlarge_small_print(GrayImage& img) {
-    if (img.w < 60 || img.h < 40 || std::max(img.w, img.h) > 1300) return false;
+bool enlarge_small_print(GrayImage& img, float* letter) {  // letter: height of the letters of a cut-out, 0 for a page
+    if (img.w < 60 || img.h < 40 || std::max(img.w, img.h) > (*letter > 0.f ? 2000 : 1300)) return false;
     std::vector<float> hs;
     for (const auto& b : detect_printed_lines(img, 0, "s")) hs.push_back(b.y1 - b.y0);
+    if (*letter > 0.f) hs.assign(3, 1.6f * *letter);
     if (hs.size() < 3) return false;
     std::nth_element(hs.begin(), hs.begin() + static_cast<long>(hs.size() / 2), hs.end());
     const float h = hs[hs.size() / 2];
@@ -339,6 +340,7 @@ bool enlarge_small_print(GrayImage& img) {
     auto part = [&](float q) { const auto at = order.begin() + static_cast<long>(q * static_cast<float>(order.size() - 1)); std::nth_element(order.begin(), at, order.end()); return *at; };
     const float lo = part(0.01f), hi = part(0.9f);
     const bool pale = hi > 128.f && hi - lo > 40.f;
+    *letter *= k;
     img.w = w, img.h = height;
     img.px.resize(px.size());
     for (size_t i = 0; i < px.size(); ++i) img.px[i] = static_cast<uint8_t>(std::clamp(pale ? 255.f * std::pow(std::clamp((px[i] - lo) / (hi - lo), 0.f, 1.f), 1.8f) : px[i], 0.f, 255.f));
@@ -1210,6 +1212,39 @@ std::string modern_malayalam(const std::string& s) {
     return encode_utf8(o);
 }
 
+// Letters that only the language of the page tells apart. Assamese and Bengali share a script but for ra and wa; the visarga of
+// Sanskrit looks like a colon. Measured on real pages: a quarter and more of the ra and wa are Assamese ones, or hardly any.
+void settle_scripts(std::vector<DocLine>& lines) {
+    size_t assamese = 0, bengali = 0, visarga = 0, colon = 0, sanskrit = 0, devanagari = 0;
+    auto letter = [](char32_t c) { return c >= 0x905 && c <= 0x94D; };
+    auto ends = [](const std::u32string& u, size_t i) { return i >= u.size() || u[i] == ' ' || u[i] == ',' || u[i] == '-' || u[i] == ')' || u[i] == 0x964 || u[i] == 0x965; };
+    std::vector<std::u32string> text;
+    for (const auto& l : lines) {
+        text.push_back(decode_utf8(l.text));
+        const auto& u = text.back();
+        for (size_t i = 0; i < u.size(); ++i) {
+            assamese += u[i] == 0x9F0 || u[i] == 0x9F1, bengali += u[i] == 0x9B0;
+            devanagari += letter(u[i]), sanskrit += letter(u[i]) && l.lang == "sa";
+            if (i && letter(u[i - 1]) && ends(u, i + 1)) visarga += u[i] == 0x903, colon += u[i] == ':';
+        }
+    }
+    const bool ra = assamese > 0 && bengali > 0 && assamese + bengali >= 4, to_assamese = assamese * 4 >= assamese + bengali;
+    const bool sa = colon > 0 && (visarga >= 2 ? visarga >= colon : sanskrit * 2 > devanagari);
+    if (!ra && !sa) return;
+    for (size_t k = 0; k < lines.size(); ++k) {
+        auto& u = text[k];
+        bool changed = false;
+        for (size_t i = 0; i < u.size(); ++i) {
+            char32_t c = u[i];
+            if (ra && to_assamese && c == 0x9B0) c = 0x9F0;
+            if (ra && !to_assamese && (c == 0x9F0 || c == 0x9F1)) c = c == 0x9F0 ? 0x9B0 : 0x9AC;
+            if (sa && c == ':' && i && letter(u[i - 1]) && ends(u, i + 1)) c = 0x903;
+            changed = changed || c != u[i], u[i] = c;
+        }
+        if (changed) lines[k].text = encode_utf8(u);
+    }
+}
+
 std::string fix_latin_confusions(const std::string& s) {
     static const std::pair<const char*, char> kMap[] = {{"γ", 'y'}, {"Γ", 'T'}, {"Λ", 'A'}, {"ο", 'o'}, {"α", 'a'}, {"ν", 'v'}, {"ρ", 'p'}, {"Τ", 'T'}, {"Ι", 'I'}, {"Ο", 'O'}, {"Ν", 'N'}, {"Α", 'A'}, {"Ε", 'E'}};
     std::string o;
@@ -1365,6 +1400,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::vector<BuiltTable> tables;
             std::vector<PdfRule> pictures;  // only for JSON, which reports the layout
             bool mirrored = false;          // the scan showed the page from behind and was turned over
+            float letter = 0;               // height of the letters of a cut-out image that was given margins
             bool leaning = false;           // a photo in which no sheet was found: the page may lean a lot
             std::string err;
         };
@@ -1387,7 +1423,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             bool hand = false;  // a handwritten page
             auto printed = detect_printed_lines(img, pi, "p" + std::to_string(pi));
             if (printed.size() < 4) {
-                boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
+                boxes = detect_text_lines(img, pi, "p" + std::to_string(pi), page_outs[pi].letter);
             } else {
                 // Read samples of the printed set, which is kept unless the other one reads better: a few lines of that one are
                 // enough, and none when the printed set reads well. All readings are kept for the page itself.
@@ -1412,7 +1448,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 };
                 sample(printed, 1, 14);
                 if (conf[1] < 0.9f * len[1]) {
-                    boxes = detect_text_lines(img, pi, "p" + std::to_string(pi));
+                    boxes = detect_text_lines(img, pi, "p" + std::to_string(pi), page_outs[pi].letter);
                     sample(boxes, 0, 7);
                 }
                 const float q_old = boxes.empty() ? 0.f : conf[0] / len[0], q_new = conf[1] / len[1];
@@ -1450,6 +1486,78 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         std::fprintf(stderr, "[lines] handwriting %.3f with %zu lines\n", conf[2] / len[2], lines.size());
                         if (conf[2] / len[2] > q + 0.02f) boxes = std::move(lines), hand = true;
                     }
+                }
+            }
+            // Indian scripts: a few long lines tell.
+            if (!hand && !boxes.empty()) {
+                std::vector<LineBox> longest = boxes;
+                std::sort(longest.begin(), longest.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
+                longest.resize(std::min<size_t>(longest.size(), 6));
+                std::vector<std::array<int, 2>> count(longest.size());
+                parallel_for(static_cast<int>(longest.size()), line_workers, [&](int k) {
+                    const auto it = already_read.find(crop_key(longest[static_cast<size_t>(k)]));
+                    std::string t;
+                    if (it != already_read.end()) t = it->second.text;
+                    else {
+                        const GrayImage cr = crop_line(img, longest[static_cast<size_t>(k)], 3);
+                        t = rec->recognize(cr.px.data(), cr.w, cr.h).text;
+                    }
+                    for (size_t i = 0; i + 1 < t.size(); ++i) {
+                        const auto a = static_cast<unsigned char>(t[i]), b = static_cast<unsigned char>(t[i + 1]);
+                        count[static_cast<size_t>(k)][0] += a == 0xE0 && b >= 0xA4 && b <= 0xB5;  // U+0900 to U+0D7F
+                        count[static_cast<size_t>(k)][1] += std::isalpha(a) != 0;
+                    }
+                });
+                int indic = 0, latin = 0;
+                for (const auto& [i, l] : count) indic += i, latin += l;
+                const bool cutout = page_outs[pi].letter > 0.f;
+                if ((indic >= 4 && indic > latin) || cutout) {
+                    // The line finders on the whole page, with the signs back at their lines. The set that reads the most text surely stays.
+                    std::vector<LineBox> best;
+                    float most = -1e9f;
+                    auto read_set = [&](std::vector<LineBox>& set) {
+                        std::vector<RecResult> read(set.size());
+                        parallel_for(static_cast<int>(set.size()), line_workers, [&](int k) {
+                            LineBox& b = set[static_cast<size_t>(k)];
+                            RecResult& r = read[static_cast<size_t>(k)];
+                            GrayImage cr = crop_line(img, b, 3);
+                            r = rec->recognize(cr.px.data(), cr.w, cr.h);
+                            if (b.grown_up + b.grown_down <= 0.f) return;
+                            LineBox q = b;  // not when the signs were those of the next line
+                            q.y0 += b.grown_up, q.y1 -= b.grown_down, q.grown_up = q.grown_down = 0.f, q.whole = false;
+                            cr = crop_line(img, q, 3);
+                            if (RecResult plain = rec->recognize(cr.px.data(), cr.w, cr.h); plain.confidence > r.confidence + 0.03f) r = std::move(plain), b = q;
+                        });
+                        return read;
+                    };
+                    auto keep_best = [&](std::vector<LineBox> set, std::vector<RecResult> read, const char* what) {
+                        float sum = 0;
+                        for (const auto& r : read) sum += static_cast<float>(std::count_if(r.text.begin(), r.text.end(), [](char c) { return c != ' ' && (c & 0xC0) != 0x80; })) * (r.confidence - 0.7f);
+                        std::fprintf(stderr, "[lines] %s: %zu lines, %.1f\n", what, set.size(), sum);
+                        for (size_t k = 0; k < set.size(); ++k) already_read.insert_or_assign(crop_key(set[k]), std::move(read[k]));
+                        if (sum > most) most = sum, best = std::move(set);
+                    };
+                    for (int finder = 0; finder < (cutout ? 3 : 2); ++finder) {
+                        const std::string id = "p" + std::to_string(pi);
+                        std::vector<LineBox> set = finder == 1 ? detect_printed_lines(img, pi, id) : detect_text_lines(img, pi, id, finder ? 0.f : page_outs[pi].letter);
+                        bool signs = indic >= 4 && indic > latin;
+                        if (!signs) {
+                            std::vector<LineBox> plain = set;
+                            std::vector<RecResult> read = read_set(plain);
+                            int in = 0, la = 0;
+                            for (const auto& r : read) for (size_t i = 0; i + 1 < r.text.size(); ++i) {
+                                const auto u = static_cast<unsigned char>(r.text[i]), v = static_cast<unsigned char>(r.text[i + 1]);
+                                in += u == 0xE0 && v >= 0xA4 && v <= 0xB5, la += std::isalpha(u) != 0;
+                            }
+                            signs = in >= 3 && in > la;
+                            keep_best(std::move(plain), std::move(read), "plain");
+                        }
+                        if (!signs) continue;
+                        gather_signs(img, set);
+                        std::vector<RecResult> read = read_set(set);
+                        keep_best(std::move(set), std::move(read), finder == 1 ? "signs, printed" : "signs, strips");
+                    }
+                    if (!best.empty()) boxes = std::move(best);
                 }
             }
             if (!hand && !small_print) {
@@ -1761,6 +1869,16 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         }
                     }
                 }
+                // A line that reads as text of an Indian script is no formula, whatever the network takes it for.
+                std::vector<char> indic_text(boxes.size(), 0);
+                for (size_t i = 0; i < boxes.size(); ++i) {
+                    const auto it = already_read.find(crop_key(boxes[i]));
+                    if (it == already_read.end() || it->second.confidence < 0.6f) continue;
+                    const std::string& t = it->second.text;
+                    int letters = 0;
+                    for (size_t k = 0; k + 1 < t.size(); ++k) letters += static_cast<unsigned char>(t[k]) == 0xE0 && static_cast<unsigned char>(t[k + 1]) >= 0xA4 && static_cast<unsigned char>(t[k + 1]) <= 0xB5;
+                    indic_text[i] = letters >= 3;
+                }
                 std::vector<bool> absorbed(boxes.size(), false);
                 std::vector<LineBox> merged_boxes;
                 std::vector<bool> merged_math;
@@ -1784,6 +1902,12 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         }
                         if (rows.size() >= 2) continue;
                     }
+                    bool words = false;
+                    for (size_t i = 0; i < boxes.size(); ++i) {
+                        const float cx = 0.5f * (boxes[i].x0 + boxes[i].x1), cy = 0.5f * (boxes[i].y0 + boxes[i].y1);
+                        words = words || (indic_text[i] && cx >= mb.x0 - 8.f && cx <= mb.x1 + 8.f && cy >= mb.y0 - 8.f && cy <= mb.y1 + 8.f);
+                    }
+                    if (words) continue;
                     LineBox u = mb;
                     int hits = 0;
                     for (size_t i = 0; i < boxes.size(); ++i) {
@@ -1808,7 +1932,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     auto b = boxes[i];
                     bool is_nm = false;
                     const float bw = b.x1 - b.x0, bh = std::max(1.f, b.y1 - b.y0);
-                    if (bw <= 14.0f * bh && pm.box_coverage(6, b.x0, b.y0, b.x1, b.y1, img.w, img.h) >= 0.55f) {
+                    if (!indic_text[i] && bw <= 14.0f * bh && pm.box_coverage(6, b.x0, b.y0, b.x1, b.y1, img.w, img.h) >= 0.55f) {
                         is_nm = true;
                         b.role = "body";
                     } else if (pm.box_coverage(3, b.x0, b.y0, b.x1, b.y1, img.w, img.h) >= 0.45f) {
@@ -1995,6 +2119,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     if (rec->second_look(crop.px.data(), crop.w, crop.h, reading[i])) collapse_spaces(reading[i].text);
                 });
             }
+            for (auto& b : boxes) b.y0 += b.grown_up, b.y1 -= b.grown_down, b.grown_up = b.grown_down = 0.f;  // the order of the lines goes by their letters
             // Black scanner borders and page edges read as "!", "|" or "I" between the lines of the text.
             {
                 std::vector<float> left, right;
@@ -2225,6 +2350,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             }
             for (auto& dl : dlines) if (dl.lang == "en" && dl.text.compare(0, 2, "$$") != 0) dl.text = fix_latin_confusions(dl.text);
             for (auto& dl : dlines) if (dl.lang == "ml") dl.text = modern_malayalam(dl.text);
+            settle_scripts(dlines);
             clean_english_page(dlines);
             for (auto& dl : dlines) if (dl.lang == "en") dl.text = wrap_inline_equations(dl.text);
             if (!exercises.empty()) {
@@ -3154,7 +3280,9 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     page_outs[pi].leaning = !photo && !is_pdf;
                     turn_dark_areas(img, *rec, line_workers_per_page);
                     if (photo || !is_pdf) even_light(img, line_workers_per_page);
-                    const bool small_print = enlarge_small_print(img);
+                    if (!photo && !is_pdf) page_outs[pi].letter = set_on_page(img).letter;
+                    if (page_outs[pi].letter > 0.f) page_outs[pi].leaning = false;
+                    const bool small_print = enlarge_small_print(img, &page_outs[pi].letter);
                     process_page_image(pi, img, line_workers_per_page, small_print);
                 }
                 // Free disk immediately so 1000-page books never fill /tmp

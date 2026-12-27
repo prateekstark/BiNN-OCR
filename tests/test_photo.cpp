@@ -62,6 +62,27 @@ int main() {
     check(usual.size() >= 25, "small print found");
     check(large.size() == 1 && large[0].x0 < 110.f && large[0].x1 > 1010.f && large[0].y0 <= 304.f && large[0].y1 >= 436.f, "headline found whole");
 
+    // Words of an Indian script: bodies on two lines, vowel signs above and half letters below, some found as lines of their own.
+    GrayImage signs;
+    signs.w = 900, signs.h = 400, signs.px.assign(900u * 400u, 250);
+    auto block = [&](int x0, int y0, int w, int h) { for (int y = y0; y < y0 + h; ++y) for (int x = x0; x < x0 + w; ++x) signs.px[static_cast<size_t>(y) * 900 + static_cast<size_t>(x)] = 20; };
+    for (int row = 0; row < 2; ++row) for (int i = 0; i < 6; ++i) block(60 + 130 * i, 100 + 120 * row, 110, 40);
+    block(80, 86, 24, 10), block(340, 86, 30, 10), block(210, 144, 20, 18), block(600, 206, 24, 10);
+    auto box = [](float x0, float y0, float x1, float y1) { LineBox b; b.x0 = x0, b.y0 = y0, b.x1 = x1, b.y1 = y1; return b; };
+    std::vector<LineBox> found = {box(80, 86, 104, 96), box(60, 100, 820, 140), box(210, 144, 230, 162), box(600, 206, 624, 216), box(60, 220, 820, 260)};
+    gather_signs(signs, found);
+    check(found.size() == 2, "signs are no lines");
+    check(found.size() == 2 && found[0].y0 <= 87 && found[0].y1 >= 161 && found[1].y0 <= 207 && found[1].y1 <= 262, "every sign at its line");
+
+    GrayImage whole = page;
+    check(set_on_page(whole).letter == 0.f && whole.px == page.px, "a page gets no margins");
+    GrayImage line;  // one line of large letters, cut out tightly
+    line.w = 600, line.h = 60, line.px.assign(600u * 60u, 240);
+    for (int i = 0; i < 12; ++i) for (int y = 8; y < 52; ++y) for (int x = 10 + 48 * i; x < 35 + 48 * i; ++x) line.px[static_cast<size_t>(y) * 600 + static_cast<size_t>(x)] = 20;
+    const Cutout cut = set_on_page(line);
+    check(cut.letter > 40.f && cut.letter < 48.f && line.w == 600 + 2 * cut.left && line.h == 60 + 2 * cut.top && cut.left > 60, "a cut-out gets margins");
+    check(detect_text_lines(line, 0, "c", cut.letter).size() == 1, "its line is found");
+
     std::printf("%s\n", fails ? "photo: FAILED" : "photo: ok");
     return fails != 0;
 }

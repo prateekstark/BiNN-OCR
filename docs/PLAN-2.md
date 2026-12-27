@@ -583,5 +583,27 @@ In the parser most of that does not arrive. ParseBench-2 tables, tuning half: 64
 Insurance filings, 72.0 -> 70.1, is the only group with a difference beyond chance. Of its largest losses, one page has a better header than before (right column names where the shipped model mixes two up) and two merge a label cell with the sentence beside it.
 The limits and votes around the model were set with the shipped weights, which favours them. Decided on 27 December: the shipped weights stay for now. Before the new ones are judged for good, the rules need to be fitted to them.
 
-**Indian-language blocks from real pages** (small split of Sarvam Indic OCR Bench, Apache-2.0, 51 blocks per language, only for measuring; the full test split is untouched): 50.7 % of words and 75.5 % of characters right over 18 languages with the
-shipped recognizer, empty output counted as wrong. Best English 76.0 % of words, Hindi 52.4 %, weakest Odia 29.7 % and Sanskrit 33.3 %. Mozhi (single clean words, 97.9 % of characters) hides this gap.
+## 25. Indian-language pages (28 December)
+
+Test set: the small split of Sarvam Indic OCR Bench (Apache-2.0; 918 text blocks of real pages in 18 languages we support, 19th century to today). Only for measuring; its full test split is untouched. Empty output counts as wrong. Same recognizer in both columns; the steps
+were developed on these blocks.
+
+| | before | now |
+|---|---:|---:|
+| words right | 50.7 % | 63.2 % |
+| characters right | 75.5 % | 85.2 % |
+| empty blocks | 28 | 1 |
+
+Mozhi (single clean words, 97.9 % of characters) had hidden this gap. Most of it was line finding, not reading:
+
+- **Signs back to their lines** (`gather_signs`): vowel signs above and half letters below were cut off or taken for lines of their own, so lines were read without them. On pages in Indian scripts both line finders now run on the whole
+  page, every sign goes to the line it touches, and the set that reads the most text surely is kept. A line is read with and without its signs when they could belong to the next line.
+- **Cut-outs get margins** (`set_on_page`): in a picture of one line or paragraph the stems of large letters were erased as table rules.
+- **Indian text is no formula:** the page network took some lines for formulas and replaced them.
+- **Letters that only the page tells apart** (`settle_scripts`): Assamese and Bengali ra, and the visarga of Sanskrit that reads as a colon.
+
+Checks: 120 photos score the same as before; of 431 olmOCR dev pages one differs (scribble in both versions). Pages in Indian scripts take up to twice as long.
+
+**Open:** Sanskrit (31.7 % of words), Odia (44.4 %) and Dogri (46.1 %), very small print, old print, handwriting: reading errors, for the recognizer. About a quarter of the remaining loss is text of neighbouring blocks that is on the picture but not in the transcript.
+
+**Receipts, first test:** 80 of 361 receipts of the SROIE test part (CC-BY-4.0, only for measuring): 75.5 % of the words found, totals 89 %, dates 85 %, company names 47 % right. The errors are till-printer fonts (RM read as RH, MART as HART).
