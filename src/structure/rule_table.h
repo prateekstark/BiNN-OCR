@@ -44,6 +44,10 @@ std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, co
 bool ruled_grid(const BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules);  // columns ruled from top to bottom
 int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules, bool ruled);
 
+// Takes tables apart that were read as one: the same heading comes again beside or below the first one, over its own label column.
+// A table stays whole unless every part is a table of its own.
+void part_tables(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules);
+
 // Builds one table from the words inside a known region. Returns false when no grid of >= 2x2 emerges.
 bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule>& rules,
                         float x0, float y0, float x1, float y1, BuiltTable& out);

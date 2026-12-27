@@ -1663,4 +1663,165 @@ std::vector<BuiltTable> build_ruled_tables(const std::vector<TWord>& words, cons
     return out;
 }
 
+// Cuts the grid of a table between two columns. False when a cell spans the cut (apart from the first row) or a part is no table.
+static bool cut_grid(const BuiltTable& t, float x, BuiltTable& u, BuiltTable& v) {
+    const size_t nc = t.cuts.size() + 1, at = static_cast<size_t>(std::upper_bound(t.cuts.begin(), t.cuts.end(), x) - t.cuts.begin());
+    // The cut falls between the borders at-1 and at; words of either side tell which columns are left of it.
+    struct Put { size_t row, col; TableCell cell; };
+    std::vector<Put> puts;
+    std::vector<std::vector<char>> busy(t.block.table_cells.size() + 1, std::vector<char>(nc, 0));
+    for (size_t r = 0; r < t.block.table_cells.size(); ++r) {
+        size_t c = 0;
+        for (const auto& cell : t.block.table_cells[r]) {
+            while (c < nc && busy[r][c]) ++c;
+            if (c + static_cast<size_t>(cell.colspan) > nc) return false;
+            for (size_t i = r; i < std::min(t.block.table_cells.size(), r + static_cast<size_t>(cell.rowspan)); ++i) for (size_t k = 0; k < static_cast<size_t>(cell.colspan); ++k) busy[i][c + k] = 1;
+            puts.push_back({r, c, cell});
+            c += static_cast<size_t>(cell.colspan);
+        }
+    }
+    auto part = [&](size_t from, size_t to, BuiltTable& out) {  // columns from <= c < to
+        while (from < to && std::none_of(puts.begin(), puts.end(), [&](const Put& p) { return p.col == from && !p.cell.text.empty(); })) ++from;
+        while (to > from && std::none_of(puts.begin(), puts.end(), [&](const Put& p) { return p.col + static_cast<size_t>(p.cell.colspan) == to && !p.cell.text.empty(); })) --to;
+        if (to - from < 2) return false;
+        out = BuiltTable{};
+        out.y0 = t.y0, out.y1 = t.y1, out.drawn = t.drawn, out.block.role = "table";
+        out.cuts.assign(t.cuts.begin() + static_cast<long>(from), t.cuts.begin() + static_cast<long>(to) - 1);
+        for (size_t r = 0; r < t.block.table_cells.size(); ++r) {
+            std::vector<TableCell> cells;
+            std::vector<std::string> plain(to - from);
+            bool any = false;
+            for (const auto& p : puts) {
+                if (p.row != r || p.col < from || p.col >= to) continue;
+                cells.push_back(p.cell);
+                cells.back().colspan = std::min(cells.back().colspan, static_cast<int>(to - p.col));
+                plain[p.col - from] = p.cell.text;
+                any = any || !p.cell.text.empty() || p.cell.rowspan > 1;
+            }
+            const bool covered = std::any_of(puts.begin(), puts.end(), [&](const Put& p) { return p.row < r && p.row + static_cast<size_t>(p.cell.rowspan) > r && p.col >= from && p.col < to && !p.cell.text.empty(); });
+            if (!any && !covered) {  // a row of the other part only
+                if (std::any_of(puts.begin(), puts.end(), [&](const Put& p) { return p.row < r && p.row + static_cast<size_t>(p.cell.rowspan) > r && p.col >= from && p.col < to; })) return false;
+                continue;
+            }
+            out.block.table_rows.push_back(std::move(plain)), out.block.table_cells.push_back(std::move(cells));
+            if (r < t.row_y.size()) out.row_y.push_back(t.row_y[r]);
+        }
+        return out.block.table_rows.size() >= 3;
+    };
+    size_t best = nc;
+    for (size_t c = at ? at - 1 : 0; c <= std::min(nc - 1, at + 1); ++c) {  // the border at the gutter, or the empty column in it
+        if (c == 0) continue;
+        if (std::any_of(puts.begin(), puts.end(), [&](const Put& p) { return p.row > 0 && p.col < c && p.col + static_cast<size_t>(p.cell.colspan) > c && !p.cell.text.empty(); })) continue;
+        const float border = t.cuts[c - 1];
+        if (best == nc || std::abs(border - x) < std::abs(t.cuts[best - 1] - x)) best = c;
+    }
+    if (best == nc || !part(0, best, u) || !part(best, nc, v)) return false;
+    u.x0 = t.x0, u.x1 = x, v.x0 = x, v.x1 = t.x1;
+    return true;
+}
+
+void part_tables(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules) {
+    auto lettered = [](const std::string& t) { return std::count_if(t.begin(), t.end(), [](unsigned char c) { return std::isalpha(c) != 0; }) >= 2; };
+    for (size_t i = 0; i < tables.size() && tables.size() < 60; ++i) {
+        const BuiltTable t = tables[i];
+        std::vector<int> ids;
+        std::vector<float> hs;
+        for (size_t k = 0; k < words.size(); ++k) {
+            const float cx = 0.5f * (words[k].x0 + words[k].x1), cy = 0.5f * (words[k].y0 + words[k].y1);
+            if (cx > t.x0 - 1 && cx < t.x1 + 1 && cy > t.y0 - 1 && cy < t.y1 + 1) ids.push_back(static_cast<int>(k)), hs.push_back(words[k].y1 - words[k].y0);
+        }
+        if (ids.size() < 16) continue;
+        const float h = median(hs, 10.f);
+        const auto ls = text_lines(words, ids, h);
+        struct Entry { std::string t; float x0, x1; };
+        std::vector<std::vector<Entry>> rows;
+        for (const auto& l : ls) {
+            rows.emplace_back();
+            for (const auto& q : l.segs) { std::string text; for (int w : q.w) append_text(text, words[static_cast<size_t>(w)].text); rows.back().push_back({std::move(text), q.x0, q.x1}); }
+        }
+        // Same texts in the same order, first of all the first one.
+        auto again = [&](const std::vector<Entry>& a, const std::vector<Entry>& b, float shift) {
+            if (a.size() < 2 || b.size() < a.size() || a[0].t != b[0].t || !lettered(a[0].t)) return false;
+            size_t same = 0;
+            for (size_t k = 0; k < a.size(); ++k) same += a[k].t == b[k].t && (shift != 0 || std::abs(a[k].x0 - b[k].x0) < 2 * h);
+            return same * 10 >= a.size() * 6;
+        };
+        auto split = [&](BuiltTable u, BuiltTable v) {
+            tables[i] = std::move(u);
+            tables.insert(tables.begin() + static_cast<long>(i) + 1, std::move(v));
+            --i;  // the first part may hold more
+        };
+        // Beside each other: an empty strip from top to bottom, wider than any gap between the columns on its left.
+        std::vector<std::pair<float, float>> text, strips;
+        for (const auto& r : rows) for (const auto& e : r) text.push_back({e.x0, e.x1});
+        std::sort(text.begin(), text.end());
+        for (float end = text.front().second; const auto& [a, b] : text) { if (a > end + 0.8f * h) strips.push_back({end, a}); end = std::max(end, b); }
+        bool done = false;
+        for (float widest = 0; const auto& [a, b] : strips) {
+            const float gap = b - a;
+            std::vector<std::vector<Entry>> left(rows.size()), right(rows.size());
+            size_t nl = 0, nr = 0;
+            for (size_t k = 0; k < rows.size(); ++k) {
+                for (const auto& e : rows[k]) (e.x1 <= a + 0.1f ? left[k] : right[k]).push_back(e);
+                nl += !left[k].empty(), nr += !right[k].empty();
+            }
+            // The heading begins at the edge of its part, where most rows have their label.
+            auto at_edge = [&](const std::vector<std::vector<Entry>>& part, size_t head, size_t count) {
+                float x0 = 1e9f;
+                for (const auto& q : part) if (!q.empty()) x0 = std::min(x0, q.front().x0);
+                const Entry& first = part[head].front();
+                const auto labels = std::count_if(part.begin(), part.end(), [&](const std::vector<Entry>& q) { return !q.empty() && q.front().x0 < first.x1 + 0.5f * h && q.front().x1 > first.x0 - h; });
+                return first.x0 < x0 + 3 * h && static_cast<size_t>(labels) * 10 >= count * 7;
+            };
+            // One table folded into columns: the labels on the right count on from those on the left.
+            auto folded = [&](size_t head) {
+                float last = -1e9f, next = -1e9f;
+                for (size_t k = head + 1; k < rows.size(); ++k) if (!left[k].empty() && numeric(left[k].front().t)) last = std::max(last, static_cast<float>(std::atof(left[k].front().t.c_str())));
+                for (size_t k = head + 1; k < rows.size() && next < 0; ++k) if (!right[k].empty() && numeric(right[k].front().t)) next = static_cast<float>(std::atof(right[k].front().t.c_str()));
+                return last > 0 && next > last;
+            };
+            if (gap > 1.2f * h && gap > 1.25f * widest && nl >= 4 && nr >= 4) {
+                BuiltTable u, v;
+                const float x = 0.5f * (a + b);
+                for (size_t k = 0; k < std::min<size_t>(6, rows.size()) && !done; ++k)
+                    if (again(left[k], right[k], 1.f) && at_edge(left, k, nl) && at_edge(right, k, nr) && !folded(k) && cut_grid(t, x, u, v)) split(std::move(u), std::move(v)), done = true;
+                // Each part has a frame of its own: upright rules on both sides of the strip, and no rule across it.
+                auto side = [&](float from, float to) {
+                    float length = 0;
+                    for (const auto& q : rules) if (!horizontal(q) && 0.5f * (q.x0 + q.x1) > from && 0.5f * (q.x0 + q.x1) < to) length += std::max(0.f, std::min(q.y1, t.y1) - std::max(q.y0, t.y0));
+                    return length;
+                };
+                auto height = [&](const std::vector<std::vector<Entry>>& part) {
+                    float y0 = 1e9f, y1 = -1e9f;
+                    for (size_t k = 0; k < part.size(); ++k) if (part[k].size() >= 2) y0 = std::min(y0, ls[k].y0), y1 = std::max(y1, ls[k].y1);
+                    return std::max(h, y1 - y0);
+                };
+                const bool crossed = std::any_of(rules.begin(), rules.end(), [&](const TRule& q) { return horizontal(q) && q.x0 < a && q.x1 > b && q.y0 > t.y0 + h && q.y1 < t.y1 - h; });
+                if (!done && !crossed && side(a - 0.3f * h, x) > 0.7f * height(left) && side(x, b + 0.3f * h) > 0.7f * height(right) && build_table_region(words, rules, t.x0, t.y0, x, t.y1, u) &&
+                    build_table_region(words, rules, x, t.y0, t.x1, t.y1, v) && u.block.table_rows.size() >= 3 && v.block.table_rows.size() >= 3)
+                    split(std::move(u), std::move(v)), done = true;
+                if (done) break;
+            }
+            widest = std::max(widest, gap);
+        }
+        if (done) continue;
+        // Below each other: the heading row again, with the lines that stand above it in the first table.
+        for (size_t a = 0; a < std::min<size_t>(4, rows.size()) && !done; ++a) {
+            if (rows[a].size() < 3 || std::count_if(rows[a].begin(), rows[a].end(), [&](const Entry& e) { return lettered(e.t); }) < 2 || rows[a].front().x0 > t.x0 + 0.25f * (t.x1 - t.x0)) continue;
+            for (size_t b = a + 4; b + 2 < rows.size(); ++b) {
+                if (rows[b].size() != rows[a].size() || !again(rows[a], rows[b], 0.f)) continue;
+                size_t top = b;  // first line of the second heading
+                while (top > a + 2 && b - top < a && rows[top - 1].size() >= 2 && rows[top - 1].size() == rows[a - (b - top) - 1].size() && std::none_of(rows[top - 1].begin(), rows[top - 1].end(), [](const Entry& e) { return numeric(e.t); })) --top;
+                size_t end = top;  // a title of its own belongs to neither
+                if (end > a + 2 && rows[end - 1].size() == 1 && lettered(rows[end - 1][0].t)) --end;
+                BuiltTable u, v;
+                if (!build_table_region(words, rules, t.x0, t.y0, t.x1, 0.5f * (ls[end - 1].cy() + ls[end].cy()), u) || !build_table_region(words, rules, t.x0, 0.5f * (ls[top - 1].cy() + ls[top].cy()), t.x1, t.y1, v)) break;
+                split(std::move(u), std::move(v));
+                done = true;
+                break;
+            }
+        }
+    }
+}
+
 }  // namespace binnocr
