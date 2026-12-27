@@ -21,7 +21,7 @@ def undotted(W):
     return out
 
 
-def parse(d):
+def parse(d, inside=True):
     """Words with their place, from the boxes of rows, columns and spanning cells. None when they do not fit."""
     o = collections.defaultdict(list)
     for q in d["objects"]:
@@ -33,6 +33,7 @@ def parse(d):
         r = [i for i, b in enumerate(R) if s[1] - 1 <= (b[1] + b[3]) / 2 <= s[3] + 1]; c = [i for i, b in enumerate(C) if s[0] - 1 <= (b[0] + b[2]) / 2 <= s[2] + 1]
         if r and c: span.append((s, r[0], r[-1], c[0], c[-1]))
     W, cells, out = [], {}, 0; words = undotted(d["words"])
+    if inside and o["table"]: t = o["table"][0]; words = [w for w in words if t[0] - 1 <= (w[0] + w[2]) / 2 <= t[2] + 1 and t[1] - 1 <= (w[1] + w[3]) / 2 <= t[3] + 1]  # captions and text around the table
     for a, b, c, e, t in words:
         x, y = (a + c) / 2, (b + e) / 2; k = None
         for s, r0, r1, c0, c1 in span:

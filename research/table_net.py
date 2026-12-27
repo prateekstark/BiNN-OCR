@@ -197,24 +197,32 @@ def example(T, g, plain=False):
     return None
 
 
-def read(paths, limit=0):
-    # Papers whose tables are in the benchmark (ParseBench-2, complex_table_headers) are never read.
-    banned = set(json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "table_benchmark_papers.json")))); left_out = 0
-    """Packed tables, by part. Validation: a tenth of the companies or papers, none of whose tables is trained on; the test part is left out."""
+def _one(l):
     import zlib, table_aug as A
-    out = dict(train=[], val=[])
-    for p in paths:
-        n = 0
-        with gzip.open(p, "rt") as z:
-            for l in z:
-                d = json.loads(l)
-                if d["id"].split("_")[0] in banned: left_out += 1; continue
-                if d["objects"][-1] == ["split", "test"] or not 4 <= len(d["words"]) <= MAXW: continue
-                T = A.parse(d)
-                if not T: continue
-                v = zlib.crc32(d["id"].split("_")[0].encode()) % 10 == 0; out["val" if v else "train"].append((len(d["words"]), zlib.compress(json.dumps(T[:3] + (list(T[3].items()),), separators=(",", ":")).encode(), 1))); n += 1
-                if limit and n >= limit: break
-    print(left_out, "tables of benchmark papers left out", flush=True); return out
+    d = json.loads(l); i = d["id"].split("_")[0]
+    if i in _one.banned: return "banned"
+    if d["objects"][-1] == ["split", "test"] or len(d["words"]) < 4: return None
+    T = A.parse(d)
+    if not T or not 4 <= len(T[0]) <= MAXW: return None
+    known = len(d["words"]) <= MAXW and A.parse(d, False) is not None  # taken by the loader before 27 December 2026 as well
+    return zlib.crc32(i.encode()) % 10 == 0, known, (len(T[0]), zlib.compress(json.dumps(T[:3] + (list(T[3].items()),), separators=(",", ":")).encode(), 1))
+
+
+def read(paths, limit=0, jobs=4):
+    """Packed tables, by part. Validation: a tenth of the companies or papers, none of whose tables is trained on; the test part and the
+    papers with tables in the benchmark (ParseBench-2, complex_table_headers) are left out. val: tables without text around them, which are
+    all that runs before 27 December 2026 knew, so that scores compare; new: the others."""
+    import itertools, multiprocessing as mp
+    _one.banned = set(json.load(open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "table_benchmark_papers.json")))); out = dict(train=[], val=[], new=[]); left = 0
+    with mp.get_context("fork").Pool(jobs) as pool:
+        for p in paths:
+            n = 0
+            with gzip.open(p, "rt") as z:
+                for r in pool.imap(_one, itertools.islice(z, limit or None), 64):
+                    if r == "banned": left += 1
+                    elif r: out["train" if not r[0] else "val" if r[1] else "new"].append(r[2]); n += 1
+            print(os.path.basename(p), n, "tables", flush=True)
+    print(left, "tables of benchmark papers left out", flush=True); return out
 
 
 def unpack(b):
@@ -255,6 +263,7 @@ def main():
     global BAYES; BAYES = a.rule == "bayes"; torch.manual_seed(0)
     os.makedirs(a.out, exist_ok=True); t0 = time.time(); D = read(a.data, a.max); g = random.Random(7); pick = g.sample(D["val"], min(480, len(D["val"])))
     clean = [e for e in (example(unpack(x[1]), g, True) for x in pick) if e]; hard = [e for e in (example(unpack(x[1]), g) for x in pick) if e]
+    g2 = random.Random(8); more = [e for e in (example(unpack(x[1]), g2) for x in g2.sample(D["new"], min(480, len(D["new"])))) if e]
     dev = "cuda" if torch.cuda.is_available() else "cpu"; net = Net(a.d, a.layers, w1a8=a.w1a8).to(dev); ema = Net(a.d, a.layers, w1a8=a.w1a8).to(dev); ema.load_state_dict(net.state_dict()); bits = [p for p in net.parameters() if getattr(p, "_ste", False)]; rest = [p for p in net.parameters() if not getattr(p, "_ste", False)]
     opt = torch.optim.AdamW([dict(params=rest, weight_decay=0.02)] + ([dict(params=bits, weight_decay=0.0)] if bits else []), a.lr); ivon, wide = None, 8.0 if BAYES else 1.0
     if BAYES: [p.data.mul_(0.5) for p in bits + [p for p in ema.parameters() if getattr(p, "_ste", False)]]; opt.param_groups[1]["times"] = 8.0
@@ -283,6 +292,7 @@ def main():
         if step % a.every == 0 or step == a.steps:
             c, h = check(ema, clean, dev), check(ema, hard, dev); v = float(c[2] + h[2]) / 2
             print(f"step {step} loss {float(total) / a.every:.4f} | as printed: columns {c[0]:.3f} rows {c[1]:.3f} all {c[2]:.3f} words {c[3]:.4f} | augmented: columns {h[0]:.3f} rows {h[1]:.3f} all {h[2]:.3f} words {h[3]:.4f} | {(time.time() - t0) / (step - first + 1):.3f} s/step", flush=True); total = 0.0
+            if more: m = check(ema, more, dev); print(f"step {step} tables with text around them, augmented: columns {m[0]:.3f} rows {m[1]:.3f} all {m[2]:.3f} words {m[3]:.4f}", flush=True)
             z = dict(net=ema.state_dict(), d=a.d, layers=a.layers, w1a8=a.w1a8, rule=a.rule, step=step, both=v)
             if v >= best: best = v; torch.save(z, a.out + "/best.pt")
             torch.save(dict(z, raw=net.state_dict(), opt=opt.state_dict(), best=best, nval=len(D["val"])), a.out + "/last.tmp"); os.replace(a.out + "/last.tmp", a.out + "/last.pt")

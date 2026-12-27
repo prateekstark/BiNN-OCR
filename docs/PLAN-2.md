@@ -507,3 +507,8 @@ warning: scans were read slightly worse, and pages with broken fonts came out as
   language and lets a checkpoint that reads one of them worse lose the choice. `augment.screen` gives the same damage to every script while training; handwriting now gets the strong augmentation.
 - **Confidence in JSON:** `confidence` per block, `cell_confidence` for tables read from pixels, `grid_confidence` for tables set by the table model. The last one is a probability: measured on 3,000
   validation tables, half with scan damage; on the unseen half the mean gap to the true share was 0.026. The reading confidence is not calibrated yet, since the recognizer is about to change.
+
+**Training tables were being thrown away (found 27 December, by the session that tests looped models).** `parse()` counted captions and text around a table as strays and refused the table. The
+shipped table model therefore learned from 38,676 of 304,091 tables, those without text around them. Checked on 5,500 sampled tables: PubTables-1M 7 % -> 99 % usable, FinTabNet.c 32 % -> 98 %, no
+table lost or changed. On the kind it never saw, the shipped model gets 74 % fully right as printed, against 82 % on the kind it knows; its grid confidence holds on both. Validation now keeps the two
+kinds apart (`val`, `new`). Open: whether training on all tables raises the benchmark scores.
