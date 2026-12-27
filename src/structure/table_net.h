@@ -28,7 +28,7 @@ public:
     // Sets the grid of a table that was found by the rules anew. False, and no change, when the model has no clear answer:
     // the mean doubt about the columns and about the row of a word is limited. Fitted to the shipped weights on half of
     // ParseBench-2 and on olmOCR tables, checked on the other half; other weights need limits of their own (docs/PLAN-2.md, 26).
-    static constexpr float kDoubt = 0.1f, kAstray = 0.14f;
+    static constexpr float kDoubt = 0.15f, kAstray = 0.14f;
     // Borders and rows of the rules count when the model gives them at least this share.
     static constexpr float kMaybe = 0.15f;
     bool rebuild(BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules) const;

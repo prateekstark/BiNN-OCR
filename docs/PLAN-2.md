@@ -581,7 +581,7 @@ The first check of the average, at 256,000 lines, is the best so far: every set 
 
 In the parser most of that does not arrive. ParseBench-2 tables, tuning half: 64.60 -> 64.83 (95 % interval of the difference -0.4 to +0.9; 114 of 893 pages changed). olmOCR tables dev: 78.3 -> 77.5 (6 tests won, 11 lost of 644, which can be chance).
 Insurance filings, 72.0 -> 70.1, is the only group with a difference beyond chance. Of its largest losses, one page has a better header than before (right column names where the shipped model mixes two up) and two merge a label cell with the sentence beside it.
-The limits and votes around the model were set with the shipped weights, which favours them. Decided on 27 December: the shipped weights stay for now. Before the new ones are judged for good, the rules need to be fitted to them.
+The limits and votes around the model were set with the shipped weights, which favours them. Decided on 27 December: the shipped weights stay for now (changed on 28 December, section 26). Before the new ones are judged for good, the rules need to be fitted to them.
 
 ## 25. Indian-language pages (28 December)
 
@@ -623,4 +623,4 @@ words outside their columns.
 On the untouched half the new weights win by 0.77 over the shipped ones with new limits (95 % interval 0.03 to 1.53) and by 1.21 over what was in the parser (0.51 to 2.03). The loss on insurance filings of the tuning half does not come back there (-0.25). On olmOCR they win 5 tests and
 lose 10 of 642, which can be chance. Blends of the old and new weights (they differ in 9.6 % of the bits) are worse than either.
 
-The new limits for the shipped weights are in the parser. The advice in section 24 to keep the shipped weights is withdrawn; the swap waits for a decision (it needs `kDoubt` 0.15 and a look at `right_share`, which came out the same for both).
+**Decided on 28 December: the new weights are in `models/table_1bit.bin`**, with `kDoubt` 0.15 and `kAstray` 0.14. The parser gives the tested output on all 305 pages compared. The certainty curve `right_share` was measured for the new weights as well and stays. This replaces the advice of section 24.
