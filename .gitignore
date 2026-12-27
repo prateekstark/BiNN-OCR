@@ -34,6 +34,7 @@ models/*
 !models/pagenet_multi_v4_4k_1bit.binn
 !models/en_lexicon.txt
 !models/indic_letters.bin
+!models/table_1bit.bin
 
 # Temp & eval artifacts
 __pycache__/

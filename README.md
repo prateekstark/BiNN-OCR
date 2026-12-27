@@ -154,6 +154,22 @@ cmake --build build -j$(nproc)
 
 Open **`http://127.0.0.1:8080`** in your browser to drag-and-drop PDFs, PNG or JPEG page images and view live KaTeX-rendered Markdown, LaTeX, or JSON output.
 
+### Python package
+
+Built from this folder, not on PyPI. It has no Python dependencies; PDF files need `poppler-utils`.
+
+```bash
+pip install .
+```
+
+```python
+import binnocr
+text = binnocr.parse("report.pdf")                 # Markdown
+data = binnocr.parse("report.pdf", format="json")  # blocks, boxes, tables and confidences
+```
+
+`binnocr report.pdf` prints Markdown, `binnocr -f json -o out *.pdf` writes files, and `binnocr serve --open` shows the demo page on this computer.
+
 ### Command line
 
 PDFs go through the server API; the `binnocr` program itself takes page images only.

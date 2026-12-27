@@ -1,0 +1,27 @@
+[build-system]
+requires = ["scikit-build-core>=0.10"]
+build-backend = "scikit_build_core.build"
+
+[project]
+name = "binnocr"
+version = "0.3.0.dev0"
+description = "Small 1-bit document parser for the CPU: PDF and images to Markdown, LaTeX or JSON with tables, charts and math in 13 languages"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = []
+classifiers = ["Operating System :: POSIX :: Linux", "Programming Language :: C++", "Topic :: Scientific/Engineering :: Image Recognition"]
+
+[project.scripts]
+binnocr = "binnocr.__main__:main"
+
+[project.urls]
+Source = "https://github.com/prateekstark/BiNN-OCR"
+
+[tool.scikit-build]
+wheel.packages = ["python/binnocr"]
+wheel.py-api = "py3"
+cmake.build-type = "Release"
+build.targets = ["python_package"]
+install.components = ["python"]
+sdist.include = ["models/table_1bit.bin", "models/indic_letters.bin"]
+sdist.exclude = ["research", "docs", "eval/*.json", "eval/heldout_math", "colab", "cuda", "data", "scripts", ".github", ".claude", "models/rec_retnet*", "models/math_1bit_v*", "models/pagenet_multi_v*"]
