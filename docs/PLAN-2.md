@@ -512,3 +512,16 @@ warning: scans were read slightly worse, and pages with broken fonts came out as
 shipped table model therefore learned from 38,676 of 304,091 tables, those without text around them. Checked on 5,500 sampled tables: PubTables-1M 7 % -> 99 % usable, FinTabNet.c 32 % -> 98 %, no
 table lost or changed. On the kind it never saw, the shipped model gets 74 % fully right as printed, against 82 % on the kind it knows; its grid confidence holds on both. Validation now keeps the two
 kinds apart (`val`, `new`). Open: whether training on all tables raises the benchmark scores.
+
+## 22. Reading the output by hand (27 December)
+
+The owner looked at a comparison page and found that OCRia-nano-1 reads well although we pass more tests. Seven random pages were read against the original: ours was better on two, OCRia on one (a slide), four
+were level or failed on both sides. **The olmOCR tests do not see what a reader sees:** after the changes below 398 of the development pages differ and the score is the same (71.3). ParseBench-2,
+tuning half: text 64.46 -> 64.60, formatting 82.18 -> 83.19.
+
+- **Fixed:** nested lists; raised and lowered letters (`u<sub>total</sub>`); one paragraph per reference; captions apart from the text; tables after the text beside them in two-column pages;
+  section numbers with their headings; headings by type size; no tables from scraps of handwriting; list items that go on with a capital letter; frames around links are no underlines.
+- **Text that was lost:** a legal notice at the foot of a page was dropped as a running foot except for its last line. Paragraphs at the page edge are now kept.
+- **Accepted:** two tests of olmOCR fail because they expect `S K` where the page has a lowered K.
+- **Still worse than it should be:** papers from the 1990s with Type 3 fonts have no headings; words that a PDF draws twice come out twice; pull quotes break into parts; handwriting and
+  determinants are not read. Rule for later work: read a fresh random sample by hand before a release, not only the scores.

@@ -10,6 +10,7 @@
 #include <cmath>
 #include <cctype>
 #include <cstdio>
+#include <map>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -67,8 +68,19 @@ int marker_kind(const std::string& t) {
 }
 }  // namespace
 
+// Font size of most of the text; 0 when the sizes are not known.
+static float body_size(const std::vector<const DocLine*>& lines) {
+    std::map<int, size_t> chars;  // in tenths of a point
+    for (const auto* l : lines) if (l->size > 0.f && l->role != "header" && l->role != "pagenum") chars[static_cast<int>(std::lround(l->size * 10))] += l->text.size();
+    if (chars.empty()) return 0.f;
+    return 0.1f * static_cast<float>(std::max_element(chars.begin(), chars.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first);
+}
+
 std::vector<int> attach_list_markers(std::vector<DocLine>& lines) {
     std::vector<int> into(lines.size(), -1);
+    std::vector<const DocLine*> every;
+    for (const auto& l : lines) every.push_back(&l);
+    const float body = body_size(every);
     auto dash = [](const std::string& t) { return t == "-" || t == "\xE2\x80\x93" || t == "\xE2\x80\x94" || t == "\xE2\x88\x92"; };
     // A dash begins an item when it stands alone before its line, or when several lines begin so at one place.
     std::vector<float> dashed;
@@ -84,6 +96,29 @@ std::vector<int> attach_list_markers(std::vector<DocLine>& lines) {
             if (line_dash && m.text.compare(0, sp, t, 0, sp) == 0) m.text.replace(0, sp, "\xE2\x80\xA2");
             if (marker_kind(t.substr(0, sp)) || line_dash) m.item = line_dash || marker_kind(t.substr(0, sp)) == 1, m.item_x = m.x0;
             continue;
+        }
+        // "2.1" and its heading, set apart by a wide space.
+        const bool number = !t.empty() && t.size() <= 8 && (std::isdigit(static_cast<unsigned char>(t[0])) || (std::isupper(static_cast<unsigned char>(t[0])) && t.size() >= 2 && t[1] == '.')) &&
+                            t.find_first_not_of("0123456789.", 1) == std::string::npos && t.find("..") == std::string::npos;
+        if (number && m.role != "header" && m.role != "pagenum") {
+            const float h = std::max(1.f, m.y1 - m.y0);
+            const auto bold = [](const DocLine& l) { return l.text.size() > 4 && l.text[0] == '\x01' && ((l.text[1] - '0') & kBold); };
+            int best = -1;
+            for (size_t j = 0; j < lines.size(); ++j) {
+                const DocLine& l = lines[j];
+                if (j == i || into[j] >= 0 || l.x0 < m.x1 || l.x0 - m.x1 > 4 * h || std::abs(l.y0 + l.y1 - m.y0 - m.y1) > 0.5f * h || std::abs(l.y1 - l.y0 - h) > 0.25f * h) continue;
+                const std::string u = styles_removed(l.text);
+                const bool title = (l.role == "heading" || (bold(l) && bold(m)) || (bold(l) && l.text.find('\x02') == l.text.size() - 2) || (body > 0 && l.size > 1.12f * body && m.size > 1.12f * body)) && u.size() >= 3 && u.size() < 100 && (std::isupper(static_cast<unsigned char>(u[0])) || static_cast<unsigned char>(u[0]) >= 0x80);
+                if (title && (best < 0 || l.x0 < lines[static_cast<size_t>(best)].x0)) best = static_cast<int>(j);
+            }
+            if (best >= 0) {
+                DocLine& l = lines[static_cast<size_t>(best)];
+                l.text.insert(l.text[0] == '\x01' ? 2 : 0, t + " ");
+                l.x0 = m.x0;
+                m.text.clear();
+                into[i] = best;
+                continue;
+            }
         }
         const int kind = dash(t) || t == "o" ? 1 : marker_kind(t);
         if (!kind || m.role == "header" || m.role == "pagenum") continue;
@@ -275,7 +310,10 @@ Document assemble_document(const std::vector<DocLine>& lines, const std::vector<
             const size_t nxt = it->second.first;
             const std::string& rel = it->second.second;
             const bool joined = rel == "same" || continues(lines[cur], lines[nxt]) || item_goes_on(blk.lines, lines[nxt]);
-            if (!joined || lines[nxt].item || caption_ends(blk.lines, lines[nxt])) {
+            // Clearly larger type ends with its line: a heading above its paragraph.
+            const float s0 = lines[cur].size, s1 = lines[nxt].size;
+            const bool larger = s0 > 0 && s1 > 0 && s0 > 1.12f * s1 && blk.lines.size() <= 3 && lines[nxt].y0 > lines[cur].y0 + 0.5f * (lines[cur].y1 - lines[cur].y0) && lines[nxt].text.size() > 30;
+            if (!joined || larger || lines[nxt].item || caption_ends(blk.lines, lines[nxt])) {
                 doc.blocks.push_back(std::move(blk));
                 blk = DocBlock{};
                 blk.role = lines[nxt].role;
@@ -286,6 +324,29 @@ Document assemble_document(const std::vector<DocLine>& lines, const std::vector<
         if (!blk.lines.empty()) doc.blocks.push_back(std::move(blk));
     }
     part_references(doc);
+    // Short lines in larger type: a heading when they are much larger, or when they carry a section number or a usual name.
+    {
+        std::vector<const DocLine*> every;
+        for (const auto& l : lines) every.push_back(&l);
+        const float body = body_size(every);
+        static const std::unordered_set<std::string> usual = {"abstract", "introduction", "references", "bibliography", "conclusion", "conclusions", "discussion", "results", "methods", "appendix", "acknowledgements", "acknowledgments", "summary", "contents", "background"};
+        for (auto& b : doc.blocks) {
+            if (body <= 0 || b.role != "text" || b.lines.empty() || b.lines.size() > 3 || b.lines[0].item) continue;
+            float least = 1e9f;
+            for (const auto& l : b.lines) least = std::min(least, l.size);
+            const std::string t = styles_removed(b.joined_text());
+            if (least < 1.12f * body || t.size() < 4 || t.size() > 95 || t.find('$') != std::string::npos || std::strchr(".,;:", t.back()) || t.find('@') != std::string::npos) continue;
+            const auto words = 1 + std::count(t.begin(), t.end(), ' ');
+            const size_t letters = static_cast<size_t>(std::count_if(t.begin(), t.end(), [](unsigned char c) { return std::isalpha(c) || c >= 0x80; }));
+            const size_t sp = t.find(' ');
+            const bool numbered = std::isdigit(static_cast<unsigned char>(t[0])) && sp != std::string::npos && sp <= 6 && t.find_first_not_of("0123456789.") == sp && sp + 1 < t.size() && std::isupper(static_cast<unsigned char>(t[sp + 1]));
+            const bool starts = std::isupper(static_cast<unsigned char>(t[0])) || static_cast<unsigned char>(t[0]) >= 0x80;
+            if (letters * 10 < t.size() * 6 || words > 16) continue;
+            if (numbered || (starts && (least > 1.3f * body || usual.count(lower(t))))) b.role = "heading";
+        }
+    }
+    // An item of a list is no heading, however large it is set.
+    for (auto& b : doc.blocks) if (b.role == "heading" && !b.lines.empty() && b.lines[0].item) b.role = "text";
     // A short paragraph set entirely in bold is a heading, unless most of the page is bold.
     size_t bold = 0;
     auto all_bold = [](const DocBlock& b) {
@@ -712,7 +773,7 @@ std::string emit_markdown(const Document& doc) {
         if (c0 == '"' || c0 == '\'' || c0 == '(' || c0 == '[' || c0 == '-' || (c0 >= 'a' && c0 <= 'z')) return false;
         if (ce == ',' || ce == ';' || ce == '-' || ce == '.') return false;
         // Reject dictionary/prose sentences that contain a period followed by a space (e.g. "PERTE. (1) ...")
-        if (s.find(". ") != std::string::npos && !std::isdigit(c0)) return false;
+        for (size_t p = s.find(". "); p != std::string::npos && !std::isdigit(c0); p = s.find(". ", p + 1)) if (p == 0 || s[p - 1] != '.') return false;  // "Cont... (part 2)" is no sentence
         return true;
     };
     // Heading levels follow the font sizes used for headings; without sizes every heading is level two.
