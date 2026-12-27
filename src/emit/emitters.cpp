@@ -791,7 +791,7 @@ std::string emit_json(const Document& whole) {
         }
         const auto share = [](float v) { return std::round(std::clamp(v, 0.f, 1.f) * 1000.f) / 1000.f; };
         if (count > 0) os << "      \"confidence\": " << share(sum / count) << ",\n";
-        if (b.role == "table" && !b.chart && !b.table_rows.empty()) os << "      \"grid_confidence\": " << share(b.grid) << ",\n";
+        if (b.role == "table" && !b.chart && b.grid >= 0 && !b.table_rows.empty()) os << "      \"grid_confidence\": " << share(b.grid) << ",\n";
         if (!cells.empty()) {
             os << "      \"cell_confidence\": [";
             for (size_t ri = 0; ri < cells.size(); ++ri) {

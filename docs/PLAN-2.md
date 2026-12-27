@@ -496,3 +496,14 @@ Every one of the five ParseBench-2 table groups gains on both halves. The other 
 
 **Fault of the release found on the way:** the English word list was looked for in the working folder only. A server started elsewhere with `--models-dir` ran without it and without a
 warning: scans were read slightly worse, and pages with broken fonts came out as garbage. The published numbers are not affected, they were measured from the project folder. Fixed.
+
+## 21. Small pictures of tables, confidence, and the next recognizer (27 December, running)
+
+- **Largest hole found:** 55 of the 78 `complex_table_headers` pages of the tuning half are pictures about 490 pixels wide; 44 of them scored zero. Now they are enlarged smoothly and
+  stretched in contrast, taken as one table, and cells such as `n = 115` stay text. Cells read right: 30 % -> 39.5 %; pictures with one table of the right size: about 10 -> 22 of 55. The group
+  score moves little (20.4 -> 21.7), because one wrong letter costs a row. Scans, tables and tiny text of olmOCR (dev) kept their scores.
+- **Reading is the limit there:** the shipped recognizer has 20 % wrong letters on such print, 3 to 6 % on normal print. `research/prepare_screen_lines.py` makes that print from real table cells.
+- **Round v18, on the laptop:** 27 % small screen print; the rest is Indic, European Latin and handwriting, so that nothing is forgotten. `--guard` measures the shipped model on every set and
+  language and lets a checkpoint that reads one of them worse lose the choice. `augment.screen` gives the same damage to every script while training; handwriting now gets the strong augmentation.
+- **Confidence in JSON:** `confidence` per block, `cell_confidence` for tables read from pixels, `grid_confidence` for tables set by the table model. The last one is a probability: measured on 3,000
+  validation tables, half with scan damage; on the unseen half the mean gap to the true share was 0.026. The reading confidence is not calibrated yet, since the recognizer is about to change.

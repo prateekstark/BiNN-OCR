@@ -84,3 +84,22 @@ def strong(x, w, clean=0.25):
     y = y.clamp(0, 1); y = pick(.05, 1 - y, y)                                                               # light text on dark
     y = pick(.5, torch.where(X < w.view(B, 1, 1, 1), y, torch.zeros_like(y)), y)           # padding white or like the page
     return pick(clean, mild(x0), y)
+
+
+def screen(x, w, least=0.25):
+    """The line as a small picture on a web page, prepared as the parser does it: from 8 pixels high, pale, few gray levels or JPEG,
+    then enlarged smoothly with its contrast stretched. `least`: smallest size;
+    Indic letters need 12 pixels. The strength is drawn per line, the size per batch."""
+    B, _, H, W = x.shape; dev = x.device; r = lambda: torch.rand(B, 1, 1, 1, device=dev)
+    pick = lambda p, a, b: torch.where(r() < p, a, b)
+    s = least + 0.25 * torch.rand(1).item(); h, l = max(8, round(H * s)), max(8, round(W * s))
+    y = F.interpolate(x, size=(h, l), mode="bilinear" if torch.rand(1).item() < .3 else "bicubic", align_corners=False, antialias=True).clamp(0, 1)
+    y = pick(.25, F.avg_pool2d(F.pad(y, (1,) * 4, mode="replicate"), 3, 1), y)
+    y = (y * (.9 + .5 * r())).clamp(0, 1) * (.4 + .6 * r()) + pick(.3, .2 * r(), torch.zeros(B, 1, 1, 1, device=dev))       # pale ink, tinted paper
+    n = 4 + (r() * 12).floor(); y = pick(.25, torch.round(y * n) / n, y)
+    p = (-h) % 8; y = pick(.35, jpeg(F.pad(y, (0, 0, 0, p), mode="replicate").clamp(0, 1), 35 + 55 * r())[:, :, :h], y)
+    y = pick(.15, y + torch.randn_like(y) * .03, y)
+    y = F.interpolate(y, size=(H, W), mode="bicubic", align_corners=False)
+    f = y.flatten(1); lo, hi = f.quantile(.3, 1).view(B, 1, 1, 1), f.quantile(.98, 1).view(B, 1, 1, 1)                      # paper and ink
+    z = 1 - (1 - ((y - lo) / (hi - lo).clamp_min(.05)).clamp(0, 1)) ** (1.4 + .8 * r())
+    return pick(.8, z, y).clamp(0, 1)

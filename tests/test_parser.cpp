@@ -131,6 +131,7 @@ int main() {
             assert(net.rebuild(t, words, {}));
             assert(t.block.table_rows.size() == 5 && t.cuts.size() == 3);
             for (size_t r = 0; r < 5; ++r) for (size_t c = 0; c < 4; ++c) assert(t.block.table_rows[r][c] == text[r][c]);
+            assert(t.block.grid > 0.5f && t.block.grid <= 1.f && before.block.grid < 0);
             BuiltTable small = before;
             assert(!net.rebuild(small, {words[0], words[1]}, {}));  // too few words
         }
