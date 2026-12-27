@@ -1,5 +1,7 @@
 #include "emit/emitters.h"
 
+#include "text/unicode.h"
+
 #include <string_view>
 #include <vector>
 #include <cstring>
@@ -8,7 +10,6 @@
 #include <cmath>
 #include <cctype>
 #include <cstdio>
-#include <fstream>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -19,13 +20,8 @@ namespace binnocr {
 namespace {
 const std::unordered_set<std::string>& lexicon() {
     static const std::unordered_set<std::string> lex = [] {
-        std::unordered_set<std::string> s;
-        for (const char* path : {"models/en_lexicon.txt", "../models/en_lexicon.txt"}) {
-            std::ifstream f(path);
-            for (std::string w; f && std::getline(f, w);) s.insert(w);
-            if (!s.empty()) break;
-        }
-        return s;
+        const auto words = english_words();
+        return std::unordered_set<std::string>(words.begin(), words.end());
     }();
     return lex;
 }

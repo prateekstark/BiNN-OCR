@@ -9,7 +9,6 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
@@ -90,18 +89,9 @@ const EnLexModel& en_lex_model() {
         };
         for (const char* w : kCore2) add_word(w);
 
-        for (const char* path : {"models/en_lexicon.txt", "../models/en_lexicon.txt"}) {
-            std::ifstream in(path);
-            if (!in) continue;
-            m.trie.reserve(130000);
-            m.is_word.reserve(130000);
-            std::string w;
-            while (std::getline(in, w)) {
-                if (!w.empty() && w.back() == '\r') w.pop_back();
-                if (w.size() >= 3) add_word(w);
-            }
-            if (m.trie.size() > 50) break;
-        }
+        m.trie.reserve(130000);
+        m.is_word.reserve(130000);
+        for (const std::string& w : english_words()) if (w.size() >= 3) add_word(w);
 
         for (int c1 = 0; c1 < EnLexModel::kAlpha; ++c1) {
             for (int c2 = 0; c2 < EnLexModel::kAlpha; ++c2) {
@@ -839,8 +829,10 @@ Recognizer::Recognizer(Recognizer&&) noexcept = default;
 Recognizer& Recognizer::operator=(Recognizer&&) noexcept = default;
 
 bool Recognizer::load(const std::string& model_path, std::string* err) {
+    const std::string folder = model_path.substr(0, model_path.find_last_of('/') + 1);
+    set_word_list_folder(folder);
     LetterLM letters;
-    letters.load(model_path.substr(0, model_path.find_last_of('/') + 1) + "indic_letters.bin");  // optional
+    letters.load(folder + "indic_letters.bin");  // optional
     ModelFile mf;
     if (!mf.load_file(model_path, err)) return false;
     try {

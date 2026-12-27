@@ -26,4 +26,8 @@ std::vector<std::u32string> clusters(std::u32string_view s);
 std::string rtl_word(const std::string& seen);
 std::string rtl_line(const std::string& words);
 
+// The English word list en_lexicon.txt: from the folder of the loaded models, else from models/ beside the working folder.
+void set_word_list_folder(const std::string& folder);
+std::vector<std::string> english_words();
+
 }  // namespace binnocr

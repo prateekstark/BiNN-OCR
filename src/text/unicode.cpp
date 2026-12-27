@@ -1,5 +1,6 @@
 #include "text/unicode.h"
 
+#include <fstream>
 #include <utility>
 #include <cctype>
 #include <algorithm>
@@ -228,6 +229,28 @@ std::string rtl_line(const std::string& words) {
         i = a;
     }
     return o;
+}
+
+namespace {
+std::string& word_list_folder() {
+    static std::string folder;
+    return folder;
+}
+}  // namespace
+
+void set_word_list_folder(const std::string& folder) { word_list_folder() = folder; }
+
+std::vector<std::string> english_words() {
+    std::vector<std::string> out;
+    for (const std::string& path : {word_list_folder() + "en_lexicon.txt", std::string("models/en_lexicon.txt"), std::string("../models/en_lexicon.txt")}) {
+        std::ifstream in(path);
+        for (std::string w; std::getline(in, w);) {
+            if (!w.empty() && w.back() == '\r') w.pop_back();
+            out.push_back(std::move(w));
+        }
+        if (!out.empty()) break;
+    }
+    return out;
 }
 
 }  // namespace binnocr
