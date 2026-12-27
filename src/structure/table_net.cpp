@@ -493,7 +493,7 @@ bool TableNet::rebuild(BuiltTable& t, const std::vector<TWord>& words, const std
     };
     struct Place { size_t row = 0, c = 0, e = 0; };
     std::vector<Place> place(a.words.size());
-    float doubt = 0, outside = 0, astray = 0;
+    float doubt = 0, astray = 0;
     for (size_t i = 0; i < place.size(); ++i) {
         const float* u = a.up.data() + i * nl;
         auto& q = place[i];
@@ -503,14 +503,11 @@ bool TableNet::rebuild(BuiltTable& t, const std::vector<TWord>& words, const std
         const auto l = most(a.left.data() + i * kBins), e = most(a.right.data() + i * kBins);
         q.c = l.first, q.e = std::max(l.first, e.first);
         doubt += 1 - std::min(l.second, e.second);
-        const auto& w = words[static_cast<size_t>(a.words[i])];
-        const auto at = static_cast<size_t>(std::upper_bound(cuts.begin(), cuts.end(), 0.5f * (w.x0 + w.x1)) - cuts.begin());
-        outside += at < q.c || at > q.e;
     }
-    // Unsure about the columns or rows of its words, or words that do not stand in their columns: the grid stays as it was.
+    // Unsure about the columns or rows of its words: the grid stays as it was.
     const auto count = static_cast<float>(place.size());
     t.block.grid = right_share(1.f - std::min(1.f, std::max(doubt, astray) / count));
-    if (doubt > kDoubt * count || outside > kOutside * count || astray > kAstray * count) return false;
+    if (doubt > kDoubt * count || astray > kAstray * count) return false;
     // Two lines are two rows when a number stands under a number, or when the rules saw it so and the model does not rule it out.
     {
         struct Seen { int words = 0, letters = 0, digits = 0; bool number() const { return digits > 0 && letters == 0; } };

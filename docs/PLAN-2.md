@@ -607,3 +607,20 @@ Checks: 120 photos score the same as before; of 431 olmOCR dev pages one differs
 **Open:** Sanskrit (31.7 % of words), Odia (44.4 %) and Dogri (46.1 %), very small print, old print, handwriting: reading errors, for the recognizer. About a quarter of the remaining loss is text of neighbouring blocks that is on the picture but not in the transcript.
 
 **Receipts, first test:** 80 of 361 receipts of the SROIE test part (CC-BY-4.0, only for measuring): 75.5 % of the words found, totals 89 %, dates 85 %, company names 47 % right. The errors are till-printer fonts (RM read as RH, MART as HART).
+
+## 26. Table model on all tables, compared again with limits of its own (28 December)
+
+The limits that decide when the model is overruled had been set with the shipped weights. Both models got their own, from the certainty logged for every table: doubt about the columns 0.10 (shipped) and 0.15 (new) instead of 0.06, doubt about the rows 0.14 instead of 0.10, and no limit on
+words outside their columns.
+
+| | ParseBench-2 tables, tuning half | same, untouched half | olmOCR tables dev |
+|---|---:|---:|---:|
+| shipped weights, old limits | 64.60 | 61.17 | 78.2 |
+| shipped weights, new limits | 64.95 | 61.61 | 78.5 |
+| new weights, old limits | 64.83 | 62.21 | 77.5 |
+| new weights, new limits | 65.13 | 62.38 | 77.7 |
+
+On the untouched half the new weights win by 0.77 over the shipped ones with new limits (95 % interval 0.03 to 1.53) and by 1.21 over what was in the parser (0.51 to 2.03). The loss on insurance filings of the tuning half does not come back there (-0.25). On olmOCR they win 5 tests and
+lose 10 of 642, which can be chance. Blends of the old and new weights (they differ in 9.6 % of the bits) are worse than either.
+
+The new limits for the shipped weights are in the parser. The advice in section 24 to keep the shipped weights is withdrawn; the swap waits for a decision (it needs `kDoubt` 0.15 and a look at `right_share`, which came out the same for both).
