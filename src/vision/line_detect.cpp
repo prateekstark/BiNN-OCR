@@ -53,6 +53,30 @@ bool load_pgm(const std::string& path, GrayImage& out, std::string* err) {
     return static_cast<bool>(f);
 }
 
+// EXIF orientation (1 to 8) from a TIFF block, 1 when absent.
+int exif_orientation(const unsigned char* t, unsigned len) {
+    if (len < 14) return 1;
+    const bool le = t[0] == 'I';
+    auto u16 = [&](unsigned o) -> unsigned { return o + 2 > len ? 0u : le ? t[o] | t[o + 1] << 8 : t[o] << 8 | t[o + 1]; };
+    auto u32 = [&](unsigned o) -> unsigned { return o + 4 > len ? 0u : le ? u16(o) | u16(o + 2) << 16 : u16(o) << 16 | u16(o + 2); };
+    const unsigned ifd = u32(4);
+    if (ifd > len) return 1;
+    const unsigned count = std::min(u16(ifd), 64u);
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned e = ifd + 2 + 12 * i;
+        if (e + 12 > len) break;
+        if (u16(e) == 0x0112) return std::clamp(static_cast<int>(u16(e + 8)), 1, 8);
+    }
+    return 1;
+}
+
+// Turns an image upright by its EXIF tag.
+void turn_upright(GrayImage& img, int turn) {
+    if (turn == 3 || turn == 4) img = rotate_90(rotate_90(img, true), true);
+    else if (turn == 6 || turn == 5) img = rotate_90(img, true);
+    else if (turn == 8 || turn == 7) img = rotate_90(img, false);
+}
+
 bool load_png(const std::string& path, GrayImage& out, std::string* err) {
     FILE* fp = std::fopen(path.c_str(), "rb");
     if (!fp) { if (err) *err = "cannot open " + path; return false; }
@@ -102,8 +126,16 @@ bool load_png(const std::string& path, GrayImage& out, std::string* err) {
     std::vector<png_bytep> rows(h);
     for (int y = 0; y < h; ++y) rows[y] = out.px.data() + static_cast<size_t>(y) * w;
     png_read_image(png, rows.data());
+    int turn = 1;
+#ifdef PNG_eXIf_SUPPORTED
+    png_read_end(png, info);  // the tag may follow the picture
+    png_uint_32 n = 0;
+    png_bytep exif = nullptr;
+    if (png_get_eXIf_1(png, info, &n, &exif) && exif) turn = exif_orientation(exif, n);
+#endif
     png_destroy_read_struct(&png, &info, nullptr);
     std::fclose(fp);
+    turn_upright(out, turn);
     return true;
 }
 
@@ -112,25 +144,6 @@ struct JpegError {
     jpeg_error_mgr base;
     std::jmp_buf jump;
 };
-
-// EXIF orientation (1 to 8) from the APP1 marker, 1 when absent.
-int exif_orientation(const JOCTET* d, unsigned n) {
-    if (n < 20 || std::memcmp(d, "Exif\0\0", 6) != 0) return 1;
-    const JOCTET* t = d + 6;
-    const unsigned len = n - 6;
-    const bool le = t[0] == 'I';
-    auto u16 = [&](unsigned o) -> unsigned { return o + 2 > len ? 0u : le ? t[o] | t[o + 1] << 8 : t[o] << 8 | t[o + 1]; };
-    auto u32 = [&](unsigned o) -> unsigned { return o + 4 > len ? 0u : le ? u16(o) | u16(o + 2) << 16 : u16(o) << 16 | u16(o + 2); };
-    const unsigned ifd = u32(4);
-    if (ifd > len) return 1;
-    const unsigned count = std::min(u16(ifd), 64u);
-    for (unsigned i = 0; i < count; ++i) {
-        const unsigned e = ifd + 2 + 12 * i;
-        if (e + 12 > len) break;
-        if (u16(e) == 0x0112) return std::clamp(static_cast<int>(u16(e + 8)), 1, 8);
-    }
-    return 1;
-}
 
 bool load_jpeg(const std::string& path, GrayImage& out, std::string* err) {
     FILE* fp = std::fopen(path.c_str(), "rb");
@@ -154,7 +167,7 @@ bool load_jpeg(const std::string& path, GrayImage& out, std::string* err) {
     jpeg_save_markers(&c, JPEG_APP0 + 1, 0xFFFF);
     jpeg_read_header(&c, TRUE);
     int turn = 1;
-    for (auto* m = c.marker_list; m; m = m->next) if (m->marker == JPEG_APP0 + 1 && turn == 1) turn = exif_orientation(m->data, m->data_length);
+    for (auto* m = c.marker_list; m; m = m->next) if (m->marker == JPEG_APP0 + 1 && turn == 1 && m->data_length > 6 && std::memcmp(m->data, "Exif\0\0", 6) == 0) turn = exif_orientation(m->data + 6, m->data_length - 6);
     c.out_color_space = JCS_GRAYSCALE;
     // Phone photos have far more pixels than the text needs.
     while (std::max(c.image_width, c.image_height) / (c.scale_denom * 2) >= 2400 && c.scale_denom < 8) c.scale_denom *= 2;
@@ -169,9 +182,7 @@ bool load_jpeg(const std::string& path, GrayImage& out, std::string* err) {
     jpeg_finish_decompress(&c);
     jpeg_destroy_decompress(&c);
     std::fclose(fp);
-    if (turn == 3 || turn == 4) out = rotate_90(rotate_90(out, true), true);
-    else if (turn == 6 || turn == 5) out = rotate_90(out, true);
-    else if (turn == 8 || turn == 7) out = rotate_90(out, false);
+    turn_upright(out, turn);
     return true;
 }
 #endif
@@ -436,7 +447,7 @@ void rotate_row(const GrayImage& img, int y, float cs, float sn, float cx, float
 
 }  // namespace
 
-float deskew_image(GrayImage& img, int threads) {
+float deskew_image(GrayImage& img, int threads, float max_deg) {
     if (img.w < 64 || img.h < 64) return 0.f;
     // 4x downsampled ink points for <3ms skew search
     const int ds = (img.w >= 1000) ? 4 : 2;
@@ -460,7 +471,10 @@ float deskew_image(GrayImage& img, int threads) {
     double best_score = -1.0;
     float best_deg = 0.f;
     std::vector<int> hist(sh + 64, 0);
-    for (int deg_q = -14; deg_q <= 14; ++deg_q) {
+    const int most = static_cast<int>(max_deg * 4.f);
+    double near_score = 1.0;  // the best up to 3.5 deg
+    for (int step_q = 0; step_q <= 2 * most; ++step_q) {
+        const int deg_q = step_q <= 28 ? step_q - 14 : step_q <= most + 14 ? step_q - 14 : most - step_q;  // the small angles first
         const float deg = deg_q * 0.25f;
         const float rad = deg * 3.14159265f / 180.f;
         const float sn = std::sin(-rad), cs = std::cos(-rad);
@@ -471,6 +485,8 @@ float deskew_image(GrayImage& img, int threads) {
         }
         double score = 0.0;
         for (int c : hist) score += static_cast<double>(c) * c;
+        if (std::abs(deg_q) <= 14) near_score = std::max(near_score, score);
+        else if (score < 1.25 * near_score) continue;
         if (score > best_score) { best_score = score; best_deg = deg; }
     }
     if (std::abs(best_deg) < 0.25f) return 0.f;

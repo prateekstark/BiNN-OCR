@@ -539,3 +539,32 @@ Pages of the National Archives and the Library of Congress (olmOCR-mix-1025, ODC
 
 **Recognizer round, corrected:** after 192,000 lines the small print was at 10.9 % errors (from 20.3 %), but Indic words had gone from 2.6 to 3.1 % and old print from 3.2 to 3.9 %. The guard showed it; the round
 starts again from its best checkpoint with half the learning rate, twice the tie to the shipped model, less small print, and the real letters.
+
+## 24. Phone photos and white text on dark ground (27 December)
+
+Test set: 40 English pages of Real5-OmniDocBench (Apache-2.0; real phone photos of printed pages), each in five conditions. It is only used for measuring, never for training. Score: share of the words of the page
+that come out (recall). The new steps were developed on these same 40 pages, so the "now" column is a little flattering; the other 1,315 pages of the set are untouched.
+
+| Condition | before | now |
+|---|---:|---:|
+| flat scan | 0.854 | 0.921 |
+| tilted | 0.625 | 0.886 |
+| bent paper | 0.766 | 0.813 |
+| bad light | 0.773 | 0.863 |
+| photo of a screen | 0.799 | 0.877 |
+
+What was added (`src/vision/photo.cpp`):
+
+- **The sheet is found and flattened.** Each side of the sheet is a curve on which the picture steps from dark to light. Slant and curl are undone together. A side outside the picture is taken parallel to the opposite one. An edge
+  does not count when paper just as light goes on beyond it, so no column is cut off.
+- **Even light.** The page is divided by the brightness of the paper when that varies (shadow of a hand, a lamp from one side).
+- **White letters on dark ground** (slides, banners, table headings) could not be read at all, also in plain scans: three slides went from nearly nothing to nearly everything. A dark area is turned over only
+  when the recognizer then reads clearly more there, so photographs and pages in deep shade stay as they are.
+- The test for sideways pages uses both line finders; without a sheet a photo may lean up to 20 degrees; PNG files are turned upright by their EXIF tag, as JPEG files already were.
+
+The steps for sheets and dark areas also run on scanned PDF pages. olmOCR-bench dev stays at 71.3, and 200 archive pages read as before. In JSON, the coordinates of a photo refer to the flattened page.
+
+**Open:** strongly crumpled paper (the curl is taken from the edges only), motion blur, white-on-black print in pictures that are photographs at the same time, large newspaper headlines (lost), and speed (4 to 9 seconds for a 12-megapixel photo while a training runs
+on the same laptop).
+
+**Recognizer training:** single states of 1-bit weights swing between the languages (Indic words 2.4 % errors at 128,000 lines, 2.8 % at 192,000). `train_rec.py --ema 0.999` keeps a running average, which is what gets checked and kept.

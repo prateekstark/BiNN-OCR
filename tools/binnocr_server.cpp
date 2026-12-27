@@ -52,6 +52,7 @@
 #include "structure/table_detect.h"
 #include "vision/line_detect.h"
 #include "vision/orient.h"
+#include "vision/photo.h"
 #include "vision/formula_find.h"
 #include "vision/math_rec.h"
 #include "vision/page_net.h"
@@ -1364,6 +1365,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::vector<BuiltTable> tables;
             std::vector<PdfRule> pictures;  // only for JSON, which reports the layout
             bool mirrored = false;          // the scan showed the page from behind and was turned over
+            bool leaning = false;           // a photo in which no sheet was found: the page may lean a lot
             std::string err;
         };
         std::vector<PageOut> page_outs;
@@ -1372,7 +1374,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
         // Helper: process one page image (auto-rotate 90/270 -> deskew -> detect -> recognize). If line_workers > 1, parallelize lines!
         std::function<void(int, GrayImage&, int, bool)> process_page_image = [&](int pi, GrayImage& img, int line_workers, bool small_print) {  // small_print: a picture, not a page
             orient_page(img, *rec);
-            deskew_image(img, line_workers);
+            deskew_image(img, line_workers, page_outs[pi].leaning ? 20.f : 3.5f);
             // The page network waits for memory most of the time, so it runs beside the line finder and the first readings.
             const bool use_net = page_net && page_net->loaded() && page_net->num_channels() >= 8;
             std::future<PageMasks> masks;
@@ -3110,6 +3112,10 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 if (!load_gray_image(img_path, img, &derr)) {
                     page_outs[pi].err = "image decode failed on page " + std::to_string(pi + 1) + ": " + derr;
                 } else {
+                    const bool photo = straighten_sheet(img, line_workers_per_page);
+                    page_outs[pi].leaning = !photo && !is_pdf;
+                    turn_dark_areas(img, *rec, line_workers_per_page);
+                    if (photo || !is_pdf) even_light(img, line_workers_per_page);
                     const bool small_print = enlarge_small_print(img);
                     process_page_image(pi, img, line_workers_per_page, small_print);
                 }

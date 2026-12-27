@@ -109,6 +109,8 @@ def main():
     ap.add_argument("--guard", default="", help="checkpoint whose errors per set and language are the limits: more costs extra in the choice of best.pt")
     ap.add_argument("--freeze-bn", action="store_true", help="keep the BatchNorm statistics of the warm start, in training too, as the RL trainer does: batches of one "
                     "source have other statistics than the average, and a model tuned with fixed ones loses its gains")
+    ap.add_argument("--ema", type=float, default=0, help="running average of the weights (0.999 = about 1000 steps); it is what gets checked and kept as best.pt, "
+                    "because single states of 1-bit weights swing between the languages")
     ap.add_argument("--free", default="letters,latin,spaced,screen", help="sources without the anchor (comma list of name parts): what the warm start cannot read yet")
     ap.add_argument("--amp", choices=["no", "fp16", "bf16"], default="no")
     ap.add_argument("--every", type=float, default=64e3, help="lines between validations")
@@ -160,6 +162,11 @@ def main():
         new.update({n: old[n] for n in hit})
         net.load_state_dict(new)
         print(f"warm start: {len(hit)} of {len(new)} tensors copied", flush=True)
+    avg = None
+    if a.ema:
+        assert a.freeze_bn, "the average would need BatchNorm statistics of its own"
+        avg = {n: v.detach().clone().float() for n, v in net.named_parameters()}
+        if k and "avg" in k: avg = {n: v.to(dev) for n, v in k["avg"].items()}
     ref = None
     if a.anchor:
         rk = ws or torch.load(a.warm_start, map_location="cpu", weights_only=False)
@@ -236,17 +243,23 @@ def main():
         f = f"{a.ckpt}/{name}"
         if not all(torch.isfinite(p).all() for p in net.parameters()):  # never replace a good checkpoint by a broken one
             raise SystemExit(f"weights are not finite at step {step}; {name} was not written")
-        torch.save(dict(step=step, seen=seen, run=run, best=best, net=net.state_dict(), opts=[o.state_dict() for o in opts],
+        torch.save(dict(step=step, seen=seen, run=run, best=best, net=net.state_dict(), opts=[o.state_dict() for o in opts], **(dict(avg=avg) if avg and name == "last.pt" else {}),
                         cfg=vars(c), chars=chars, langs=langs, sources=a.sources, total=a.total, vals=sorted(ev.sets)), f + ".tmp")
         os.replace(f + ".tmp", f)
 
     def validate():
         nonlocal best
         set_bn()
+        own = {n: v.detach().clone() for n, v in net.named_parameters()} if avg else None
+        def put(weights):
+            with torch.no_grad():
+                for n, v in net.named_parameters(): v.copy_(weights[n])
+        if avg: put(avg)
         score, sets, by_lang = ev.run(net)
         if score < best:
             best = score
-            save("best.pt")
+            save("best.pt")  # with the average as its weights
+        if avg: put(own)
         rec = dict(step=step, seen=seen, loss=round(run or 0, 4), score=round(score, 5), **{n: round(v, 5) for n, v in sets.items()}, forgotten=ev.forgotten,
                    by_lang=by_lang, minutes=round((time.time() - t_start) / 60, 1))
         with open(f"{a.ckpt}/val.jsonl", "a") as fv:
@@ -299,6 +312,10 @@ def main():
                 print(f"step {step}: gradient is not finite, skipped", flush=True)
         scaler.update()
         step, seen = step + 1, seen + a.bs
+        if avg:
+            with torch.no_grad():
+                names, now = zip(*net.named_parameters())
+                torch._foreach_lerp_([avg[n] for n in names], [v.detach().float() for v in now], 1 - a.ema)
         if step % 20 == 0 or run is None:
             v = loss.item()
             bad = 0 if math.isfinite(v) else bad + 1  # half precision may overflow once; the scaler skips that step

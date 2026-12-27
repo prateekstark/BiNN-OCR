@@ -13,7 +13,7 @@ struct GrayImage {
     std::vector<uint8_t> px;  // row-major, 0 = black ink, 255 = white paper
 };
 
-// Load a PNG, JPEG (turned upright by its EXIF tag) or binary PGM (P5) image as 8-bit grayscale.
+// Load a PNG or JPEG (turned upright by its EXIF tag) or a binary PGM (P5) image as 8-bit grayscale.
 bool load_gray_image(const std::string& path, GrayImage& out, std::string* err = nullptr);
 
 // Fast projection-variance check: returns true if a scanned page is rotated 90/270 degrees (vertical text lines).
@@ -22,8 +22,9 @@ bool is_page_rotated_90(const GrayImage& img);
 // Rotate a grayscale image 90 degrees clockwise (cw=true) or counter-clockwise (cw=false).
 GrayImage rotate_90(const GrayImage& img, bool cw);
 
-// Estimate skew angle (-3.5..+3.5 deg) and deskew the page image in-place if |angle| > 0.25 deg.
-float deskew_image(GrayImage& img, int threads = 1);
+// Estimate skew angle (-3.5..+3.5 deg) and deskew the page image in-place if |angle| > 0.25 deg. A photo may lean further
+// (max_deg); an angle beyond 3.5 deg must show clearly.
+float deskew_image(GrayImage& img, int threads = 1, float max_deg = 3.5f);
 
 // Detect text line boxes on a grayscale page image.
 std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx = 0,
