@@ -5,7 +5,7 @@ Pillow must be built with Raqm, or conjuncts are drawn wrongly. Damage and cropp
 
     python research/prepare_indic_lines.py --chars warm.pt --n 400000 --out data/indic_print --jobs 8
 """
-import argparse, glob, os, random, sys
+import argparse, glob, json, os, random, sys
 from multiprocessing import Pool
 
 import cv2
@@ -80,7 +80,6 @@ def batch(job):
 
 
 def main():
-    import torch
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--chars", required=True)
     ap.add_argument("--data", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"))
@@ -89,7 +88,10 @@ def main():
     ap.add_argument("--jobs", type=int, default=8)
     a = ap.parse_args()
     assert features.check("raqm"), "Pillow lacks Raqm: conjuncts would be wrong"
-    k = torch.load(a.chars, map_location="cpu", weights_only=False)
+    if a.chars.endswith(".json"): k = json.load(open(a.chars, encoding="utf-8"))  # {"chars": ..., "langs": [...]}, for a Python without PyTorch
+    else:
+        import torch
+        k = torch.load(a.chars, map_location="cpu", weights_only=False)
     langs, words, lines = [str(x) for x in k["langs"]], {}, {}
     for name, d in (("train13_v2", lines), ("mozhi_full", words)):
         z = np.load(f"{a.data}/{name}.npz", allow_pickle=True)
