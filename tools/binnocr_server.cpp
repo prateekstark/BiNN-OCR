@@ -444,19 +444,33 @@ void interleave_page_tables(std::vector<DocBlock>& blocks, std::vector<DocBlock>
         for (const auto& l : b.lines) { x0 = std::min(x0, l.x0); x1 = std::max(x1, l.x1); }
         return {x0, x1};
     };
+    // A paragraph that goes on in the next column has a part in each: the one beside the table decides.
+    struct Part { float y0, x0, x1; };
+    auto parts = [&](const DocBlock& b) {
+        std::vector<Part> out;
+        if (b.lines.empty()) { const auto [x0, x1] = block_xrange(b); return std::vector<Part>{{b.y0, x0, x1}}; }
+        for (size_t i = 0; i < b.lines.size(); ++i) {
+            const auto& l = b.lines[i];
+            if (i == 0 || l.y1 < b.lines[i - 1].y0) out.push_back({l.y0, l.x0, l.x1});
+            out.back().x0 = std::min(out.back().x0, l.x0), out.back().x1 = std::max(out.back().x1, l.x1);
+        }
+        return out;
+    };
     for (size_t ti = 0; ti < tables.size(); ++ti) {
         const float ty0 = (ti < table_y0.size()) ? table_y0[ti] : 1e9f;
         auto [tx0, tx1] = block_xrange(tables[ti]);
         const bool twide = (page_w > 1.f) && ((tx1 - tx0) > 0.50f * page_w);
         size_t ins = blocks.size();
-        for (size_t bi = 0; bi < blocks.size(); ++bi) {
+        for (size_t bi = 0; bi < blocks.size() && ins == blocks.size(); ++bi) {
             if (blocks[bi].lines.empty() && blocks[bi].x1 <= blocks[bi].x0) continue;
-            const float by0 = blocks[bi].lines.empty() ? blocks[bi].y0 : blocks[bi].lines.front().y0;
-            if (by0 <= ty0) continue;
-            auto [bx0, bx1] = block_xrange(blocks[bi]);
-            const bool bwide = (page_w > 1.f) && ((bx1 - bx0) > 0.50f * page_w);
-            const float xov = std::min(tx1, bx1) - std::max(tx0, bx0);
-            if (twide || bwide || xov > 0.f) { ins = bi; break; }
+            const auto ps = parts(blocks[bi]);
+            for (size_t k = 0; k < ps.size(); ++k) {
+                const Part& q = ps[k];
+                if (q.y0 <= ty0) continue;
+                const bool beside = std::min(tx1, q.x1) > std::max(tx0, q.x0);
+                if (k + 1 < ps.size() && !beside) continue;  // a later part may stand above the table
+                if (twide || (page_w > 1.f && q.x1 - q.x0 > 0.50f * page_w) || beside) { ins = bi; break; }
+            }
         }
         blocks.insert(blocks.begin() + static_cast<ptrdiff_t>(ins), std::move(tables[ti]));
     }
@@ -881,6 +895,25 @@ bool legible(const std::vector<std::vector<std::string>>& rows) {
     return filled * 10 >= cells * 4 && good * 10 >= filled * 7;
 }
 
+// Scraps of handwriting or stains, read without confidence, that happen to stand in columns: hardly any number or English word.
+// `sure`: mean confidence of the reading. Other languages are read with confidence when they are read at all.
+bool scraps(const std::vector<std::vector<std::string>>& rows, float sure) {
+    if (sure >= 0.9f) return false;
+    static const std::unordered_set<std::string> known = [] { const auto w = english_words(); return std::unordered_set<std::string>(w.begin(), w.end()); }();
+    size_t all = 0, good = 0;
+    for (const auto& r : rows)
+        for (const auto& c : r) {
+            std::istringstream words(styles_removed(c));
+            for (std::string w; words >> w;) {
+                std::string letters;
+                size_t digits = 0, foreign = 0;
+                for (unsigned char ch : w) { if (std::isalpha(ch)) letters.push_back(static_cast<char>(std::tolower(ch))); digits += std::isdigit(ch) != 0, foreign += ch >= 0xE0 && ch < 0xE2; }
+                ++all, good += foreign > 0 || (digits > 0 && digits >= letters.size()) || (letters.size() >= 3 && known.count(letters) > 0) || (letters.size() >= 5 && letters.size() * 10 >= w.size() * 8);  // pieces of writing are short in any language
+            }
+        }
+    return all > 0 && good * 100 < all * 45;
+}
+
 // A line of running text: at least three words, which make up most of it.
 bool running_text(const std::string& t) {
     int words = 0, run = 0, in_words = 0, n = 0;
@@ -1134,6 +1167,12 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         return t.block.table_rows.size() < 2 || cols < 2 || prose_like(t.block.table_rows) || !legible(t.block.table_rows);
     });
     if (!ruled_only) grow_to_frames(built, words, tr, whole, net);
+    std::erase_if(built, [&](const BuiltTable& t) {
+        float sum = 0, count = 0;
+        for (size_t i = 0; i < words.size(); ++i)
+            if (const float cx = 0.5f * (words[i].x0 + words[i].x1), cy = 0.5f * (words[i].y0 + words[i].y1); cx > t.x0 - 1 && cx < t.x1 + 1 && cy > t.y0 - 1 && cy < t.y1 + 1) sum += sure[i] * static_cast<float>(words[i].text.size()), count += static_cast<float>(words[i].text.size());
+        return count > 0 && !whole && !ruled_grid(t, words, tr) && scraps(t.block.table_rows, sum / count);
+    });
     for (auto& t : built) {
         model_grid(net, t, words, tr);
         for (size_t i = 0; i < words.size(); ++i)
@@ -2225,6 +2264,24 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
         auto append_image_page = [&](int pi, Document& doc) {
             total_lines_cnt += page_outs[pi].lines.size();
             auto split = extract_page_tables(page_outs[pi].lines, pi);
+            for (size_t ti = split.tables.size(); ti-- > 0;) {
+                auto& t = split.tables[ti];
+                float sum = 0, count = 0;
+                for (const auto& l : t.lines) sum += l.confidence * static_cast<float>(l.text.size()), count += static_cast<float>(l.text.size());
+                if (count == 0 || !scraps(t.table_rows, sum / count)) continue;
+                for (auto& l : t.lines) l.role = "text", split.non_table.push_back(std::move(l));
+                split.tables.erase(split.tables.begin() + static_cast<long>(ti));
+                split.table_y0.erase(split.table_y0.begin() + static_cast<long>(ti));
+            }
+            // On a page of unread handwriting, single letters and signs are pieces of writing.
+            {
+                auto piece = [](const DocLine& l) {
+                    const auto n = decode_utf8(l.text).size();
+                    return l.role == "text" && l.confidence < 0.95f && n <= 3 && std::none_of(l.text.begin(), l.text.end(), [](unsigned char c) { return std::isdigit(c) || (c >= 0xE0 && c < 0xE2); }) && scraps({{l.text}}, 0.f);
+                };
+                const auto pieces = std::count_if(split.non_table.begin(), split.non_table.end(), piece);
+                if (pieces >= 6 && pieces * 4 > static_cast<long>(split.non_table.size())) std::erase_if(split.non_table, piece);
+            }
             for (auto& t : page_outs[pi].tables) {
                 t.block.page_idx = pi;
                 split.tables.push_back(std::move(t.block));
@@ -2477,6 +2534,16 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             if (dots >= 4 || (n == 0 && dots >= 3)) {
                                 if (n) twords.push_back({w.x0, w.y0, w.x0 + (w.x1 - w.x0) * static_cast<float>(n) / (static_cast<float>(n) + 0.5f * static_cast<float>(dots)), w.y1, w.text.substr(0, n)});
                                 continue;
+                            }
+                            // "FeCl" and its small, lowered "3" are one word.
+                            if (!twords.empty() && !w.text.empty() && w.text.size() <= 4) {
+                                auto& p = twords.back();
+                                const float ph = p.y1 - p.y0, h = w.y1 - w.y0;
+                                const bool letters = !p.text.empty() && std::isalpha(static_cast<unsigned char>(p.text.back())) && std::all_of(w.text.begin(), w.text.end(), [](unsigned char c) { return std::isalnum(c); });
+                                if (letters && h < 0.86f * ph && h > 0.4f * ph && w.y0 > p.y0 + 0.25f * ph && w.y1 > p.y1 - 0.1f * ph && w.y1 < p.y1 + 0.4f * ph && w.x0 - p.x1 > -0.15f * ph && w.x0 - p.x1 < 0.1f * ph) {
+                                    p.text += w.text, p.x1 = w.x1;
+                                    continue;
+                                }
                             }
                             twords.push_back({w.x0, w.y0, w.x1, w.y1, w.text});
                         }
@@ -2890,6 +2957,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                         sw = style_words(*gp, std::move(sw));
                         for (auto& l : split.non_table) style_line(l, sw);
                     }
+                    if (scanned) for (auto& l : split.non_table) l.confidence = -1.f;  // the text layer of a scan: read by another program, how surely is not known
                     const auto merged = attach_list_markers(split.non_table);
                     std::vector<LineBox> p_boxes;
                     std::vector<DocLine> p_lines;

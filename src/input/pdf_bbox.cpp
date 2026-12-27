@@ -304,7 +304,7 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
             // spaced line of the same block ends. Such a line is never cut into cells.
             std::map<int, float> justified;
             {
-                struct Row { float x0 = 1e9f, x1 = -1e9f, lo = 1e9f, hi = 0.f; int block = -1, n = 0; };
+                struct Row { float x0 = 1e9f, x1 = -1e9f, lo = 1e9f, hi = 0.f, y = 0.f; int block = -1, n = 0; };
                 std::map<int, std::vector<const WordBox*>> by_line;
                 for (const auto& w : words) if (w.line >= 0) by_line[w.line].push_back(&w);
                 std::map<int, Row> rows;
@@ -314,6 +314,7 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                     Row q;
                     q.x0 = ws.front()->x0;
                     q.x1 = ws.back()->x1;
+                    q.y = ws.front()->y0;
                     q.block = ws.front()->block;
                     q.n = static_cast<int>(ws.size());
                     for (size_t k = 1; k < ws.size(); ++k) {
@@ -332,6 +333,10 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                         justified[id] = q.hi;
                         break;
                     }
+                    // A paragraph of two lines has no such line of its own: then the paragraphs right above and below it in the column tell.
+                    if (!justified.count(id) && q.n >= 4)
+                        for (const auto& [o, t] : rows)
+                            if (o != id && t.n >= 4 && t.hi <= 0.6f * med_h && std::abs(t.x1 - q.x1) < 0.2f * med_h && std::abs(t.x0 - q.x0) < 0.2f * med_h && std::abs(t.y - q.y) < 8.f * med_h) { justified[id] = q.hi; break; }
                 }
             }
 
@@ -939,6 +944,34 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                             pg.inline_math.push_back(InlineMathSpan{i, sx0, sy0, sx1, sy1, toks[st].c0, c1});
                         }
                     }
+                }
+            }
+            // A paragraph near the page edge, such as a legal notice, is text: three lines or more under each other, longer than
+            // running heads and feet are.
+            if (!legacy_math) {
+                std::vector<size_t> by(segs.size());
+                for (size_t i = 0; i < by.size(); ++i) by[i] = i;
+                std::sort(by.begin(), by.end(), [&](size_t a, size_t b) { return segs[a].y0 < segs[b].y0; });
+                std::vector<char> seen(segs.size(), 0);
+                for (size_t a : by) {
+                    if (seen[a] || segs[a].text.size() < 60) continue;
+                    std::vector<size_t> group{a};
+                    size_t chars = segs[a].text.size(), wide = 1;
+                    for (bool more = true; more;) {
+                        more = false;
+                        const auto& u = segs[group.back()];
+                        const float h = u.y1 - u.y0;
+                        for (size_t i : by) {
+                            const auto& s = segs[i];
+                            const float gap = s.y0 - u.y1;
+                            if (s.y0 <= u.y0 + 0.3f * h || gap < -0.4f * h || gap > 0.4f * h || std::abs(s.x0 - segs[a].x0) > 0.6f * h || s.x1 > segs[a].x1 + h || std::abs(s.y1 - s.y0 - h) > 0.12f * h) continue;
+                            group.push_back(i), chars += s.text.size(), wide += s.text.size() >= 60, more = true;
+                            break;
+                        }
+                    }
+                    for (size_t i : group) seen[i] = 1;
+                    if (group.size() < 3 || wide < 2 || chars < 240) continue;
+                    for (size_t i : group) if (auto& role = pg.lines[base + i].role; role == "header" || role == "pagenum") role = pg.boxes[base + i].role = "text";
                 }
             }
             // The last line of a paragraph near the page edge is no running head or foot: it goes on from the body line above.
