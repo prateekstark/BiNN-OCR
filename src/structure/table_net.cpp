@@ -500,6 +500,7 @@ bool TableNet::rebuild(BuiltTable& t, const std::vector<TWord>& words, const std
     }
     // Unsure about the columns or rows of its words, or words that do not stand in their columns: the grid stays as it was.
     const auto count = static_cast<float>(place.size());
+    t.block.grid = 1.f - std::min(1.f, std::max(doubt, astray) / count);
     if (doubt > kDoubt * count || outside > kOutside * count || astray > kAstray * count) return false;
     // Two lines are two rows when a number stands under a number, or when the rules saw it so and the model does not rule it out.
     {

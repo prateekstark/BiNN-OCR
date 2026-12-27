@@ -766,6 +766,41 @@ std::string emit_json(const Document& whole) {
             x0 = std::clamp(x0, 0.f, w), x1 = std::clamp(x1, 0.f, w), y0 = std::clamp(y0, 0.f, h), y1 = std::clamp(y1, 0.f, h);
         }
         os << "      \"box\": [" << x0 << "," << y0 << "," << x1 << "," << y1 << "],\n";
+        // Confidence of the text: of its lines, or of the words of a table that was read from pixels. Text of the file itself is certain.
+        std::vector<std::vector<float>> cells;
+        float sum = 0, count = 0;
+        if (!b.read_words.empty()) {
+            std::unordered_multimap<std::string, float> left(b.read_words.begin(), b.read_words.end());
+            for (const auto& row : b.table_rows) {
+                cells.emplace_back();
+                for (const auto& cell : row) {
+                    std::istringstream words(styles_removed(cell));
+                    float part = 0, n = 0;
+                    for (std::string w; words >> w;) {
+                        const auto at = left.find(w);
+                        if (at == left.end()) continue;
+                        part += at->second * static_cast<float>(w.size()), n += static_cast<float>(w.size());
+                        left.erase(at);
+                    }
+                    cells.back().push_back(n > 0 ? part / n : 1.f);
+                    sum += part, count += n;
+                }
+            }
+        } else {
+            for (const auto& l : b.lines) sum += l.confidence * static_cast<float>(l.text.size()), count += static_cast<float>(l.text.size());
+        }
+        const auto share = [](float v) { return std::round(std::clamp(v, 0.f, 1.f) * 1000.f) / 1000.f; };
+        if (count > 0) os << "      \"confidence\": " << share(sum / count) << ",\n";
+        if (b.role == "table" && !b.chart && !b.table_rows.empty()) os << "      \"grid_confidence\": " << share(b.grid) << ",\n";
+        if (!cells.empty()) {
+            os << "      \"cell_confidence\": [";
+            for (size_t ri = 0; ri < cells.size(); ++ri) {
+                os << (ri ? ", " : "") << "[";
+                for (size_t ci = 0; ci < cells[ri].size(); ++ci) os << (ci ? ", " : "") << share(cells[ri][ci]);
+                os << "]";
+            }
+            os << "],\n";
+        }
         if (b.role == "table" && !b.table_rows.empty()) {
             os << "      \"rows\": [";
             for (size_t ri = 0; ri < b.table_rows.size(); ++ri) {

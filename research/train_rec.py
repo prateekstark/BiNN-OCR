@@ -13,7 +13,7 @@ from data_rec import DATA, Mix, Split, collate
 from optim import make
 
 SOURCES = "train13_v2:0.34,mozhi_full:0.36:join,old_scans_train:0.14,cursive_train:0.06,fin_tables_train:0.06,inline_math:0.04"
-VALS = dict(mozhi_val=0.35, val13=0.25, old_scans_val=0.15, tiny=0.15, cursive_val=0.10, letters_val=0.20, latin_val=0.15, spaced_val=0.10)  # weights of the selection score; missing sets do not count
+VALS = dict(mozhi_val=0.35, val13=0.25, old_scans_val=0.15, tiny=0.15, cursive_val=0.10, letters_val=0.20, latin_val=0.15, spaced_val=0.10, screen_val=0.25)  # weights of the selection score; missing sets do not count
 
 
 def edit(a, b):

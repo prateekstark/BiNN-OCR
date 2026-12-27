@@ -47,6 +47,8 @@ struct DocBlock {
     std::vector<std::vector<std::string>> table_rows;  // populated when role == "table"
     std::vector<std::vector<TableCell>> table_cells;   // optional: same table with spans and header rows
     bool chart = false;                                // a table that was read from a chart: JSON reports it as a figure
+    std::vector<std::pair<std::string, float>> read_words;  // words of a table that were read from pixels, with the confidence of their reading
+    float grid = 1.f;                                  // how sure the rows and columns of a table are
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;              // region of a table rebuilt from words; else use the lines
 
     std::string joined_text() const {
