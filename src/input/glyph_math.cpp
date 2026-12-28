@@ -1364,6 +1364,55 @@ std::vector<MathSpan> extract_glyph_math(const GlyphPage& pg) {
         n_math += els.back().strong;
     }
     if (n_math < 2) return spans;
+    // Arrows of diagrams and exact sequences are drawn: a thin line with a small bent or slanted head at one end.
+    std::vector<PdfRule> shafts;
+    {
+        const float em = body_size(els);
+        struct Arrow { PdfRule r; bool right; };
+        std::vector<Arrow> arrows;
+        for (const auto& r : pg.rules) {
+            const float y = 0.5f * (r.y0 + r.y1), len = r.x1 - r.x0;
+            if (r.y1 - r.y0 > 1.2f || len < 0.8f * em || len > 9 * em) continue;
+            int right = 0, left = 0;
+            for (const auto& l : pg.lines) {
+                if (l.p.size() < 3) continue;
+                float x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+                for (const auto& q : l.p) x0 = std::min(x0, q.first), x1 = std::max(x1, q.first), y0 = std::min(y0, q.second), y1 = std::max(y1, q.second);
+                if (y1 - y0 > 0.9f * em || y1 - y0 < 0.15f * em || x1 - x0 > 0.6f * em || std::abs(y0 + y1 - 2 * y) > 0.12f * em) continue;
+                right += std::abs(x1 - r.x1) < 0.12f * em, left += std::abs(x0 - r.x0) < 0.12f * em;
+            }
+            if (right || left) arrows.push_back({r, right >= left});
+        }
+        std::vector<char> used(arrows.size(), 0);
+        for (size_t i = 0; i < arrows.size(); ++i) {
+            if (used[i]) continue;
+            const PdfRule& r = arrows[i].r;
+            float y = 0.5f * (r.y0 + r.y1);
+            std::string t = arrows[i].right ? "\\to" : "\\leftarrow";
+            for (size_t j = i + 1; j < arrows.size(); ++j) {  // two arrows on top of each other
+                const PdfRule& q = arrows[j].r;
+                if (used[j] || std::abs(q.x0 - r.x0) > 0.3f * em || std::abs(q.x1 - r.x1) > 0.3f * em || std::abs(q.y0 - r.y0) > 0.7f * em) continue;
+                used[j] = 1, shafts.push_back(q);
+                t = arrows[i].right == arrows[j].right ? arrows[i].right ? "\\rightrightarrows" : "\\leftleftarrows" : "\\rightleftarrows";
+                y = 0.25f * (r.y0 + r.y1 + q.y0 + q.y1);
+                break;
+            }
+            // Something stands on its line on both sides.
+            bool l = false, e = false;
+            for (const auto& g : els) {
+                if (std::abs(g.base - 0.25f * em - y) > 0.2f * em || g.size < 0.8f * em) continue;
+                l = l || (g.x1 < r.x0 + 1 && r.x0 - g.x1 < 1.6f * em), e = e || (g.x0 > r.x1 - 1 && g.x0 - r.x1 < 1.6f * em);
+            }
+            if (!l || !e) continue;
+            shafts.push_back(r);
+            El a;
+            a.x0 = r.x0, a.x1 = r.x1, a.base = y + 0.25f * em, a.size = em, a.top = a.base - 0.55f * em, a.bot = a.base + 0.05f * em;
+            a.k = K::Rel, a.tex = t, a.strong = true;
+            // The neighbours stand further away than in a formula of letters.
+            a.x0 -= 0.5f * em, a.x1 += 0.5f * em;
+            els.push_back(a);
+        }
+    }
     // Publisher PDFs without TeX or OpenType math fonts use Symbol-like fonts for stray characters in prose
     // ("200 um", "p < 0.05"). There only structured formulas count as math.
     size_t n_tex = 0;
@@ -1384,7 +1433,8 @@ std::vector<MathSpan> extract_glyph_math(const GlyphPage& pg) {
     // 1. Visual components: glyphs that sit side by side, plus fraction bars, operators and their limits.
     std::vector<PdfRule> bars;
     for (const auto& r : pg.rules)
-        if (r.x1 - r.x0 > 2 * (r.y1 - r.y0) && r.x1 - r.x0 < 0.75f * pg.width) bars.push_back(r);
+        if (r.x1 - r.x0 > 2 * (r.y1 - r.y0) && r.x1 - r.x0 < 0.75f * pg.width &&
+            std::none_of(shafts.begin(), shafts.end(), [&](const PdfRule& q) { return q.x0 == r.x0 && q.x1 == r.x1 && q.y0 == r.y0; })) bars.push_back(r);
     const int n = static_cast<int>(els.size());
     DSU dsu(els.size() + bars.size());
     std::vector<int> byx(els.size());
@@ -1445,7 +1495,8 @@ std::vector<MathSpan> extract_glyph_math(const GlyphPage& pg) {
                 link = gap < 0.85f * sz && o.cy() > t.top - m && o.cy() < t.bot + m;
             } else if (ratio > 0.85f) {
                 link = gap < 0.85f * sz && dbase < 0.07f * sz;
-                if (!link && xover && p.strong && q.strong && dbase < 0.5f * sz && std::abs(p.cx() - q.cx()) < 0.15f * sz) link = true;  // stacked relation
+                const bool cong = (p.tex == "\\sim" && q.tex == "=") || (q.tex == "\\sim" && p.tex == "=");  // the tilde and the equals sign come from different fonts
+                if (!link && xover && ((p.strong && q.strong) || cong) && dbase < 0.5f * sz && std::abs(p.cx() - q.cx()) < 0.15f * sz) link = true;  // stacked relation
             } else if (gap >= 0.3f * sz && gap < 0.85f * sz && p.size < q.size) {
                 link = script_of(p, q);
             } else if (gap < 0.3f * sz && gap > -0.4f * sz) {
@@ -1781,7 +1832,7 @@ std::vector<MathSpan> extract_glyph_math(const GlyphPage& pg) {
         MathSpan s;
         s.x0 = box.x0; s.x1 = box.x1; s.y0 = s.line_y0 = box.top; s.y1 = s.line_y1 = box.bot;
         s.latex = plain_fracs(concat(at), true);
-        s.display = true;
+        s.display = s.latex != "\\square" && s.latex != "\\blacksquare";  // the sign at the end of a proof is no formula
         s.glyphs = box.g;
         if (!s.latex.empty() && balanced(s.latex) && !keep_as_text(s.latex)) spans.push_back(std::move(s));
     }
@@ -1915,6 +1966,62 @@ void drop_double_words(std::string& xml) {
         p = we + 7;
     }
     for (size_t k = gone.size(); k-- > 0;) xml.erase(gone[k].first, gone[k].second - gone[k].first);
+}
+
+// "Vect" with "op" above and "k" below at the same place is written as one formula, so that the text line stays whole.
+void set_stacked_scripts(std::string& xml) {
+    struct W { size_t at, te, end; float x0, y0, x1, y1; };
+    std::vector<W> w;
+    std::string out;
+    size_t done = 0;
+    auto text = [&](const W& q) { return xml.substr(q.te + 1, q.end - q.te - 1); };
+    auto plain = [](const std::string& t) { return !t.empty() && t.size() <= 6 && std::all_of(t.begin(), t.end(), [](unsigned char c) { return std::isalnum(c) || c == '*' || c == '+' || c == ','; }); };
+    auto settle = [&] {
+        std::map<size_t, std::string> put;  // word -> what stands there instead
+        for (size_t i = 0; i < w.size(); ++i)
+            for (size_t j = i > 6 ? i - 6 : 0; j < w.size() && j <= i + 6; ++j) {
+                const W &a = w[i], &b = w[j];  // a above b
+                const float ha = a.y1 - a.y0, hb = b.y1 - b.y0;
+                if (i == j || std::abs(a.x0 - b.x0) > 0.12f * ha || b.y0 < a.y0 + 0.6f * ha || b.y0 > a.y1 + 0.6f * ha || std::min(ha, hb) < 0.75f * std::max(ha, hb)) continue;
+                const std::string ta = text(a), tb = text(b);
+                if (!plain(ta) || !plain(tb) || put.count(i) || put.count(j)) continue;
+                for (size_t k = i > 6 ? i - 6 : 0; k < std::min(w.size(), i + 6); ++k) {
+                    const W& h = w[k];
+                    const float hh = h.y1 - h.y0;
+                    if (put.count(k) || std::max(ha, hb) >= 0.8f * hh || std::abs(h.x1 - a.x0) >= 0.12f * hh || a.y0 >= h.y0 + 0.1f * hh || a.y1 <= h.y0 + 0.2f * hh || b.y1 <= h.y1 - 0.1f * hh || b.y0 >= h.y1 - 0.15f * hh) continue;
+                    const std::string t = text(h);
+                    size_t from = t.size();
+                    while (from > 0 && std::isalpha(static_cast<unsigned char>(t[from - 1]))) --from;
+                    if (t.size() - from < 2 || t.find('$') != std::string::npos) continue;
+                    const float x = h.x0 + (h.x1 - h.x0) * static_cast<float>(from) / static_cast<float>(t.size());
+                    std::string s;
+                    if (from) s = "<word xMin=\"" + std::to_string(h.x0) + "\" yMin=\"" + std::to_string(h.y0) + "\" xMax=\"" + std::to_string(x) + "\" yMax=\"" + std::to_string(h.y1) + "\">" + t.substr(0, from) + "</word>\n";
+                    put[k] = s + word_xml(x, h.y0, std::max(a.x1, b.x1), h.y1, "$\\mathrm{" + t.substr(from) + "}^{" + ta + "}_{" + tb + "}$");
+                    put[i] = put[j] = "";
+                    break;
+                }
+            }
+        for (const auto& [k, s] : put) {
+            out.append(xml, done, w[k].at - done);
+            out += s;
+            done = w[k].end + 7;
+            while (done < xml.size() && xml[done] == '\n') ++done;
+        }
+        w.clear();
+    };
+    for (size_t p = 0; p < xml.size();) {
+        const size_t ws = xml.find("<word ", p), pg = xml.find("<page ", p);
+        if (pg < ws) { settle(); p = pg + 6; continue; }
+        if (ws == std::string::npos) break;
+        const size_t te = xml.find('>', ws), we = xml.find("</word>", te);
+        if (we == std::string::npos) break;
+        w.push_back({ws, te, we, xml_attr(xml, ws, te, "xMin"), xml_attr(xml, ws, te, "yMin"), xml_attr(xml, ws, te, "xMax"), xml_attr(xml, ws, te, "yMax")});
+        p = we + 7;
+    }
+    settle();
+    if (!done) return;
+    out.append(xml, done, std::string::npos);
+    xml = std::move(out);
 }
 
 void join_split_words(std::string& xml, const std::vector<GlyphPage>& pages) {

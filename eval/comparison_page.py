@@ -11,7 +11,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "official"))
 import score  # noqa: E402
 
-LIMIT = 6000  # characters of one output
+LIMIT = 20000  # characters of one output
 
 STYLE = """
 :root{color-scheme:light dark;--bg:#fbfaf7;--ink:#1f2328;--soft:#5d6470;--line:#d9d6cd;--card:#fff;--a:#0b6e4f;--b:#a65a00}
@@ -25,6 +25,39 @@ td,th{padding:6px 14px;border-bottom:1px solid var(--line);text-align:right}td:f
 .trio>div{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;min-width:0}
 .trio img{width:100%;height:auto;display:block}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:12.5px/1.45 ui-monospace,monospace;margin:.5em 0 0;max-height:640px;overflow:auto}
 .scroll{overflow-x:auto}
+.out{margin-top:.5em;max-height:900px;overflow:auto;font-size:14px;overflow-wrap:anywhere}.out h1,.out h2,.out h3,.out h4,.out h5,.out h6{margin:.8em 0 .3em;font-size:1.1em}.out h1{font-size:1.3em}
+.out p{margin:.5em 0;max-width:none}.out ul,.out ol{margin:.4em 0;padding-left:1.4em}.out table{margin:.6em 0;font-size:12.5px;overflow-wrap:normal}.out td,.out th{border:1px solid var(--line);padding:3px 7px;text-align:left;vertical-align:top}
+.out math[display=block]{margin:.6em 0;overflow-x:auto}.bad{color:var(--b);font-family:ui-monospace,monospace;font-size:12px}
+.switch{position:sticky;top:0;z-index:1;background:var(--bg);padding:8px 0}.switch button{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:6px;padding:4px 12px;cursor:pointer}
+.switch button[aria-pressed=true]{border-color:var(--a);color:var(--a);font-weight:700}body.source .out{display:none}body:not(.source) .trio pre{display:none}
+"""
+
+# Shows Markdown as a reader sees it. Only a few harmless tags of the output are kept, everything else is text.
+SCRIPT = r"""
+function show(md){
+  const math=[],esc=t=>t.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const keep=(tex,display)=>{let h;try{h=katex.renderToString(tex,{displayMode:display,output:"mathml",throwOnError:true,trust:false})}catch(e){h='<span class="bad" title="this formula cannot be set">'+esc(tex)+"</span>"}math.push(h);return "\u0001"+(math.length-1)+"\u0002"};
+  md=md.replace(/\\\$/g,"\u0003").replace(/\$\$([\s\S]+?)\$\$/g,(_,t)=>keep(t,true)).replace(/\$([^$\n]+?)\$/g,(_,t)=>keep(t,false));
+  md=esc(md).replace(/&lt;(\/?)(sub|sup|u|b|i|s|del|em|strong|br|table|thead|tbody|tr|td|th)((?:\s+(?:colspan|rowspan)="?\d+"?)*)\s*\/?&gt;/gi,"<$1$2$3>");
+  const line=t=>t.replace(/!\[[^\]]*\]\([^)]*\)/g,"[picture]").replace(/\*\*\*([^*\n]+)\*\*\*/g,"<b><i>$1</i></b>").replace(/\*\*([^*\n]+)\*\*/g,"<b>$1</b>").replace(/(^|[^\\*])\*([^*\s][^*\n]*)\*/g,"$1<i>$2</i>").replace(/~~([^~\n]+)~~/g,"<s>$1</s>").replace(/\\([*_#|\[\]~`>+-])/g,"$1");
+  let h="",list="",par=[];
+  const end=()=>{if(par.length)h+="<p>"+line(par.join("\n"))+"</p>";par=[]},close=()=>{end();if(list)h+="</"+list+">";list=""};
+  const L=md.split("\n");
+  for(let i=0;i<L.length;i++){
+    const t=L[i].trim();let m;
+    if(!t){end();continue}
+    if(/^<table/i.test(t)){close();let b=L[i];while(!/<\/table>/i.test(b)&&i+1<L.length)b+="\n"+L[++i];h+=line(b);continue}
+    if(t[0]=="|"&&i+1<L.length&&/^\|?[\s:|-]+$/.test(L[i+1].trim())&&L[i+1].includes("-")){close();
+      const cells=r=>r.trim().replace(/^\||\|$/g,"").split(/(?<!\\)\|/).map(c=>line(c.trim())),row=(r,k)=>"<tr>"+cells(r).map(c=>"<"+k+">"+c+"</"+k+">").join("")+"</tr>";
+      h+="<table>"+row(t,"th");i++;while(i+1<L.length&&L[i+1].trim()[0]=="|")h+=row(L[++i],"td");h+="</table>";continue}
+    if(m=t.match(/^(#{1,6}) (.*)/)){close();h+="<h"+m[1].length+">"+line(m[2])+"</h"+m[1].length+">";continue}
+    if(/^(-{3,}|\*{3,})$/.test(t)){close();h+="<hr>";continue}
+    if(m=t.match(/^([-*\u2022]|\d+[.)]) (.*)/)){const k=/\d/.test(m[1])?"ol":"ul";end();if(list!=k){close();h+=k=="ol"?'<ol start="'+parseInt(m[1])+'">':"<ul>";list=k}h+="<li>"+line(m[2])+"</li>";continue}
+    if(list)close();par.push(t)}
+  close();return h.replace(/\u0001(\d+)\u0002/g,(_,n)=>math[n]).replace(/\u0003/g,"$");
+}
+document.querySelectorAll(".trio pre").forEach(p=>{const d=document.createElement("div");d.className="out";d.innerHTML=show(p.textContent);p.after(d)});
+document.querySelectorAll(".switch button").forEach(b=>b.onclick=()=>{document.body.classList.toggle("source",b.dataset.view=="source");document.querySelectorAll(".switch button").forEach(o=>o.setAttribute("aria-pressed",o==b))});
 """
 
 
@@ -70,6 +103,7 @@ def main():
                 cells += f"<div><b>{html.escape(name)}</b> <span class='soft'>{k} of {all_} tests passed</span><pre>{html.escape(text[:LIMIT] + cut) or '(empty)'}</pre></div>"
             blocks += (f"<h2>{html.escape(c)}</h2><p class='soft'>{html.escape(pdf)}</p><div class='trio'>"
                        f"<div><b>Page</b><img alt='Page of the document {html.escape(pdf)}' src='{picture(os.path.join(score.S, 'cache', 'pdfs', pdf))}'></div>{cells}</div>")
+    katex = open(os.path.join(score.S, "katex", "katex.min.js"), encoding="utf-8").read().replace("</script", "<\\/script")
     text = f"""<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>{html.escape(a.name)} and OCRia-nano-1</title><style>{STYLE}</style></head><body><main>
 <h1>{html.escape(a.name)} and OCRia-nano-1 on the same pages</h1>
@@ -77,7 +111,8 @@ def main():
 <code>eval/official/score.py</code>. The higher value of a row is bold. {html.escape(a.note)}</p>
 <div class="scroll"><table><tr><th>Category</th><th>Tests</th><th>{html.escape(a.name)}</th><th>OCRia-nano-1</th></tr>{rows}</table></div>
 <p class="soft">Below: pages drawn at random, {a.per_category} per category (seed {a.seed}), from those that were open during development. They are samples, not proof; the table counts.</p>
-{blocks}</main></body></html>"""
+<div class="switch"><button data-view="rendered" aria-pressed="true">Rendered</button> <button data-view="source" aria-pressed="false">Markdown source</button></div>
+{blocks}</main><script>{katex}</script><script>{SCRIPT}</script></body></html>"""
     with open(a.out, "w", encoding="utf-8") as f:
         f.write(text)
     print(a.out, f"{len(text) / 1e6:.1f} MB")

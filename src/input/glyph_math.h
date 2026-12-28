@@ -85,6 +85,8 @@ void drop_double_words(std::string& xml);
 
 // Joins word pieces that pdftotext took apart although the page has typed spaces and none stands between the two.
 void join_split_words(std::string& bbox_xml, const std::vector<GlyphPage>& pages);
+// A word with a superscript right above a subscript becomes one formula, so that the text line stays whole.
+void set_stacked_scripts(std::string& bbox_xml);
 
 void correct_page_frames(std::string& bbox_xml, const std::vector<GlyphPage>& pages);
 

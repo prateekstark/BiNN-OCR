@@ -2549,6 +2549,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             if (has_glyphs) join_split_words(xml, glyph_pages);
             if (has_glyphs) rotate_sideways_pages(xml, glyph_pages);
             if (has_glyphs) xml = splice_glyph_math(xml, glyph_pages);
+            if (has_glyphs) set_stacked_scripts(xml);
             auto bpages = parse_pdftotext_bbox(xml, !has_glyphs);
             size_t total_chars = 0, valid_cps = 0, pua_cps = 0;
             for (const auto& bp : bpages) {
@@ -2914,8 +2915,9 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             });
                         }
                         part_tables(built, twords, trules);
+                        for (auto& t : built) model_grid(table_net.get(), t, twords, trules);
+                        add_headings(built, twords, trules);
                         for (auto& t : built) {
-                            model_grid(table_net.get(), t, twords, trules);
                             for (auto& row : t.block.table_rows) for (auto& c : row) c = rtl_line(c);
                             for (auto& row : t.block.table_cells) for (auto& c : row) c.text = rtl_line(c.text);
                         }
