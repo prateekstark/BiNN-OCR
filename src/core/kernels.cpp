@@ -109,6 +109,34 @@ AVX2 void w1a1_tile(const uint8_t* w, int g, const uint8_t* x, size_t stride, ui
     }
 }
 
+// Four positions of W1A8 with every register named: the compiler keeps all of them in registers, which it does not for arrays.
+AVX2 void w1a8_tile4(const int8_t* w, int g, const uint8_t* x, size_t stride, int32_t* out) {
+    const __m256i one = _mm256_set1_epi16(1), zero = _mm256_setzero_si256();
+    const uint8_t *x0 = x, *x1 = x + stride, *x2 = x + 2 * stride, *x3 = x + 3 * stride;
+    alignas(32) int32_t s[4][16] = {};
+    for (int i = 0; i < g;) {
+        const int end = std::min(g, i + 64);  // 64 * 510 <= 32767
+        __m256i a0 = zero, b0 = zero, a1 = zero, b1 = zero, a2 = zero, b2 = zero, a3 = zero, b3 = zero;
+        for (; i < end; ++i) {
+            const __m256i u = _mm256_loadu_si256((const __m256i*)(w + size_t(i) * 64)), v = _mm256_loadu_si256((const __m256i*)(w + size_t(i) * 64 + 32));
+            int32_t q0, q1, q2, q3;
+            std::memcpy(&q0, x0 + size_t(i) * 4, 4), std::memcpy(&q1, x1 + size_t(i) * 4, 4), std::memcpy(&q2, x2 + size_t(i) * 4, 4), std::memcpy(&q3, x3 + size_t(i) * 4, 4);
+            const __m256i v0 = _mm256_set1_epi32(q0), v1 = _mm256_set1_epi32(q1), v2 = _mm256_set1_epi32(q2), v3 = _mm256_set1_epi32(q3);
+            a0 = _mm256_add_epi16(a0, _mm256_maddubs_epi16(v0, u)), b0 = _mm256_add_epi16(b0, _mm256_maddubs_epi16(v0, v));
+            a1 = _mm256_add_epi16(a1, _mm256_maddubs_epi16(v1, u)), b1 = _mm256_add_epi16(b1, _mm256_maddubs_epi16(v1, v));
+            a2 = _mm256_add_epi16(a2, _mm256_maddubs_epi16(v2, u)), b2 = _mm256_add_epi16(b2, _mm256_maddubs_epi16(v2, v));
+            a3 = _mm256_add_epi16(a3, _mm256_maddubs_epi16(v3, u)), b3 = _mm256_add_epi16(b3, _mm256_maddubs_epi16(v3, v));
+        }
+        const __m256i a[4] = {a0, a1, a2, a3}, b[4] = {b0, b1, b2, b3};
+        for (int p = 0; p < 4; ++p) {
+            __m256i *l = (__m256i*)s[p], *h = (__m256i*)(s[p] + 8);
+            _mm256_store_si256(l, _mm256_add_epi32(_mm256_load_si256(l), _mm256_madd_epi16(a[p], one)));
+            _mm256_store_si256(h, _mm256_add_epi32(_mm256_load_si256(h), _mm256_madd_epi16(b[p], one)));
+        }
+    }
+    std::memcpy(out, s, sizeof(s));
+}
+
 template <bool Bin, int P>
 AVX2 void byte_tile(const int8_t* w, int g, const uint8_t* x, size_t stride, int32_t* out) {
     const __m256i one = _mm256_set1_epi16(1);
@@ -246,7 +274,7 @@ AVX2 void bytes_avx2(const BytePanels& b, const uint8_t* x, size_t stride, int p
             int32_t t[4 * 16];
             const int rem = positions - p;
             int c;
-            if (rem >= 4) { c = 4; byte_tile<Bin, 4>(w, g, x + p * stride, stride, t); }
+            if (rem >= 4) { c = 4; if constexpr (Bin) w1a8_tile4(w, g, x + p * stride, stride, t); else byte_tile<Bin, 4>(w, g, x + p * stride, stride, t); }
             else if (rem == 3) { c = 3; byte_tile<Bin, 3>(w, g, x + p * stride, stride, t); }
             else if (rem == 2) { c = 2; byte_tile<Bin, 2>(w, g, x + p * stride, stride, t); }
             else { c = 1; byte_tile<Bin, 1>(w, g, x + p * stride, stride, t); }
