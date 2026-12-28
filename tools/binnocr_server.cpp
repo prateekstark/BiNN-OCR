@@ -3120,8 +3120,10 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                             std::string page_path;
                             std::string pref = (tdir / ("m_" + std::to_string(bp.page_idx))).string();
                             GrayImage pimg;
-                            if (render_pdf_page(upload_path.string(), bp.page_idx + 1, page_dpi(upload_path.string(), bp.page_idx + 1, 200), pref, page_path, profiled.count(bp.page_idx) > 0) &&
-                                load_gray_image(page_path, pimg, nullptr)) {
+                            const int math_dpi = page_dpi(upload_path.string(), bp.page_idx + 1, 200);
+                            const bool same = kept_page == bp.page_idx && math_dpi == size_dpi(bp.width, bp.height, 200);  // still there from an earlier step
+                            if (same) pimg = kept;
+                            if (same || (render_pdf_page(upload_path.string(), bp.page_idx + 1, math_dpi, pref, page_path, profiled.count(bp.page_idx) > 0) && load_gray_image(page_path, pimg, nullptr))) {
                                 const float sx = static_cast<float>(pimg.w) / std::max(1.f, bp.width);
                                 const float sy = static_cast<float>(pimg.h) / std::max(1.f, bp.height);
                                 auto is_clean_math = [](const MathResult& mr, float min_conf) {
