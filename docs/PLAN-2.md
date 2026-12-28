@@ -747,3 +747,17 @@ Counted again with 0.3.0: 129 of 893 tuning pages score below 0.1. The table sco
 
 **Would a network that finds the tables help?** Tested with perfect regions: on 601 of the 893 tuning pages the true region follows from the words of the expected table, and the parser was given exactly these (no heading or joining rules). The table score goes from 68.64 to 71.34 (179 pages better, 80 worse), pages below 0.1 on the 601 pages from 47 to 38.
 So a perfect finder is worth 2.7 points of the table score on two thirds of the pages, less than half a point of ParseBench-2 overall, and a real one less. Most pages near zero stay there. Not worth 0.3 to 0.5 MB and the time per page now.
+
+## 33. BiTorch's C library against our kernels (28 December)
+
+`libbitorch_c` 1.2.0 (BiTorch commit fab18d9) reads our weight layout as it is. Its GOPS count multiplications and additions, twice our GMAC. All its matrix kernels give the same integers as ours.
+
+| GMAC/s, one thread, seven of our layer shapes | ours | BiTorch |
+|---|---:|---:|
+| W1A8, byte weights (used on pages) | 45 to 112 | 57 to 124 (4 to 27 % faster) |
+| W1A8, table lookup (used for single positions) | 56 to 109 | 14 to 92 |
+| W1A1 (not used by the shipped models) | 135 to 228 | 144 to 190 |
+
+On 30 scanned pages in the parser: 37.7 s with ours, 37.6 s with BiTorch's matrix kernels, output identical. With its steps around them as well (range, 8-bit values, patches) 37.6 s, but 17 of 30 pages change, because some values are rounded differently; its patch step takes 1.5 times as long.
+
+The W1A8 kernel is about 38 % of the processor time of a page. With eight threads each one reaches only 29 GMAC/s on pages instead of about 105 alone. A faster kernel hardly shows; fewer readings (checks for mirrored pages and handwriting) and better use of the four cores would. The laptop was not quiet during the test.
