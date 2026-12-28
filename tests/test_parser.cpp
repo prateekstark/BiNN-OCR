@@ -8,6 +8,7 @@
 #include "emit/ir.h"
 #include "structure/reading_order.h"
 #include "structure/table_detect.h"
+#include "structure/table_net.h"
 
 using namespace binnocr;
 
@@ -64,6 +65,9 @@ int main() {
         assert(md.find("## Title") != std::string::npos);
         const std::string js = emit_json(doc);
         assert(js.find("\"num_pages\": 1") != std::string::npos);
+        assert(js.find("\"conf\":0.994") != std::string::npos);  // measured share of right characters at 0.99
+        dlines[0].confidence = 1.f;  // text of the file itself stays certain
+        assert(emit_json(assemble_document(dlines, links, 1)).find("\"conf\":1,") != std::string::npos);
     }
 
     // 3. Financial table structure detection + Markdown & LaTeX tabular emission
@@ -111,6 +115,48 @@ int main() {
         const std::string js = emit_json(doc);
         assert(js.find("\"page_sizes\": [[612,792]]") != std::string::npos);
         assert(js.find("\"box\": [50,100,100,110]") != std::string::npos);
+    }
+
+    // A page of handwriting: what is read surely stays, the rest becomes one note; a page that is read well stays as it is.
+    for (float sure : {0.55f, 0.97f}) {
+        Document d;
+        d.num_pages = 1;
+        for (int i = 0; i < 24; ++i) {
+            DocBlock b;
+            b.page_idx = 0;
+            DocLine l;
+            l.page_idx = 0, l.text = i ? "tee hat on" : "PUBLIC SCHOOLS", l.confidence = i ? sure : 0.99f, l.y0 = 20.f * i, l.y1 = l.y0 + 10, l.x1 = 100;
+            b.lines.push_back(l);
+            d.blocks.push_back(b);
+        }
+        hide_illegible(d);
+        const std::string md = emit_markdown(d);
+        assert(md.find("PUBLIC SCHOOLS") != std::string::npos);
+        assert((md.find("tee hat") == std::string::npos) == (sure < 0.9f) && (md.find("[illegible]") != std::string::npos) == (sure < 0.9f));
+        assert(d.blocks.size() == (sure < 0.9f ? 2u : 24u));
+    }
+
+    // Table model: a damaged file is refused; with the shipped file a plain table keeps its rows and columns.
+    {
+        TableNet none;
+        assert(!none.load("/dev/null") && !none.ok());
+        std::vector<TWord> words;
+        const char* text[5][4] = {{"Item", "2023", "2024", "Total"}, {"Revenue", "1,250", "1,310", "2,560"}, {"Costs", "830", "865", "1,695"}, {"Taxes", "120", "131", "251"}, {"Profit", "300", "314", "614"}};
+        for (int r = 0; r < 5; ++r) for (int c = 0; c < 4; ++c) words.push_back({50.f + 90 * c, 100.f + 16 * r, 50.f + 90 * c + 40, 110.f + 16 * r, text[r][c]});
+        BuiltTable t;
+        t.x0 = 48, t.y0 = 98, t.x1 = 362, t.y1 = 176;
+        const BuiltTable before = t;
+        assert(!none.rebuild(t, words, {}) && t.block.table_rows.empty());
+        TableNet net;
+        for (const char* path : {"models/table_1bit.bin", "../models/table_1bit.bin"}) if (net.load(path)) break;
+        if (net.ok()) {
+            assert(net.rebuild(t, words, {}));
+            assert(t.block.table_rows.size() == 5 && t.cuts.size() == 3);
+            for (size_t r = 0; r < 5; ++r) for (size_t c = 0; c < 4; ++c) assert(t.block.table_rows[r][c] == text[r][c]);
+            assert(t.block.grid > 0.5f && t.block.grid <= 1.f && before.block.grid < 0);
+            BuiltTable small = before;
+            assert(!net.rebuild(small, {words[0], words[1]}, {}));  // too few words
+        }
     }
 
     std::cout << "test_parser: all assertions passed\n";

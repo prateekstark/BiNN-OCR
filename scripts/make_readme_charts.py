@@ -16,7 +16,7 @@ plt.rcParams["axes.linewidth"] = 0.9
 CATS = ["headers_footers", "long_tiny_text", "multi_column", "tables", "arxiv_math", "old_scans", "old_scans_math", "baseline"]
 OLM = json.load(open("eval/olmocr_official_full.json"))
 MOZHI = json.load(open("eval/release.json"))["mozhi"]
-SIZE = {k: os.path.getsize(f"models/{k}.binn") for k in ("best", "math_1bit", "pagenet_multi_1bit")}
+SIZE = {k.split(".")[0]: os.path.getsize(f"models/{k}") for k in ("best.binn", "math_1bit.binn", "pagenet_multi_1bit.binn", "table_1bit.bin", "indic_letters.bin")}
 MB = f"{sum(SIZE.values()) / 1e6:.2f} MB"
 OURS, OCRIA = OLM["overall"]["binn"], OLM["overall"]["ocria"]
 
@@ -158,7 +158,7 @@ def make_benchmarks():
 
 
 # ---------------------------------------------------------------------------
-# 3. Clean System Architecture Diagram (three 1-bit models)
+# 3. Clean System Architecture Diagram (four 1-bit models)
 # ---------------------------------------------------------------------------
 def make_architecture():
     fig, ax = plt.subplots(figsize=(13.0, 5.8), dpi=180)
@@ -188,7 +188,7 @@ def make_architecture():
     box(23, 8, 22, 17, "PageNet-Multi v4 (186 KB)", "1-Bit Shared-Backbone U-Net\n8 Dense Layout Heads\nFine-Tuned on Real DocLayNet\nTables | H/F | Headings | Math\nCore | Lines | Table Grid", fc="#1e1b4b", ec="#a78bfa")
     box(52, 25, 22, 15, f"Rec-RetNet ({SIZE['best'] / 1000:,.0f} KB)", "1-Bit W1A8 CNN + RetNet CTC\n13 Scripts + Real Cursive\nK=8 Prefix Beam + Trie/3-Gram LM\nLexicon Scan Correction", fc="#064e3b", ec="#34d399")
     box(52, 6, 22, 15, "BiMathNet v7 (2.17 MB)", "1-Bit 2D CNN + 6L Transformer\nD=384, V=512, W_max=576\nUniMER + Vintage Real Data\nMulti-Domain GRPO + SFT Anchor", fc="#3b0764", ec="#e879f9")
-    box(80, 13, 18, 25, "Structure & Emitters", "Multi-Col Gutter Order\nTable Grid & Header Merge\nSoft De-Hyphenation\n\nMarkdown (KaTeX)\nLaTeX (.tex) | JSON", fc="#1e293b", ec="#38bdf8")
+    box(80, 13, 18, 25, "Structure & Emitters", "Multi-Col Gutter Order\n1-Bit TableNet (468 KB)\nCharts by Geometry\nSoft De-Hyphenation\n\nMarkdown (KaTeX)\nLaTeX (.tex) | JSON", fc="#1e293b", ec="#38bdf8")
 
     arrow(17.5, 29, 22.5, 37.5, "#60a5fa")
     arrow(17.5, 23, 22.5, 16.5, "#a78bfa")

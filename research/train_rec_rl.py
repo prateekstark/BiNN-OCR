@@ -34,6 +34,7 @@ def main():
     ap.add_argument("--temp", type=float, default=0.8)
     ap.add_argument("--slack", type=float, default=0.002)
     ap.add_argument("--seed", type=int, default=123)
+    ap.add_argument("--guard", default="", help="see train_rec.py")
     a = ap.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     os.makedirs(a.out, exist_ok=True)
@@ -46,13 +47,14 @@ def main():
     for p in ref.parameters(): p.requires_grad_(False)
     mix, idx = Mix(a.sources), {c: i + 1 for i, c in enumerate(chars)}
     ev = Evaluator(chars, langs, dev, 1300)
+    if a.guard: ev.set_guard(a.guard)
     opts, _ = make(net, "adam", a.lr, a.lr_latent)
     base = [[g["lr"] for g in o.param_groups] for o in opts]
     t0 = time.time()
 
     def report(st, extra):
         score, sets, by_lang = ev.run(net)
-        rec = dict(step=st, score=round(score, 5), **{n: round(v, 5) for n, v in sets.items()}, **extra, minutes=round((time.time() - t0) / 60, 1))
+        rec = dict(step=st, score=round(score, 5), **{n: round(v, 5) for n, v in sets.items()}, forgotten=ev.forgotten, **extra, minutes=round((time.time() - t0) / 60, 1))
         with open(f"{a.out}/val.jsonl", "a") as f: f.write(json.dumps(dict(rec, by_lang=by_lang)) + "\n")
         return score, sets, rec
 
@@ -72,7 +74,8 @@ def main():
         x, w = collate(lines)
         x, w = to_ink(x, dev), torch.as_tensor(w, device=dev)
         r = rng.random()
-        if "cursive" in name: x = augment.mild(x)
+        if "cursive" in name or "screen" in name: x = augment.mild(x)
+        elif r < 0.08: x = augment.screen(x, w, 0.38 if any(q in name for q in ("mozhi", "13", "indic")) else 0.25)
         elif r < 0.18: x = augment.mild(tiny(x, float(rng.uniform(0.32, 0.7)))).clamp(0, 1)
         else: x = augment.strong(x, w) if r < 0.43 else augment.mild(x)
         out = net(x, w)[0].float()

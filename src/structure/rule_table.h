@@ -16,6 +16,7 @@ struct BuiltTable {
     std::vector<float> cuts;  // column borders, left to right
     bool drawn = false;       // framed by at least three wide rules
     DocBlock block;  // role "table"; table_rows (plain grid) and table_cells (with spans)
+    std::vector<float> row_y;  // middle of the first text line of every row
 };
 
 // A sentence cut into one word per cell: real cells do not consist of "of" or "the" alone.
@@ -42,6 +43,16 @@ std::vector<BuiltTable> build_aligned_tables(const std::vector<TWord>& words, co
 // Enough signs of a table (numbers, full rows, lines) and few of a card or running text: 1 or more. For tables without a frame.
 bool ruled_grid(const BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules);  // columns ruled from top to bottom
 int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const std::vector<TRule>& rules, bool ruled);
+
+// Takes tables apart that were read as one: the same heading comes again beside or below the first one, over its own label column.
+// A table stays whole unless every part is a table of its own.
+void part_tables(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules);
+
+// One table that was cut from top to bottom: the rows of both parts line up and the right part has no names of its own.
+void join_beside(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules);
+
+// Takes in the headings that stand above a table: names of the columns, also over several lines, and names of groups of columns.
+void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules);
 
 // Builds one table from the words inside a known region. Returns false when no grid of >= 2x2 emerges.
 bool build_table_region(const std::vector<TWord>& words, const std::vector<TRule>& rules,

@@ -30,9 +30,13 @@ models/*
 !models/math_1bit_v3_grpo.binn
 !models/math_1bit_v4.binn
 !models/rec_retnet_13lang_d384_v16.binn
+!models/rec_retnet_13lang_d384_v18.binn
+!models/rec_retnet_13lang_d384_v19.binn
 !models/math_1bit_v7.binn
 !models/pagenet_multi_v4_4k_1bit.binn
 !models/en_lexicon.txt
+!models/indic_letters.bin
+!models/table_1bit.bin
 
 # Temp & eval artifacts
 __pycache__/

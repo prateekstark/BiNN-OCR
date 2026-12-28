@@ -22,18 +22,21 @@ struct PdfRule { float x0, y0, x1, y1; };
 struct PdfImage : PdfRule { bool photo = false; };
 struct PdfFill { float x0, y0, x1, y1; uint32_t rgb; bool box; };  // filled shape; box: an upright rectangle
 struct PdfLine { uint32_t rgb; float width; std::vector<std::pair<float, float>> p; };       // stroked line
+struct PdfArea { uint32_t rgb; bool curve; std::vector<std::pair<float, float>> p; };        // outline of a filled shape that is no box
 
 struct GlyphPage {
     int page_idx = 0;
     float width = 0, height = 0;
     std::vector<PdfGlyph> glyphs;  // horizontal, visible glyphs only
     std::vector<PdfGlyph> rotated;  // text that does not run left to right (margin stamps, sideways tables)
+    bool profiled = false;          // holds a large picture with a colour profile
     size_t hidden = 0;              // invisible glyphs: the OCR layer of a scanned page
     std::vector<PdfRule> rules;
     std::vector<PdfImage> images;
     std::vector<PdfRule> shapes, boxes;  // drawn shapes with curves or slanted lines; filled boxes
     std::vector<PdfFill> fills;  // every filled shape with its colour, in drawing order
     std::vector<PdfLine> lines;
+    std::vector<PdfArea> areas;
     std::vector<std::string> fonts;
     struct Seat { float x0, x1, base, size; bool space; };
     std::vector<Seat> seats;        // every upright letter in writing order, hidden ones too; space: a typed space follows
@@ -77,8 +80,13 @@ MarginNotice margin_notice(const GlyphPage& page);
 // Puts letters that the file calls spaces, and whose names could be found, back into their words.
 void restore_lost_letters(std::string& bbox_xml, const std::vector<GlyphPage>& pages);
 
+// Words that a file draws twice, a little apart, as a shadow or to look bold: the second one goes.
+void drop_double_words(std::string& xml);
+
 // Joins word pieces that pdftotext took apart although the page has typed spaces and none stands between the two.
 void join_split_words(std::string& bbox_xml, const std::vector<GlyphPage>& pages);
+// A word with a superscript right above a subscript becomes one formula, so that the text line stays whole.
+void set_stacked_scripts(std::string& bbox_xml);
 
 void correct_page_frames(std::string& bbox_xml, const std::vector<GlyphPage>& pages);
 

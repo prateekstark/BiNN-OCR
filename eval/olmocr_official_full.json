@@ -4,56 +4,56 @@
  "cats": {
   "arxiv_math": {
    "tests": 2927,
-   "binn": 76.76802186539119,
-   "binn_before": 76.73385719166382,
+   "binn": 76.90468056030065,
+   "binn_before": 76.76802186539119,
    "ocria": 53.6043730782371
   },
   "headers_footers": {
    "tests": 760,
-   "binn": 91.84210526315789,
-   "binn_before": 91.97368421052632,
+   "binn": 91.71052631578948,
+   "binn_before": 91.84210526315789,
    "ocria": 88.8157894736842
   },
   "long_tiny_text": {
    "tests": 442,
-   "binn": 78.95927601809954,
-   "binn_before": 65.61085972850678,
+   "binn": 80.09049773755656,
+   "binn_before": 78.95927601809954,
    "ocria": 65.38461538461539
   },
   "multi_column": {
    "tests": 884,
-   "binn": 71.49321266968326,
-   "binn_before": 68.21266968325791,
+   "binn": 71.60633484162896,
+   "binn_before": 71.49321266968326,
    "ocria": 69.79638009049773
   },
   "old_scans": {
    "tests": 526,
-   "binn": 22.24334600760456,
-   "binn_before": 14.258555133079849,
+   "binn": 24.524714828897338,
+   "binn_before": 22.24334600760456,
    "ocria": 24.334600760456272
   },
   "old_scans_math": {
    "tests": 458,
    "binn": 40.17467248908297,
-   "binn_before": 11.790393013100436,
+   "binn_before": 40.17467248908297,
    "ocria": 0.0
   },
   "tables": {
    "tests": 1022,
-   "binn": 73.67906066536203,
-   "binn_before": 62.720156555772995,
+   "binn": 77.49510763209393,
+   "binn_before": 73.67906066536203,
    "ocria": 70.84148727984345
   },
   "baseline": {
    "tests": 1394,
    "binn": 99.71305595408896,
-   "binn_before": 99.28263988522238,
+   "binn_before": 99.71305595408896,
    "ocria": 98.92395982783357
   }
  },
  "overall": {
-  "binn": 69.3590938665588,
-  "binn_before": 61.32285192514131,
+  "binn": 70.27744879492985,
+  "binn_before": 69.3590938665588,
   "ocria": 58.96265073689597
  },
  "tests": [
@@ -4014,7 +4014,7 @@
    "id": "2503.06589_pg21_math_003",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -6992,7 +6992,7 @@
    "pdf": "arxiv_math/2503.08395_pg5.pdf",
    "id": "2503.08395_pg5_math_010",
    "type": "math",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -9377,7 +9377,7 @@
    "pdf": "arxiv_math/2503.03873_pg5.pdf",
    "id": "2503.03873_pg5_math_001",
    "type": "math",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -13733,7 +13733,7 @@
    "pdf": "arxiv_math/2503.08630_pg15.pdf",
    "id": "2503.08630_pg15_math_011",
    "type": "math",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -26396,7 +26396,7 @@
    "pdf": "arxiv_math/2503.07542_pg14.pdf",
    "id": "2503.07542_pg14_math_012",
    "type": "math",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -27108,7 +27108,7 @@
    "id": "08404c3b520de340f0b0ed583d2083324c5cbfda_page_10_processed_pg1_header_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -27216,7 +27216,7 @@
    "id": "0bdb95a688274d4700bb459e1d9e98e795bbbd05_page_25_processed_pg1_header_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -27234,7 +27234,7 @@
    "id": "0bdb95a688274d4700bb459e1d9e98e795bbbd05_page_25_processed.pdf_manual_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -27324,7 +27324,7 @@
    "id": "0ed74b112dde3b3ce5e3a3d6c69a930afaad342c_page_1_processed_pg1_header_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -27666,7 +27666,7 @@
    "id": "148c79ae1507bf2a6ee7c11c91559ac6aa2f0556_page_9_processed_pg1_header_01",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -27945,7 +27945,7 @@
    "id": "6bb7fb765309966e758ee9ee06386a35eb77f891_page_1_header_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -27954,7 +27954,7 @@
    "id": "6bb7fb765309966e758ee9ee06386a35eb77f891_page_1_header_01",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -28025,7 +28025,7 @@
    "pdf": "headers_footers/3e59698077f4a2e70afc371359842898894baf06_page_11.pdf",
    "id": "3e59698077f4a2e70afc371359842898894baf06_page_11_header_01",
    "type": "absent",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -28521,7 +28521,7 @@
    "id": "1fbe22f08958fb7d1a071b42b940f7d273f8c165_page_6_header_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -28530,7 +28530,7 @@
    "id": "1fbe22f08958fb7d1a071b42b940f7d273f8c165_page_6_header_01",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -28629,7 +28629,7 @@
    "id": "2f6acb03d54deb12611032a78079d40857f90415_page_8_header_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -28674,7 +28674,7 @@
    "id": "3734d658b4732ac1f431dbb954537586c7da00b0_page_1_header_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -28728,7 +28728,7 @@
    "id": "a9d90977b3f7a6613b9b257e5fd78909ee57bab4_page_4.pdf_manual_01",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -29034,7 +29034,7 @@
    "id": "d8b9c4cd0ba9b036e09168c8dccccd1d43315ef4_page_1_header_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -29133,7 +29133,7 @@
    "id": "11253d83d886378909f8b24d24d8a90412099087_page_4_header_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -29142,7 +29142,7 @@
    "id": "11253d83d886378909f8b24d24d8a90412099087_page_4.pdf_manual_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -29178,7 +29178,7 @@
    "id": "275579590090bf114f27e3f7ce3939cece9a7b25_page_1_header_02",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -29196,7 +29196,7 @@
    "id": "eac8e314c175b009ea2074f1bbef6922ca9d736b_page_1_header_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -29592,7 +29592,7 @@
    "id": "e1877d4ffc65bd66a9e5b9a5d2608362ad458c86_page_7.pdf_manual_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -30636,7 +30636,7 @@
    "id": "b742cbc3a052ad06d7a8ae633d5cce5651f7eb76_page_42.pdf_manual_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -31113,7 +31113,7 @@
    "id": "bec1f712cbe509344bff707560d6eed8f05133b3_page_9_header_02",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -31212,7 +31212,7 @@
    "id": "a2704890a3a4ced534778be695db36d8c203331b_page_4.pdf_manual_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -31347,7 +31347,7 @@
    "id": "e7f89d27e9cc33c4e86d92c27cc578a95a323b24_page_1_header_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -31365,7 +31365,7 @@
    "id": "e7f89d27e9cc33c4e86d92c27cc578a95a323b24_page_1_header_02",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -31743,7 +31743,7 @@
    "id": "ba6aebad479086f039aa97daa8208472439af6ec_page_1_header_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -31842,7 +31842,7 @@
    "id": "8063d40c50199f37405b48fbc93af2386abe6d09_page_1_header_01",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -32148,7 +32148,7 @@
    "id": "957b896300cbee7e2535a6513f84f09c78a982fe_page_8_header_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -32580,7 +32580,7 @@
    "id": "afba776380fbae80e0399e5b7f5f2ac1523ee487_page_1_header_00",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -32652,7 +32652,7 @@
    "id": "8dcbce41908541abaf65e574b852b0e89445f75f_page_13.pdf_manual_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -32814,7 +32814,7 @@
    "id": "2cb8b9fbe5aaac3d7f95d110a3b08132ee09d103_page_2.pdf_manual_00",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -33273,7 +33273,7 @@
    "id": "14a_pg1_text_05",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -33318,7 +33318,7 @@
    "id": "15a_pg1_text_06",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -33552,7 +33552,7 @@
    "id": "17_pg17_pg1_text_00",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -33561,7 +33561,7 @@
    "id": "17_pg17_pg1_text_01",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -33578,8 +33578,8 @@
    "pdf": "long_tiny_text/17_pg17_pg1.pdf",
    "id": "17_pg17_pg1_text_03",
    "type": "present",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -33587,7 +33587,7 @@
    "pdf": "long_tiny_text/17_pg17_pg1.pdf",
    "id": "17_pg17_pg1_text_04",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -33606,7 +33606,7 @@
    "id": "17_pg17_pg1_text_06",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -33615,7 +33615,7 @@
    "id": "17_pg17_pg1_text_07",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -33623,7 +33623,7 @@
    "pdf": "long_tiny_text/17_pg17_pg1.pdf",
    "id": "17_pg17_pg1_text_09",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -33993,7 +33993,7 @@
    "id": "11_pg418_pg1_text_03",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -34136,7 +34136,7 @@
    "pdf": "long_tiny_text/14b_pg1.pdf",
    "id": "14b_pg1_text_02",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -34146,7 +34146,7 @@
    "id": "14b_pg1_text_03",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34209,7 +34209,7 @@
    "id": "15b_pg1_text_02",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34281,7 +34281,7 @@
    "id": "17_pg33_pg1_text_00",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34334,7 +34334,7 @@
    "pdf": "long_tiny_text/15c_pg1.pdf",
    "id": "15c_pg1_text_01",
    "type": "present",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -34344,7 +34344,7 @@
    "id": "15c_pg1_text_02",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -34362,7 +34362,7 @@
    "id": "14c_pg1_text_01",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34389,7 +34389,7 @@
    "id": "14c_pg1_text_04",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34605,7 +34605,7 @@
    "id": "17_pg4_pg1_text_00",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34613,7 +34613,7 @@
    "pdf": "long_tiny_text/17_pg4_pg1.pdf",
    "id": "17_pg4_pg1_text_06",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -34632,7 +34632,7 @@
    "id": "17_pg4_pg1_text_08",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34641,7 +34641,7 @@
    "id": "17_pg4_pg1_text_09",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34730,7 +34730,7 @@
    "pdf": "long_tiny_text/17_pg86_pg1.pdf",
    "id": "17_pg86_pg1_text_01",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -34740,7 +34740,7 @@
    "id": "17_pg86_pg1_text_02",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -34749,7 +34749,7 @@
    "id": "17_pg86_pg1_text_03",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34758,7 +34758,7 @@
    "id": "17_pg86_pg1_text_05",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34785,7 +34785,7 @@
    "id": "17_pg86_pg1_text_08",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34793,8 +34793,8 @@
    "pdf": "long_tiny_text/17_pg86_pg1.pdf",
    "id": "17_pg86_pg1_text_09",
    "type": "present",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -34839,7 +34839,7 @@
    "id": "20_pg18_pg1_text_00",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -34866,7 +34866,7 @@
    "id": "20_pg18_pg1_text_03",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -34875,7 +34875,7 @@
    "id": "20_pg18_pg1_text_04",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -34884,7 +34884,7 @@
    "id": "20_pg18_pg1_text_05",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -34902,7 +34902,7 @@
    "id": "20_pg18_pg1_text_07",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -34911,7 +34911,7 @@
    "id": "20_pg18_pg1_text_08",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -34920,7 +34920,7 @@
    "id": "20_pg18_pg1_text_09",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -35118,7 +35118,7 @@
    "id": "11_pg145_pg1_text_00",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35208,7 +35208,7 @@
    "id": "16a_pg1_text_05",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -35226,7 +35226,7 @@
    "id": "16a_pg1_text_08",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -35334,7 +35334,7 @@
    "id": "10c_pg1_text_28",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35658,7 +35658,7 @@
    "id": "15e_pg1_text_01",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35675,7 +35675,7 @@
    "pdf": "long_tiny_text/15e_pg1.pdf",
    "id": "15e_pg1_text_03",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -35712,7 +35712,7 @@
    "id": "17_pg2_pg1_text_00",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35729,7 +35729,7 @@
    "pdf": "long_tiny_text/17_pg2_pg1.pdf",
    "id": "17_pg2_pg1_text_02",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -35739,7 +35739,7 @@
    "id": "17_pg2_pg1_text_03",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -35748,7 +35748,7 @@
    "id": "17_pg2_pg1_text_04",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35757,7 +35757,7 @@
    "id": "17_pg2_pg1_text_06",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35766,7 +35766,7 @@
    "id": "17_pg2_pg1_text_07",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35775,7 +35775,7 @@
    "id": "17_pg2_pg1_text_09",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35793,7 +35793,7 @@
    "id": "17_pg2_pg1_text_12",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -35801,7 +35801,7 @@
    "pdf": "long_tiny_text/17_pg2_pg1.pdf",
    "id": "17_pg2_pg1_text_13",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -35810,7 +35810,7 @@
    "pdf": "long_tiny_text/17_pg2_pg1.pdf",
    "id": "17_pg2_pg1_text_16",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -35828,7 +35828,7 @@
    "pdf": "long_tiny_text/17_pg2_pg1.pdf",
    "id": "17_pg2_pg1_text_20",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -35846,7 +35846,7 @@
    "pdf": "long_tiny_text/17_pg2_pg1.pdf",
    "id": "17_pg2_pg1_text_24",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -35856,7 +35856,7 @@
    "id": "17_pg2_pg1_text_25",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35865,7 +35865,7 @@
    "id": "17_pg2_pg1_text_27",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35873,8 +35873,8 @@
    "pdf": "long_tiny_text/17_pg2_pg1.pdf",
    "id": "17_pg2_pg1_text_28",
    "type": "present",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35892,7 +35892,7 @@
    "id": "17_pg2_pg1_text_31",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35901,7 +35901,7 @@
    "id": "17_pg2_pg1_text_34",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35910,7 +35910,7 @@
    "id": "17_pg2_pg1_text_37",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -35918,7 +35918,7 @@
    "pdf": "long_tiny_text/17_pg2_pg1.pdf",
    "id": "17_pg2_pg1_text_41",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -35945,8 +35945,8 @@
    "pdf": "long_tiny_text/17_pg2_pg1.pdf",
    "id": "17_pg2_pg1_text_49",
    "type": "present",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35955,7 +35955,7 @@
    "id": "17_pg2_pg1_text_51",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -35964,7 +35964,7 @@
    "id": "17_pg2_pg1_text_56",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35973,7 +35973,7 @@
    "id": "17_pg2_pg1_text_61",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35982,7 +35982,7 @@
    "id": "17_pg2_pg1_text_65",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -35991,7 +35991,7 @@
    "id": "17_pg2_pg1_text_69",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36000,7 +36000,7 @@
    "id": "17_pg2_pg1_text_74",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36009,7 +36009,7 @@
    "id": "17_pg2_pg1_text_80",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36027,7 +36027,7 @@
    "id": "17_pg2_pg1_text_86",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36036,7 +36036,7 @@
    "id": "17_pg2_pg1_text_88",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36045,7 +36045,7 @@
    "id": "17_pg2_pg1_text_95",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36054,7 +36054,7 @@
    "id": "17_pg2_pg1_text_97",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36099,7 +36099,7 @@
    "id": "10a_pg1_text_06",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36117,7 +36117,7 @@
    "id": "10a_pg1_text_08",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36134,8 +36134,8 @@
    "pdf": "long_tiny_text/10a_pg1.pdf",
    "id": "10a_pg1_text_10",
    "type": "present",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36225,7 +36225,7 @@
    "id": "16c_pg1_text_03",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -36252,7 +36252,7 @@
    "id": "16c_pg1_text_06",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -36261,7 +36261,7 @@
    "id": "16c_pg1_text_07",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -36450,7 +36450,7 @@
    "id": "16b_pg1_text_03",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -36468,7 +36468,7 @@
    "id": "16b_pg1_text_07",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -36486,7 +36486,7 @@
    "id": "11_pg421_pg1_text_02",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36900,7 +36900,7 @@
    "id": "15d_pg1_text_03",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -36936,7 +36936,7 @@
    "id": "15d_pg1_text_08",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -36981,7 +36981,7 @@
    "id": "14d_pg1_text_00",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -37089,7 +37089,7 @@
    "id": "20_pg35_pg1_text_18",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -37107,7 +37107,7 @@
    "id": "17_pg24_pg1_text_01",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -37116,7 +37116,7 @@
    "id": "17_pg24_pg1_text_02",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -37142,8 +37142,8 @@
    "pdf": "long_tiny_text/17_pg24_pg1.pdf",
    "id": "17_pg24_pg1_text_05",
    "type": "present",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -37188,7 +37188,7 @@
    "id": "17_pg34_pg1_text_04",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -37197,7 +37197,7 @@
    "id": "17_pg34_pg1_text_05",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -37206,7 +37206,7 @@
    "id": "17_pg34_pg1_text_06",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -37215,7 +37215,7 @@
    "id": "17_pg34_pg1_text_07",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -37629,7 +37629,7 @@
    "id": "02e31046996b59b4997b8413f09ae163ade5_page_10.pdf_order_66bcbd30",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -37863,7 +37863,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_24.pdf_order_b4fee1d6",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -37953,7 +37953,7 @@
    "id": "0353b31c0381513a685be1878f8fad7d01d6_page_5.pdf_order_8d87fb0f",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -38430,7 +38430,7 @@
    "id": "02a3e23da54b82c414d272051b0b5d8f44d8_page_14.pdf_order_03c40fcc",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -38520,7 +38520,7 @@
    "id": "0b045ab838c05c4ff1ac844caf826f8f368d_page_30.pdf_order_7bd35fb4",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -38538,7 +38538,7 @@
    "id": "02943986dff2d4a84b7c2dd81abfc51fceea_page_9.pdf_order_babd8e0e",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -38682,7 +38682,7 @@
    "id": "075cc4e94eb8bdd518b96fc27aaef00a64c8_page_13.pdf_order_ff52ecc6",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -38754,7 +38754,7 @@
    "id": "01566a951fd40f8c1a4b8190cc3d0f93c393_page_9.pdf_order_8f0eefac",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -38799,7 +38799,7 @@
    "id": "00922ce2b476b7fd200a009b191af89c84f6_page_2.pdf_order_79f9ff9c",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -38915,8 +38915,8 @@
    "pdf": "multi_column/02a3e23da54b82c414d272051b0b5d8f44d8_page_16_pg1.pdf",
    "id": "02a3e23da54b82c414d272051b0b5d8f44d8_page_16.pdf_order_37383ee7",
    "type": "order",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -38979,7 +38979,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_18.pdf_order_d7f95432",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -38997,7 +38997,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_18.pdf_order_786b710e",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -39006,7 +39006,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_18.pdf_order_aa87d3fd",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -39393,7 +39393,7 @@
    "id": "065d792cf3923fc76a17183cfd13480cd51d_page_9.pdf_order_58a9324c",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -39528,7 +39528,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_36.pdf_order_e7feebdb",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -39537,7 +39537,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_36.pdf_order_b082d175",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -39717,7 +39717,7 @@
    "id": "0208fbb5d6b646f972f4702428ad2cede5c5_page_3.pdf_order_4d1e7f31",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -39726,7 +39726,7 @@
    "id": "0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_6.pdf_order_e92c6c90",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -39743,7 +39743,7 @@
    "pdf": "multi_column/0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_6_pg1.pdf",
    "id": "0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_6.pdf_order_6fa1c2fa",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -39752,7 +39752,7 @@
    "pdf": "multi_column/0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_6_pg1.pdf",
    "id": "0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_6.pdf_order_11c6440f",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -39771,7 +39771,7 @@
    "id": "0b045ab838c05c4ff1ac844caf826f8f368d_page_26.pdf_order_655928d1",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -40005,7 +40005,7 @@
    "id": "00945e98ea0970dcffb8f548336df3a0137f_page_4.pdf_order_0a8f368a",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -40085,7 +40085,7 @@
    "pdf": "multi_column/0097571b436308f563a5808d45d0232255a2_page_6_pg1.pdf",
    "id": "0097571b436308f563a5808d45d0232255a2_page_6.pdf_order_932efacf",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -40095,7 +40095,7 @@
    "id": "0097571b436308f563a5808d45d0232255a2_page_6.pdf_order_631b0223",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -40356,7 +40356,7 @@
    "id": "0005784d0d255f6652180433936fa2998188_page_1.pdf_order_9145bc9b",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -40428,7 +40428,7 @@
    "id": "0621a0090414e4681e90a4e1ea543acca910_page_31.pdf_order_306f9cd8",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -40437,7 +40437,7 @@
    "id": "0621a0090414e4681e90a4e1ea543acca910_page_31.pdf_order_b8032b40",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -40446,7 +40446,7 @@
    "id": "0621a0090414e4681e90a4e1ea543acca910_page_31.pdf_order_fc71f647",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -40464,7 +40464,7 @@
    "id": "0621a0090414e4681e90a4e1ea543acca910_page_31.pdf_order_ed9c82c9",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -40581,7 +40581,7 @@
    "id": "0e55e3b633484f27fbc4c179795f23d49ce6_page_4.pdf_order_2e559680",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -40644,7 +40644,7 @@
    "id": "00f6c2eea6b51fb1bf637b5f8a850588d7e2_page_11.pdf_order_66827287",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -40698,7 +40698,7 @@
    "id": "05eac72b90295dbb76786d1fe5e2fe0db27d_page_6.pdf_order_90dffffe",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -40716,7 +40716,7 @@
    "id": "05eac72b90295dbb76786d1fe5e2fe0db27d_page_6.pdf_order_eb5d9142",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -40724,7 +40724,7 @@
    "pdf": "multi_column/05eac72b90295dbb76786d1fe5e2fe0db27d_page_6_pg1.pdf",
    "id": "05eac72b90295dbb76786d1fe5e2fe0db27d_page_6.pdf_order_63f0ab7f",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -40788,7 +40788,7 @@
    "id": "068682d533c39f817bd7855be4760d9a56ef_page_3.pdf_order_6731024a",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -40842,7 +40842,7 @@
    "id": "04e88521bffcae275b79ed2c89e24c1f8855_page_2.pdf_order_c124181e",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -40959,7 +40959,7 @@
    "id": "0b045ab838c05c4ff1ac844caf826f8f368d_page_32.pdf_order_9128d920",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -40968,7 +40968,7 @@
    "id": "0b045ab838c05c4ff1ac844caf826f8f368d_page_32.pdf_order_691ef75d",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -41031,7 +41031,7 @@
    "id": "0b045ab838c05c4ff1ac844caf826f8f368d_page_20.pdf_order_f10d49a8",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -41040,7 +41040,7 @@
    "id": "0b045ab838c05c4ff1ac844caf826f8f368d_page_20.pdf_order_e0b6079b",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -41058,7 +41058,7 @@
    "id": "0b045ab838c05c4ff1ac844caf826f8f368d_page_20.pdf_order_f6649c21",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -41067,7 +41067,7 @@
    "id": "0621a0090414e4681e90a4e1ea543acca910_page_33.pdf_order_7a3cc0f6",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -41076,7 +41076,7 @@
    "id": "0621a0090414e4681e90a4e1ea543acca910_page_33.pdf_order_2dbb65af",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -41346,7 +41346,7 @@
    "id": "0621a0090414e4681e90a4e1ea543acca910_page_34.pdf_order_5a7fd72c",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -41364,7 +41364,7 @@
    "id": "0621a0090414e4681e90a4e1ea543acca910_page_34.pdf_order_c3d4c2ae",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -41391,7 +41391,7 @@
    "id": "03b953c18a4f7d2bbe390940dec839395cdd_page_18.pdf_order_355962ba",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -41499,7 +41499,7 @@
    "id": "02943986dff2d4a84b7c2dd81abfc51fceea_page_3.pdf_order_1e17cbef",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -41508,7 +41508,7 @@
    "id": "02943986dff2d4a84b7c2dd81abfc51fceea_page_3.pdf_order_11880c21",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -41805,7 +41805,7 @@
    "id": "02943986dff2d4a84b7c2dd81abfc51fceea_page_5.pdf_order_13f6999c",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -41832,7 +41832,7 @@
    "id": "01ed6dcc6a3d0237daa88b293d0c0667df1a_page_66.pdf_order_0926f9de",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -42120,7 +42120,7 @@
    "id": "0145cc39b04386db908f8d5f080137c91a6e_page_2.pdf_order_4fe75c37",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -42372,7 +42372,7 @@
    "id": "0e1cdcf74d42cf251ad3e6127439c537599c_page_5.pdf_order_e680495b",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -42381,7 +42381,7 @@
    "id": "029803ab2f7f83ba727beb70e137fbaad682_page_2.pdf_order_d50c7ce6",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -42687,7 +42687,7 @@
    "id": "0b045ab838c05c4ff1ac844caf826f8f368d_page_12.pdf_order_3f09111e",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -42705,7 +42705,7 @@
    "id": "0b045ab838c05c4ff1ac844caf826f8f368d_page_12.pdf_order_eb8a8c81",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -42768,7 +42768,7 @@
    "id": "03ccfe8bb1096e76dd5c186c3ae24d5fe8ec.pdf_order_12cdeef2",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -42974,7 +42974,7 @@
    "pdf": "multi_column/0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_4_pg1.pdf",
    "id": "0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_4.pdf_order_1e466d9d",
    "type": "order",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -42983,7 +42983,7 @@
    "pdf": "multi_column/0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_4_pg1.pdf",
    "id": "0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_4.pdf_order_e45f882f",
    "type": "order",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -43074,7 +43074,7 @@
    "id": "0097571b436308f563a5808d45d0232255a2_page_7.pdf_order_8c7cf030",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -43137,7 +43137,7 @@
    "id": "027c390510b2fd3364f5a382f2bc304af018_page_8.pdf_order_8bc31f30",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -43416,7 +43416,7 @@
    "id": "081875a1035e34dee439b9a2a3a55e319405_page_4.pdf_order_9a4161ca",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -43434,7 +43434,7 @@
    "id": "081875a1035e34dee439b9a2a3a55e319405_page_4.pdf_order_838138b0",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -43443,7 +43443,7 @@
    "id": "02a3e23da54b82c414d272051b0b5d8f44d8_page_12.pdf_order_29e9ce7e",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -43461,7 +43461,7 @@
    "id": "02a3e23da54b82c414d272051b0b5d8f44d8_page_12.pdf_order_b9f4fa82",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -43506,7 +43506,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_3.pdf_order_124b73da",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -43604,7 +43604,7 @@
    "pdf": "multi_column/0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_8_pg1.pdf",
    "id": "0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_8.pdf_order_91d698e9",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -43614,7 +43614,7 @@
    "id": "0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_8.pdf_order_1d5641db",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -43623,7 +43623,7 @@
    "id": "0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_8.pdf_order_cecf04da",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -43632,7 +43632,7 @@
    "id": "0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_8.pdf_order_cc316125",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -43812,7 +43812,7 @@
    "id": "065d792cf3923fc76a17183cfd13480cd51d_page_8.pdf_order_82b0b1ce",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -43866,7 +43866,7 @@
    "id": "07619750fcfe3caff8ec82642ac2449b490a_page_1.pdf_order_7742d177",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -43965,7 +43965,7 @@
    "id": "0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_2.pdf_order_bcd3c574",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -44190,7 +44190,7 @@
    "id": "0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_1.pdf_order_431ec7cd",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -44207,7 +44207,7 @@
    "pdf": "multi_column/0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_1_pg1.pdf",
    "id": "0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_1.pdf_order_9402e0db",
    "type": "order",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -44370,7 +44370,7 @@
    "id": "055c2edec4677b71f7bb6a759ebacc701bb1_page_4.pdf_order_a4d7563f",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -44450,7 +44450,7 @@
    "pdf": "multi_column/0514f6672af23035c53e13fa9f5d7e17e4a4_page_4_pg1.pdf",
    "id": "0514f6672af23035c53e13fa9f5d7e17e4a4_page_4.pdf_order_60a9f1e5",
    "type": "order",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -44559,7 +44559,7 @@
    "id": "03b953c18a4f7d2bbe390940dec839395cdd_page_20.pdf_order_d8ac2257",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -44766,7 +44766,7 @@
    "id": "02943986dff2d4a84b7c2dd81abfc51fceea_page_16.pdf_order_7e720033",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -44838,7 +44838,7 @@
    "id": "04e88521bffcae275b79ed2c89e24c1f8855_page_1.pdf_order_aff1b520",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -44874,7 +44874,7 @@
    "id": "00945e98ea0970dcffb8f548336df3a0137f_page_3.pdf_order_38b685ab",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -44892,7 +44892,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_26.pdf_order_b0951aab",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -44910,7 +44910,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_26.pdf_order_3a77d6aa",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -44919,7 +44919,7 @@
    "id": "09f801e3a2ec90ef456d34ad571a46f36fce_page_26.pdf_order_a6122228",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -44955,7 +44955,7 @@
    "id": "0d7f2cbc54e1b8e58b42a867c3f7620bcd29_page_9.pdf_order_39b9b7df",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -45018,7 +45018,7 @@
    "id": "06c4bdabd51644320829c59e425e2350493b_page_7.pdf_order_2e00848b",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -45027,7 +45027,7 @@
    "id": "06c4bdabd51644320829c59e425e2350493b_page_7.pdf_order_c44bb31c",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -45098,7 +45098,7 @@
    "pdf": "multi_column/0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_7_pg1.pdf",
    "id": "0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_7.pdf_order_4f858858",
    "type": "order",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -45242,7 +45242,7 @@
    "pdf": "old_scans/2.pdf",
    "id": "2_156316",
    "type": "absent",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -45252,7 +45252,7 @@
    "id": "2_782246",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45270,7 +45270,7 @@
    "id": "2_719570",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45422,7 +45422,7 @@
    "pdf": "old_scans/6.pdf",
    "id": "6_760800",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -45432,7 +45432,7 @@
    "id": "6_691453",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45585,7 +45585,7 @@
    "id": "10_301369",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -45593,7 +45593,7 @@
    "pdf": "old_scans/10.pdf",
    "id": "10_173032",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -45603,7 +45603,7 @@
    "id": "10_235772",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45621,7 +45621,7 @@
    "id": "11_362944",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45630,7 +45630,7 @@
    "id": "11_117175",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45648,7 +45648,7 @@
    "id": "11_408382",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -45657,7 +45657,7 @@
    "id": "11_111414",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45666,7 +45666,7 @@
    "id": "11_386417",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45801,7 +45801,7 @@
    "id": "15_317419",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45809,7 +45809,7 @@
    "pdf": "old_scans/15.pdf",
    "id": "15_879693",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -45846,7 +45846,7 @@
    "id": "15_913565",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45855,7 +45855,7 @@
    "id": "15_389201",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45873,7 +45873,7 @@
    "id": "16_211629",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45882,7 +45882,7 @@
    "id": "16_748797",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45927,7 +45927,7 @@
    "id": "16_820620",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45972,7 +45972,7 @@
    "id": "17_918573",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -45989,7 +45989,7 @@
    "pdf": "old_scans/17.pdf",
    "id": "17_408591",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -45998,7 +45998,7 @@
    "pdf": "old_scans/17.pdf",
    "id": "17_301476",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -46152,7 +46152,7 @@
    "id": "23_675822",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -46197,7 +46197,7 @@
    "id": "24_181339",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -46206,7 +46206,7 @@
    "id": "24_494714",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -46224,7 +46224,7 @@
    "id": "24_293060",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -46242,7 +46242,7 @@
    "id": "24_681088",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -46251,7 +46251,7 @@
    "id": "25_731590",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -46269,7 +46269,7 @@
    "id": "25_240283",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -46350,7 +46350,7 @@
    "id": "28_43659",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -46377,7 +46377,7 @@
    "id": "28_430651",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -46386,7 +46386,7 @@
    "id": "28_290746",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -46395,7 +46395,7 @@
    "id": "28_79403",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -46565,7 +46565,7 @@
    "pdf": "old_scans/31.pdf",
    "id": "31_268607",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -46575,7 +46575,7 @@
    "id": "31_791177",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -46583,7 +46583,7 @@
    "pdf": "old_scans/31.pdf",
    "id": "31_598637",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -46593,7 +46593,7 @@
    "id": "31_575158",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -47682,7 +47682,7 @@
    "id": "58_775388",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -47708,7 +47708,7 @@
    "pdf": "old_scans/59.pdf",
    "id": "59_757581",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -47735,7 +47735,7 @@
    "pdf": "old_scans/59.pdf",
    "id": "59_714314",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -47879,7 +47879,7 @@
    "pdf": "old_scans/62.pdf",
    "id": "62_627024",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -47888,7 +47888,7 @@
    "pdf": "old_scans/62.pdf",
    "id": "62_240914",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -47898,7 +47898,7 @@
    "id": "62_17540",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -47906,7 +47906,7 @@
    "pdf": "old_scans/62.pdf",
    "id": "62_84441",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -47924,7 +47924,7 @@
    "pdf": "old_scans/62.pdf",
    "id": "62_671759",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -47934,7 +47934,7 @@
    "id": "63_71733",
    "type": "present",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -47979,7 +47979,7 @@
    "id": "63_911393",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -47988,7 +47988,7 @@
    "id": "63_356479",
    "type": "order",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -47996,8 +47996,8 @@
    "pdf": "old_scans/63.pdf",
    "id": "63_84299",
    "type": "order",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48024,7 +48024,7 @@
    "id": "64_302004",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48033,7 +48033,7 @@
    "id": "64_711474",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48051,7 +48051,7 @@
    "id": "64_234643",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48059,7 +48059,7 @@
    "pdf": "old_scans/64.pdf",
    "id": "64_575427",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -48078,7 +48078,7 @@
    "id": "64_768490",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48096,7 +48096,7 @@
    "id": "65_935245",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -48105,7 +48105,7 @@
    "id": "65_608782",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -48114,7 +48114,7 @@
    "id": "65_614201",
    "type": "absent",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -48123,7 +48123,7 @@
    "id": "65_505631",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48132,7 +48132,7 @@
    "id": "65_264801",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -48141,7 +48141,7 @@
    "id": "67_832733",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48177,7 +48177,7 @@
    "id": "68_209659",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -48186,7 +48186,7 @@
    "id": "68_108907",
    "type": "absent",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -48212,7 +48212,7 @@
    "pdf": "old_scans/68.pdf",
    "id": "68_461989",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -48222,7 +48222,7 @@
    "id": "68_381507",
    "type": "order",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -48293,8 +48293,8 @@
    "pdf": "old_scans/69.pdf",
    "id": "69_695197",
    "type": "order",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48320,8 +48320,8 @@
    "pdf": "old_scans/70.pdf",
    "id": "70_73556",
    "type": "absent",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48329,8 +48329,8 @@
    "pdf": "old_scans/70.pdf",
    "id": "70_432179",
    "type": "absent",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48483,7 +48483,7 @@
    "id": "73_926964",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -48491,7 +48491,7 @@
    "pdf": "old_scans/73.pdf",
    "id": "73_978114",
    "type": "order",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -48636,7 +48636,7 @@
    "id": "75_899921",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -49184,8 +49184,8 @@
    "pdf": "old_scans/86.pdf",
    "id": "86_135710",
    "type": "absent",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -49202,7 +49202,7 @@
    "pdf": "old_scans/88.pdf",
    "id": "88_943533",
    "type": "absent",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -49212,7 +49212,7 @@
    "id": "88_607347",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -49652,7 +49652,7 @@
    "pdf": "old_scans/9.pdf",
    "id": "9_397477",
    "type": "present",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -49716,7 +49716,7 @@
    "id": "95_327212",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -49878,7 +49878,7 @@
    "id": "94_942931",
    "type": "present",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -50022,7 +50022,7 @@
    "id": "1_pg40_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50040,7 +50040,7 @@
    "id": "1_pg40_equation_04",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50049,7 +50049,7 @@
    "id": "1_pg40_equation_05",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50058,7 +50058,7 @@
    "id": "1_pg40_equation_06",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50067,7 +50067,7 @@
    "id": "1_pg40_equation_07",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50112,7 +50112,7 @@
    "id": "1_pg10_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50139,7 +50139,7 @@
    "id": "1_pg10_equation_03",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50229,7 +50229,7 @@
    "id": "1_pg125_equation_04",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50247,7 +50247,7 @@
    "id": "1_pg125_equation_06",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50256,7 +50256,7 @@
    "id": "1_pg125_equation_07",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50310,7 +50310,7 @@
    "id": "1_pg19_equation_01",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50319,7 +50319,7 @@
    "id": "1_pg19_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50400,7 +50400,7 @@
    "id": "1_pg19_equation_11",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50418,7 +50418,7 @@
    "id": "1_pg19_equation_13",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50445,7 +50445,7 @@
    "id": "1_pg61_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50517,7 +50517,7 @@
    "id": "1_pg61_equation_10",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50526,7 +50526,7 @@
    "id": "1_pg63_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50607,7 +50607,7 @@
    "id": "1_pg63_equation_09",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50642,8 +50642,8 @@
    "pdf": "old_scans_math/1_pg131.pdf",
    "id": "1_pg131_equation_02",
    "type": "math",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50724,7 +50724,7 @@
    "id": "1_pg113_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50751,7 +50751,7 @@
    "id": "1_pg113_equation_03",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50868,7 +50868,7 @@
    "id": "3_pg199_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50886,7 +50886,7 @@
    "id": "3_pg199_equation_04",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50895,7 +50895,7 @@
    "id": "3_pg199_equation_05",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50904,7 +50904,7 @@
    "id": "3_pg199_equation_06",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -50912,7 +50912,7 @@
    "pdf": "old_scans_math/3_pg199.pdf",
    "id": "3_pg199_equation_07",
    "type": "math",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -50940,7 +50940,7 @@
    "id": "3_pg199_equation_11",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51003,7 +51003,7 @@
    "id": "3_pg634_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51102,7 +51102,7 @@
    "id": "3_pg634_equation_14",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51111,7 +51111,7 @@
    "id": "3_pg634_equation_15",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51138,7 +51138,7 @@
    "id": "3_pg634_equation_18",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51147,7 +51147,7 @@
    "id": "3_pg634_equation_19",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51156,7 +51156,7 @@
    "id": "3_pg634_equation_20",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51228,7 +51228,7 @@
    "id": "3_pg634_equation_28",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51237,7 +51237,7 @@
    "id": "3_pg634_equation_29",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51264,7 +51264,7 @@
    "id": "3_pg39_equation_01",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51273,7 +51273,7 @@
    "id": "3_pg39_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51291,7 +51291,7 @@
    "id": "3_pg39_equation_04",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51309,7 +51309,7 @@
    "id": "3_pg39_equation_06",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51318,7 +51318,7 @@
    "id": "3_pg39_equation_07",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51363,7 +51363,7 @@
    "id": "3_pg39_equation_12",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51372,7 +51372,7 @@
    "id": "3_pg39_equation_13",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51444,7 +51444,7 @@
    "id": "3_pg39_equation_21",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51471,7 +51471,7 @@
    "id": "3_pg39_equation_24",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51525,7 +51525,7 @@
    "id": "3_pg204_equation_04",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51543,7 +51543,7 @@
    "id": "3_pg204_equation_06",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51570,7 +51570,7 @@
    "id": "3_pg204_equation_11",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51750,7 +51750,7 @@
    "id": "3_pg148_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51777,7 +51777,7 @@
    "id": "3_pg148_equation_05",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51804,7 +51804,7 @@
    "id": "3_pg148_equation_08",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51858,7 +51858,7 @@
    "id": "2_pg39_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51876,7 +51876,7 @@
    "id": "2_pg39_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51885,7 +51885,7 @@
    "id": "2_pg39_equation_03",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51930,7 +51930,7 @@
    "id": "2_pg39_equation_08",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51939,7 +51939,7 @@
    "id": "2_pg39_equation_09",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51948,7 +51948,7 @@
    "id": "2_pg39_equation_10",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51957,7 +51957,7 @@
    "id": "2_pg39_equation_11",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -51966,7 +51966,7 @@
    "id": "2_pg39_equation_12",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52011,7 +52011,7 @@
    "id": "2_pg65_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52038,7 +52038,7 @@
    "id": "2_pg65_equation_03",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52047,7 +52047,7 @@
    "id": "2_pg65_equation_04",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52065,7 +52065,7 @@
    "id": "2_pg65_equation_06",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52074,7 +52074,7 @@
    "id": "2_pg65_equation_07",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52083,7 +52083,7 @@
    "id": "2_pg65_equation_08",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52092,7 +52092,7 @@
    "id": "2_pg65_equation_09",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52101,7 +52101,7 @@
    "id": "2_pg65_equation_10",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52128,7 +52128,7 @@
    "id": "2_pg65_equation_13",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52146,7 +52146,7 @@
    "id": "2_pg189_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52155,7 +52155,7 @@
    "id": "2_pg189_equation_01",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52182,7 +52182,7 @@
    "id": "2_pg189_equation_04",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52191,7 +52191,7 @@
    "id": "2_pg189_equation_05",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -52209,7 +52209,7 @@
    "id": "2_pg189_equation_07",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52263,7 +52263,7 @@
    "id": "2_pg349_equation_01",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52281,7 +52281,7 @@
    "id": "2_pg349_equation_03",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52290,7 +52290,7 @@
    "id": "2_pg349_equation_04",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52308,7 +52308,7 @@
    "id": "2_pg349_equation_06",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52317,7 +52317,7 @@
    "id": "2_pg349_equation_07",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52335,7 +52335,7 @@
    "id": "2_pg349_equation_09",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52344,7 +52344,7 @@
    "id": "2_pg349_equation_10",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52353,7 +52353,7 @@
    "id": "2_pg349_equation_11",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52371,7 +52371,7 @@
    "id": "2_pg349_equation_13",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52398,7 +52398,7 @@
    "id": "2_pg349_equation_16",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52407,7 +52407,7 @@
    "id": "2_pg349_equation_17",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52416,7 +52416,7 @@
    "id": "2_pg349_equation_18",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52425,7 +52425,7 @@
    "id": "2_pg349_equation_19",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52434,7 +52434,7 @@
    "id": "2_pg349_equation_20",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52443,7 +52443,7 @@
    "id": "2_pg238_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52461,7 +52461,7 @@
    "id": "2_pg238_equation_02",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -52505,7 +52505,7 @@
    "pdf": "old_scans_math/2_pg238.pdf",
    "id": "2_pg238_equation_09",
    "type": "math",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -52514,7 +52514,7 @@
    "pdf": "old_scans_math/2_pg238.pdf",
    "id": "2_pg238_equation_10",
    "type": "math",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -52533,7 +52533,7 @@
    "id": "2_pg238_equation_12",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -52569,7 +52569,7 @@
    "id": "2_pg238_equation_17",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52578,7 +52578,7 @@
    "id": "2_pg238_equation_18",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52623,7 +52623,7 @@
    "id": "4_pg98_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52632,7 +52632,7 @@
    "id": "4_pg98_equation_01",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -52641,7 +52641,7 @@
    "id": "4_pg98_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52659,7 +52659,7 @@
    "id": "4_pg98_equation_04",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -52668,7 +52668,7 @@
    "id": "4_pg98_equation_05",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -52677,7 +52677,7 @@
    "id": "4_pg451_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52704,7 +52704,7 @@
    "id": "4_pg451_equation_03",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52749,7 +52749,7 @@
    "id": "4_pg451_equation_08",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -52766,8 +52766,8 @@
    "pdf": "old_scans_math/4_pg48.pdf",
    "id": "4_pg48_equation_00",
    "type": "math",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52776,7 +52776,7 @@
    "id": "4_pg48_equation_01",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52785,7 +52785,7 @@
    "id": "4_pg48_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52793,8 +52793,8 @@
    "pdf": "old_scans_math/4_pg48.pdf",
    "id": "4_pg48_equation_03",
    "type": "math",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52812,7 +52812,7 @@
    "id": "4_pg48_equation_05",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52820,8 +52820,8 @@
    "pdf": "old_scans_math/4_pg48.pdf",
    "id": "4_pg48_equation_06",
    "type": "math",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52830,7 +52830,7 @@
    "id": "4_pg48_equation_07",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52839,7 +52839,7 @@
    "id": "4_pg48_equation_08",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52874,7 +52874,7 @@
    "pdf": "old_scans_math/4_pg48.pdf",
    "id": "4_pg48_equation_12",
    "type": "math",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -52884,7 +52884,7 @@
    "id": "4_pg48_equation_13",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -52983,7 +52983,7 @@
    "id": "4_pg396_equation_00",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -53028,7 +53028,7 @@
    "id": "4_pg396_equation_05",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53055,7 +53055,7 @@
    "id": "4_pg396_equation_08",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53064,7 +53064,7 @@
    "id": "4_pg396_equation_09",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53082,7 +53082,7 @@
    "id": "4_pg186_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53091,7 +53091,7 @@
    "id": "4_pg186_equation_01",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53145,7 +53145,7 @@
    "id": "4_pg186_equation_07",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53154,7 +53154,7 @@
    "id": "4_pg186_equation_08",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53163,7 +53163,7 @@
    "id": "4_pg186_equation_09",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53181,7 +53181,7 @@
    "id": "4_pg186_equation_11",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53190,7 +53190,7 @@
    "id": "4_pg186_equation_12",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53225,8 +53225,8 @@
    "pdf": "old_scans_math/4_pg281.pdf",
    "id": "4_pg281_equation_02",
    "type": "math",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -53235,7 +53235,7 @@
    "id": "4_pg281_equation_03",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -53253,7 +53253,7 @@
    "id": "4_pg281_equation_05",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53297,7 +53297,7 @@
    "pdf": "old_scans_math/4_pg380.pdf",
    "id": "4_pg380_equation_00",
    "type": "math",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -53315,7 +53315,7 @@
    "pdf": "old_scans_math/4_pg380.pdf",
    "id": "4_pg380_equation_02",
    "type": "math",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -53325,7 +53325,7 @@
    "id": "4_pg380_equation_03",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53334,7 +53334,7 @@
    "id": "4_pg380_equation_04",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53343,7 +53343,7 @@
    "id": "4_pg380_equation_05",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53352,7 +53352,7 @@
    "id": "4_pg380_equation_06",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53361,7 +53361,7 @@
    "id": "4_pg380_equation_07",
    "type": "math",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -53370,7 +53370,7 @@
    "id": "4_pg380_equation_08",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53379,7 +53379,7 @@
    "id": "4_pg380_equation_09",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53388,7 +53388,7 @@
    "id": "4_pg380_equation_10",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53415,7 +53415,7 @@
    "id": "4_pg380_equation_13",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53451,7 +53451,7 @@
    "id": "4_pg380_equation_17",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53460,7 +53460,7 @@
    "id": "4_pg380_equation_18",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53496,7 +53496,7 @@
    "id": "4_pg512_equation_00",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53505,7 +53505,7 @@
    "id": "4_pg512_equation_01",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53514,7 +53514,7 @@
    "id": "4_pg512_equation_02",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53523,7 +53523,7 @@
    "id": "4_pg512_equation_03",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53541,7 +53541,7 @@
    "id": "4_pg512_equation_05",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53550,7 +53550,7 @@
    "id": "4_pg512_equation_06",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53559,7 +53559,7 @@
    "id": "4_pg512_equation_07",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53568,7 +53568,7 @@
    "id": "4_pg512_equation_08",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53577,7 +53577,7 @@
    "id": "4_pg512_equation_09",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53586,7 +53586,7 @@
    "id": "4_pg512_equation_10",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53595,7 +53595,7 @@
    "id": "4_pg512_equation_11",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53613,7 +53613,7 @@
    "id": "4_pg512_equation_13",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53622,7 +53622,7 @@
    "id": "4_pg512_equation_14",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53631,7 +53631,7 @@
    "id": "4_pg512_equation_15",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53640,7 +53640,7 @@
    "id": "4_pg512_equation_16",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53649,7 +53649,7 @@
    "id": "4_pg512_equation_17",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53658,7 +53658,7 @@
    "id": "4_pg512_equation_18",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53667,7 +53667,7 @@
    "id": "4_pg512_equation_19",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53676,7 +53676,7 @@
    "id": "4_pg512_equation_20",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53685,7 +53685,7 @@
    "id": "4_pg512_equation_21",
    "type": "math",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -53783,7 +53783,7 @@
    "pdf": "old_scans_math/5_pg281.pdf",
    "id": "5_pg281_equation_01",
    "type": "math",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -54108,7 +54108,7 @@
    "id": "d46c578922389c13e1766994f3fb393a17da_pg15_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54189,7 +54189,7 @@
    "id": "9c38972000c33231df815ece46cba559b5b4_pg17_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54198,7 +54198,7 @@
    "id": "9c38972000c33231df815ece46cba559b5b4_pg17_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54225,7 +54225,7 @@
    "id": "9c38972000c33231df815ece46cba559b5b4_pg17_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54251,7 +54251,7 @@
    "pdf": "tables/a769f9a3716e8fa8215b953319db4af98ad8_pg2.pdf",
    "id": "a769f9a3716e8fa8215b953319db4af98ad8_pg2_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -54260,7 +54260,7 @@
    "pdf": "tables/a769f9a3716e8fa8215b953319db4af98ad8_pg2.pdf",
    "id": "a769f9a3716e8fa8215b953319db4af98ad8_pg2_table_03",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -54278,7 +54278,7 @@
    "pdf": "tables/a769f9a3716e8fa8215b953319db4af98ad8_pg2.pdf",
    "id": "a769f9a3716e8fa8215b953319db4af98ad8_pg2_table_05",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -54305,7 +54305,7 @@
    "pdf": "tables/a769f9a3716e8fa8215b953319db4af98ad8_pg2.pdf",
    "id": "a769f9a3716e8fa8215b953319db4af98ad8_pg2_table_09",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -54323,7 +54323,7 @@
    "pdf": "tables/a769f9a3716e8fa8215b953319db4af98ad8_pg2.pdf",
    "id": "a769f9a3716e8fa8215b953319db4af98ad8_pg2_table_14",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -54369,7 +54369,7 @@
    "id": "2ad3ead4f2ead0eabe58d10674f3c1bfef6b_pg27_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54378,7 +54378,7 @@
    "id": "2ad3ead4f2ead0eabe58d10674f3c1bfef6b_pg27_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54387,7 +54387,7 @@
    "id": "2ad3ead4f2ead0eabe58d10674f3c1bfef6b_pg27_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54405,7 +54405,7 @@
    "id": "2ad3ead4f2ead0eabe58d10674f3c1bfef6b_pg27_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54477,7 +54477,7 @@
    "id": "6046455b109ea0774ecc1d7a86fe30f12863_pg5_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54486,7 +54486,7 @@
    "id": "6046455b109ea0774ecc1d7a86fe30f12863_pg5_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -54522,7 +54522,7 @@
    "id": "b8d3ad0f337b930aee20025916106fc3ba10_pg4_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54567,7 +54567,7 @@
    "id": "acd61dce81c4b91c1f2289b50c88939fba17_pg1_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54576,7 +54576,7 @@
    "id": "acd61dce81c4b91c1f2289b50c88939fba17_pg1_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54585,7 +54585,7 @@
    "id": "acd61dce81c4b91c1f2289b50c88939fba17_pg1_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54594,7 +54594,7 @@
    "id": "acd61dce81c4b91c1f2289b50c88939fba17_pg1_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54675,7 +54675,7 @@
    "id": "cefac431f08bd4639137ee792e7922be2e71_pg49_table_03",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -54692,7 +54692,7 @@
    "pdf": "tables/cefac431f08bd4639137ee792e7922be2e71_pg49.pdf",
    "id": "cefac431f08bd4639137ee792e7922be2e71_pg49_table_05",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -54810,7 +54810,7 @@
    "id": "5bdc8382ea3a448f126aa671d327bd9e078b_pg4_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54819,7 +54819,7 @@
    "id": "5bdc8382ea3a448f126aa671d327bd9e078b_pg4_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -54828,7 +54828,7 @@
    "id": "5bdc8382ea3a448f126aa671d327bd9e078b_pg4_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55008,7 +55008,7 @@
    "id": "6130975d8b7c4f5bf39f0afa041776f8e07f_pg11_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55017,7 +55017,7 @@
    "id": "6130975d8b7c4f5bf39f0afa041776f8e07f_pg11_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55134,7 +55134,7 @@
    "id": "fbeb6edcf6ad16adbd2a27b54da0c1771389_pg1_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55143,7 +55143,7 @@
    "id": "fbeb6edcf6ad16adbd2a27b54da0c1771389_pg1_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -55152,7 +55152,7 @@
    "id": "fbeb6edcf6ad16adbd2a27b54da0c1771389_pg1_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -55170,7 +55170,7 @@
    "id": "fbeb6edcf6ad16adbd2a27b54da0c1771389_pg1_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -55305,7 +55305,7 @@
    "id": "2d54e996d1247bd36695d872863eefebd8f8_pg4_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55323,7 +55323,7 @@
    "id": "ff19f6fe9ce187ea79f84df52004534e6ff7_pg4_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55341,7 +55341,7 @@
    "id": "ff19f6fe9ce187ea79f84df52004534e6ff7_pg4_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55359,7 +55359,7 @@
    "id": "ff19f6fe9ce187ea79f84df52004534e6ff7_pg4_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55377,7 +55377,7 @@
    "id": "c00cffd4b2a62036f80c4110f5ce722c4c34_pg5_table_01",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -55862,7 +55862,7 @@
    "pdf": "tables/f5e5d540d2d21fb259a00bbbfbed7abacdf2_pg12.pdf",
    "id": "f5e5d540d2d21fb259a00bbbfbed7abacdf2_pg12_table_00",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -55880,7 +55880,7 @@
    "pdf": "tables/f5e5d540d2d21fb259a00bbbfbed7abacdf2_pg12.pdf",
    "id": "f5e5d540d2d21fb259a00bbbfbed7abacdf2_pg12_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -55908,7 +55908,7 @@
    "id": "426df27cf990a3426b9e0731ad346f28184f_pg9_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55917,7 +55917,7 @@
    "id": "426df27cf990a3426b9e0731ad346f28184f_pg9_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55926,7 +55926,7 @@
    "id": "426df27cf990a3426b9e0731ad346f28184f_pg9_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55935,7 +55935,7 @@
    "id": "426df27cf990a3426b9e0731ad346f28184f_pg9_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -55953,7 +55953,7 @@
    "id": "78ad48c65a49aaa9ace77fd4121961550742_pg1_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -56070,7 +56070,7 @@
    "id": "9a61fe7883401ae6a1e4fa506030c59e99ea_pg2_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -56079,7 +56079,7 @@
    "id": "9a61fe7883401ae6a1e4fa506030c59e99ea_pg2_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -56096,8 +56096,8 @@
    "pdf": "tables/9a61fe7883401ae6a1e4fa506030c59e99ea_pg2.pdf",
    "id": "9a61fe7883401ae6a1e4fa506030c59e99ea_pg2_table_03",
    "type": "table",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -56124,7 +56124,7 @@
    "id": "9a61fe7883401ae6a1e4fa506030c59e99ea_pg2_table_08",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -56133,7 +56133,7 @@
    "id": "9a61fe7883401ae6a1e4fa506030c59e99ea_pg2_table_09",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -56258,7 +56258,7 @@
    "pdf": "tables/0cda549ca8e0f36b6fbb414b9f19d580daa7_pg4.pdf",
    "id": "0cda549ca8e0f36b6fbb414b9f19d580daa7_pg4_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -56294,7 +56294,7 @@
    "pdf": "tables/30c92c35171cd45479bd3083dbf574b31c9a_pg44.pdf",
    "id": "30c92c35171cd45479bd3083dbf574b31c9a_pg44_table_01",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -56321,7 +56321,7 @@
    "pdf": "tables/30c92c35171cd45479bd3083dbf574b31c9a_pg44.pdf",
    "id": "30c92c35171cd45479bd3083dbf574b31c9a_pg44_table_04",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -56510,8 +56510,8 @@
    "pdf": "tables/937a90b27de5c5cf8b06cf47f139c9349e48_pg7.pdf",
    "id": "937a90b27de5c5cf8b06cf47f139c9349e48_pg7_table_05",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -56519,8 +56519,8 @@
    "pdf": "tables/937a90b27de5c5cf8b06cf47f139c9349e48_pg7.pdf",
    "id": "937a90b27de5c5cf8b06cf47f139c9349e48_pg7_table_06",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -56528,8 +56528,8 @@
    "pdf": "tables/937a90b27de5c5cf8b06cf47f139c9349e48_pg7.pdf",
    "id": "937a90b27de5c5cf8b06cf47f139c9349e48_pg7_table_07",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -56537,8 +56537,8 @@
    "pdf": "tables/937a90b27de5c5cf8b06cf47f139c9349e48_pg7.pdf",
    "id": "937a90b27de5c5cf8b06cf47f139c9349e48_pg7_table_08",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -56546,8 +56546,8 @@
    "pdf": "tables/937a90b27de5c5cf8b06cf47f139c9349e48_pg7.pdf",
    "id": "937a90b27de5c5cf8b06cf47f139c9349e48_pg7_table_09",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -56609,7 +56609,7 @@
    "pdf": "tables/c8cdd4c476871f1c81b0f02d8f481643ff56_pg3.pdf",
    "id": "c8cdd4c476871f1c81b0f02d8f481643ff56_pg3_table_01",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -56618,8 +56618,8 @@
    "pdf": "tables/c8cdd4c476871f1c81b0f02d8f481643ff56_pg3.pdf",
    "id": "c8cdd4c476871f1c81b0f02d8f481643ff56_pg3_table_02",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -56862,7 +56862,7 @@
    "id": "2d932ac96ad0d8ccf81a56bd105fa18fdcbb_pg7_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -56871,7 +56871,7 @@
    "id": "8bc04603d7f0a1baf27d1d6acf58c61916c9_pg1_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -56898,7 +56898,7 @@
    "id": "8bc04603d7f0a1baf27d1d6acf58c61916c9_pg1_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -56943,7 +56943,7 @@
    "id": "9e6a5b213e4fd5906842ebe6b0c5538e9e7b_pg12_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -56952,7 +56952,7 @@
    "id": "9e6a5b213e4fd5906842ebe6b0c5538e9e7b_pg12_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -56960,7 +56960,7 @@
    "pdf": "tables/9e6a5b213e4fd5906842ebe6b0c5538e9e7b_pg12.pdf",
    "id": "9e6a5b213e4fd5906842ebe6b0c5538e9e7b_pg12_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -56970,7 +56970,7 @@
    "id": "9e6a5b213e4fd5906842ebe6b0c5538e9e7b_pg12_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -56996,7 +56996,7 @@
    "pdf": "tables/b45c138c634308a84b8b2e67997bef8aa70b_pg15.pdf",
    "id": "b45c138c634308a84b8b2e67997bef8aa70b_pg15_table_00",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -57005,7 +57005,7 @@
    "pdf": "tables/b45c138c634308a84b8b2e67997bef8aa70b_pg15.pdf",
    "id": "b45c138c634308a84b8b2e67997bef8aa70b_pg15_table_01",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -57023,7 +57023,7 @@
    "pdf": "tables/b45c138c634308a84b8b2e67997bef8aa70b_pg15.pdf",
    "id": "b45c138c634308a84b8b2e67997bef8aa70b_pg15_table_03",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -57087,7 +57087,7 @@
    "id": "c2b2651d009548e28e74e7e7830ac5818dae_pg6_table_09",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57114,7 +57114,7 @@
    "id": "2d405bae8f0d9a1f4badf3415eabdf3b6cb8_pg9_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57132,7 +57132,7 @@
    "id": "2d405bae8f0d9a1f4badf3415eabdf3b6cb8_pg9_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57140,7 +57140,7 @@
    "pdf": "tables/00e980a0c4645fc83f27c467d10bbdeb8661_pg64.pdf",
    "id": "00e980a0c4645fc83f27c467d10bbdeb8661_pg64_table_00",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -57158,7 +57158,7 @@
    "pdf": "tables/00e980a0c4645fc83f27c467d10bbdeb8661_pg64.pdf",
    "id": "00e980a0c4645fc83f27c467d10bbdeb8661_pg64_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -57167,7 +57167,7 @@
    "pdf": "tables/00e980a0c4645fc83f27c467d10bbdeb8661_pg64.pdf",
    "id": "00e980a0c4645fc83f27c467d10bbdeb8661_pg64_table_04",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -57213,7 +57213,7 @@
    "id": "0486cc2ec11e21b6a8280ca71073ca28ea3f_pg1_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -57222,7 +57222,7 @@
    "id": "0486cc2ec11e21b6a8280ca71073ca28ea3f_pg1_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -57249,7 +57249,7 @@
    "id": "0486cc2ec11e21b6a8280ca71073ca28ea3f_pg1_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -57257,7 +57257,7 @@
    "pdf": "tables/48e07fcf190fed55430edcaea69b5888bb4a_pg1.pdf",
    "id": "48e07fcf190fed55430edcaea69b5888bb4a_pg1_table_00",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -57275,7 +57275,7 @@
    "pdf": "tables/48e07fcf190fed55430edcaea69b5888bb4a_pg1.pdf",
    "id": "48e07fcf190fed55430edcaea69b5888bb4a_pg1_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -57339,7 +57339,7 @@
    "id": "2d0e0586cd437f8741b3e8280d2f5e43fcbc_pg373_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57366,7 +57366,7 @@
    "id": "2d0e0586cd437f8741b3e8280d2f5e43fcbc_pg373_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57374,7 +57374,7 @@
    "pdf": "tables/7b9b73157809310ba970693297b7b998ee1c_pg19.pdf",
    "id": "7b9b73157809310ba970693297b7b998ee1c_pg19_table_00",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -57392,7 +57392,7 @@
    "pdf": "tables/7b9b73157809310ba970693297b7b998ee1c_pg19.pdf",
    "id": "7b9b73157809310ba970693297b7b998ee1c_pg19_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -57420,7 +57420,7 @@
    "id": "e79bd5294680f89f222a69f37e5b2059cc40_pg166_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57429,7 +57429,7 @@
    "id": "e79bd5294680f89f222a69f37e5b2059cc40_pg166_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57455,7 +57455,7 @@
    "pdf": "tables/981f5f245a1c3dcbafc67603d942144df82e_pg7.pdf",
    "id": "981f5f245a1c3dcbafc67603d942144df82e_pg7_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -57690,7 +57690,7 @@
    "id": "6767787c7d1b64b777ddab83e3e88569ae24_pg1_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57798,7 +57798,7 @@
    "id": "fcb362aa304b7b0bedec37f6c74f8ce3751a_pg2_table_05",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57807,7 +57807,7 @@
    "id": "fcb362aa304b7b0bedec37f6c74f8ce3751a_pg2_table_06",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57815,7 +57815,7 @@
    "pdf": "tables/fcb362aa304b7b0bedec37f6c74f8ce3751a_pg2.pdf",
    "id": "fcb362aa304b7b0bedec37f6c74f8ce3751a_pg2_table_07",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -57825,7 +57825,7 @@
    "id": "fcb362aa304b7b0bedec37f6c74f8ce3751a_pg2_table_09",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -57852,7 +57852,7 @@
    "id": "45c04e29eeb3a63f2691a00169dfb963e7cc_pg15_table_03",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -57861,7 +57861,7 @@
    "id": "45c04e29eeb3a63f2691a00169dfb963e7cc_pg15_table_04",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -57878,7 +57878,7 @@
    "pdf": "tables/35a3f1c2f69f57fe3ca6da3ef2a1a2f59812_pg53.pdf",
    "id": "35a3f1c2f69f57fe3ca6da3ef2a1a2f59812_pg53_table_01",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -57905,7 +57905,7 @@
    "pdf": "tables/35a3f1c2f69f57fe3ca6da3ef2a1a2f59812_pg53.pdf",
    "id": "35a3f1c2f69f57fe3ca6da3ef2a1a2f59812_pg53_table_04",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -58068,7 +58068,7 @@
    "id": "2e5fbee1a02ad5dde299c81b1c11c16ad8c9_pg5_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58086,7 +58086,7 @@
    "id": "904a1b4e9f7cdc2169509e570c03b5e6507a_pg141_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58095,7 +58095,7 @@
    "id": "904a1b4e9f7cdc2169509e570c03b5e6507a_pg141_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58121,7 +58121,7 @@
    "pdf": "tables/904a1b4e9f7cdc2169509e570c03b5e6507a_pg141.pdf",
    "id": "904a1b4e9f7cdc2169509e570c03b5e6507a_pg141_table_06",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -58257,7 +58257,7 @@
    "id": "d22cfda9b7cf678a7996008fb8faa82209fe_pg10_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58428,7 +58428,7 @@
    "id": "4e51a97232ca26f3f9acad0e3b6f2b0b71bf_pg1_table_01",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -58463,7 +58463,7 @@
    "pdf": "tables/8097792c7266cdd2875e30cdf31ddcde348b_pg1.pdf",
    "id": "8097792c7266cdd2875e30cdf31ddcde348b_pg1_table_00",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -58482,7 +58482,7 @@
    "id": "8097792c7266cdd2875e30cdf31ddcde348b_pg1_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -58491,7 +58491,7 @@
    "id": "8097792c7266cdd2875e30cdf31ddcde348b_pg1_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58499,7 +58499,7 @@
    "pdf": "tables/8097792c7266cdd2875e30cdf31ddcde348b_pg1.pdf",
    "id": "8097792c7266cdd2875e30cdf31ddcde348b_pg1_table_04",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -58509,7 +58509,7 @@
    "id": "8097792c7266cdd2875e30cdf31ddcde348b_pg1_table_05",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58517,7 +58517,7 @@
    "pdf": "tables/8097792c7266cdd2875e30cdf31ddcde348b_pg1.pdf",
    "id": "8097792c7266cdd2875e30cdf31ddcde348b_pg1_table_06",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -58527,7 +58527,7 @@
    "id": "8097792c7266cdd2875e30cdf31ddcde348b_pg1_table_08",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58581,7 +58581,7 @@
    "id": "533600ba1ea641b726c0942b913f18529719_pg20_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -58635,7 +58635,7 @@
    "id": "83b820be15e1c897ebdfb9ac6ecfa4d499e2_pg1_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58679,7 +58679,7 @@
    "pdf": "tables/f45a188e83dbc36a2ba5b3af050f596b2f49_pg8_pg1.pdf",
    "id": "f45a188e83dbc36a2ba5b3af050f596b2f49_pg8_table_01",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -58697,7 +58697,7 @@
    "pdf": "tables/f45a188e83dbc36a2ba5b3af050f596b2f49_pg8_pg1.pdf",
    "id": "f45a188e83dbc36a2ba5b3af050f596b2f49_pg8_table_04",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -58788,7 +58788,7 @@
    "id": "3c0b540d8dab2598af4386b4034c2021f46b_pg4_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58797,7 +58797,7 @@
    "id": "3c0b540d8dab2598af4386b4034c2021f46b_pg4_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58806,7 +58806,7 @@
    "id": "3c0b540d8dab2598af4386b4034c2021f46b_pg4_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58842,7 +58842,7 @@
    "id": "63d430cd08d8532b8470235d5490f26bb09a_pg5_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58851,7 +58851,7 @@
    "id": "63d430cd08d8532b8470235d5490f26bb09a_pg5_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -58859,7 +58859,7 @@
    "pdf": "tables/63d430cd08d8532b8470235d5490f26bb09a_pg5_pg1.pdf",
    "id": "63d430cd08d8532b8470235d5490f26bb09a_pg5_table_04",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -59067,7 +59067,7 @@
    "id": "f2ad0cd06b93fce98f2f354699cfc7b0a8df_pg1_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -59076,7 +59076,7 @@
    "id": "f2ad0cd06b93fce98f2f354699cfc7b0a8df_pg1_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -59094,7 +59094,7 @@
    "id": "508eb2725fb94e86b737dd667ff4301ee252_pg13_table_02",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -59273,7 +59273,7 @@
    "pdf": "tables/a38ac67eb01a33cca0e2894b9c995d52b74c_pg2_pg1.pdf",
    "id": "a38ac67eb01a33cca0e2894b9c995d52b74c_pg2_table_03",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -59291,7 +59291,7 @@
    "pdf": "tables/a38ac67eb01a33cca0e2894b9c995d52b74c_pg2_pg1.pdf",
    "id": "a38ac67eb01a33cca0e2894b9c995d52b74c_pg2_table_05",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -59382,7 +59382,7 @@
    "id": "ccc11e02dbe24bb40b9884a783927065db41_pg3_table_05",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -59418,7 +59418,7 @@
    "id": "b5d9db350b31304da912832bcbafc47b64d8_pg2_table_00",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -59427,7 +59427,7 @@
    "id": "b5d9db350b31304da912832bcbafc47b64d8_pg2_table_01",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -59436,7 +59436,7 @@
    "id": "b5d9db350b31304da912832bcbafc47b64d8_pg2_table_02",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -59445,7 +59445,7 @@
    "id": "b5d9db350b31304da912832bcbafc47b64d8_pg2_table_03",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -59454,7 +59454,7 @@
    "id": "b5d9db350b31304da912832bcbafc47b64d8_pg2_table_04",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -59643,7 +59643,7 @@
    "id": "11e12a3ddca3b1743f6ec1c22a52cdbf9ffe_pg8_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -59652,7 +59652,7 @@
    "id": "11e12a3ddca3b1743f6ec1c22a52cdbf9ffe_pg8_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -59679,7 +59679,7 @@
    "id": "11e12a3ddca3b1743f6ec1c22a52cdbf9ffe_pg8_table_06",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -59688,7 +59688,7 @@
    "id": "11e12a3ddca3b1743f6ec1c22a52cdbf9ffe_pg8_table_08",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -59778,7 +59778,7 @@
    "id": "fa18a15c1dbbfcb71b1f1ea1b8f116e24b8a_pg2_table_05",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -59787,7 +59787,7 @@
    "id": "fa18a15c1dbbfcb71b1f1ea1b8f116e24b8a_pg2_table_07",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -59795,7 +59795,7 @@
    "pdf": "tables/fa18a15c1dbbfcb71b1f1ea1b8f116e24b8a_pg2_pg1.pdf",
    "id": "fa18a15c1dbbfcb71b1f1ea1b8f116e24b8a_pg2_table_08",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -59813,7 +59813,7 @@
    "pdf": "tables/fa18a15c1dbbfcb71b1f1ea1b8f116e24b8a_pg2_pg1.pdf",
    "id": "fa18a15c1dbbfcb71b1f1ea1b8f116e24b8a_pg2_table_10",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -59886,7 +59886,7 @@
    "id": "9d800d5ea4d900cea2fbed40cff763137e9b_pg52_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -59922,7 +59922,7 @@
    "id": "9d800d5ea4d900cea2fbed40cff763137e9b_pg52_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -59931,7 +59931,7 @@
    "id": "c6673ff697b68e60ac8cd8ed9ee66cfe3c2b_pg3_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -59940,7 +59940,7 @@
    "id": "c6673ff697b68e60ac8cd8ed9ee66cfe3c2b_pg3_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -59949,7 +59949,7 @@
    "id": "c6673ff697b68e60ac8cd8ed9ee66cfe3c2b_pg3_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -59958,7 +59958,7 @@
    "id": "c6673ff697b68e60ac8cd8ed9ee66cfe3c2b_pg3_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -59967,7 +59967,7 @@
    "id": "c6673ff697b68e60ac8cd8ed9ee66cfe3c2b_pg3_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -60021,7 +60021,7 @@
    "id": "3d780cdcc987c65fdc7e1628c6a32af33d5d_pg22_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60029,8 +60029,8 @@
    "pdf": "tables/3d780cdcc987c65fdc7e1628c6a32af33d5d_pg22_pg1.pdf",
    "id": "3d780cdcc987c65fdc7e1628c6a32af33d5d_pg22_table_01",
    "type": "table",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -60038,7 +60038,7 @@
    "pdf": "tables/3d780cdcc987c65fdc7e1628c6a32af33d5d_pg22_pg1.pdf",
    "id": "3d780cdcc987c65fdc7e1628c6a32af33d5d_pg22_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -60048,7 +60048,7 @@
    "id": "3d780cdcc987c65fdc7e1628c6a32af33d5d_pg22_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60057,7 +60057,7 @@
    "id": "3d780cdcc987c65fdc7e1628c6a32af33d5d_pg22_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60201,7 +60201,7 @@
    "id": "4b8f7517f00de1ee0afd667de828516482a5_pg5_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60210,7 +60210,7 @@
    "id": "4b8f7517f00de1ee0afd667de828516482a5_pg5_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60219,7 +60219,7 @@
    "id": "4b8f7517f00de1ee0afd667de828516482a5_pg5_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60228,7 +60228,7 @@
    "id": "df96e707adf064658b570d4cf4b6f98b4890_pg6_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60236,8 +60236,8 @@
    "pdf": "tables/df96e707adf064658b570d4cf4b6f98b4890_pg6_pg1.pdf",
    "id": "df96e707adf064658b570d4cf4b6f98b4890_pg6_table_01",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -60245,7 +60245,7 @@
    "pdf": "tables/df96e707adf064658b570d4cf4b6f98b4890_pg6_pg1.pdf",
    "id": "df96e707adf064658b570d4cf4b6f98b4890_pg6_table_02",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -60552,7 +60552,7 @@
    "id": "0091c5b23fe54b3a7cbe5b0b8c26057b7d70_pg3_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -60561,7 +60561,7 @@
    "id": "0091c5b23fe54b3a7cbe5b0b8c26057b7d70_pg3_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60570,7 +60570,7 @@
    "id": "0091c5b23fe54b3a7cbe5b0b8c26057b7d70_pg3_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60579,7 +60579,7 @@
    "id": "0091c5b23fe54b3a7cbe5b0b8c26057b7d70_pg3_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60587,7 +60587,7 @@
    "pdf": "tables/0091c5b23fe54b3a7cbe5b0b8c26057b7d70_pg3_pg1.pdf",
    "id": "0091c5b23fe54b3a7cbe5b0b8c26057b7d70_pg3_table_06",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -60623,7 +60623,7 @@
    "pdf": "tables/524a695cbe94894cb894b71e9d53142178ef_pg1_pg1.pdf",
    "id": "524a695cbe94894cb894b71e9d53142178ef_pg1_table_00",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -60632,7 +60632,7 @@
    "pdf": "tables/524a695cbe94894cb894b71e9d53142178ef_pg1_pg1.pdf",
    "id": "524a695cbe94894cb894b71e9d53142178ef_pg1_table_01",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -60650,7 +60650,7 @@
    "pdf": "tables/524a695cbe94894cb894b71e9d53142178ef_pg1_pg1.pdf",
    "id": "524a695cbe94894cb894b71e9d53142178ef_pg1_table_03",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -60659,7 +60659,7 @@
    "pdf": "tables/524a695cbe94894cb894b71e9d53142178ef_pg1_pg1.pdf",
    "id": "524a695cbe94894cb894b71e9d53142178ef_pg1_table_04",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -60867,7 +60867,7 @@
    "id": "11d982c1d2faa79c3ea4c05c707b84a72b8e_pg3_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60920,8 +60920,8 @@
    "pdf": "tables/8a1262ef5c6a8dc813d13850a143ea7b7602_pg134_pg1.pdf",
    "id": "8a1262ef5c6a8dc813d13850a143ea7b7602_pg134_table_00",
    "type": "table",
-   "binn": true,
-   "binn_before": false,
+   "binn": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60956,7 +60956,7 @@
    "pdf": "tables/8a1262ef5c6a8dc813d13850a143ea7b7602_pg134_pg1.pdf",
    "id": "8a1262ef5c6a8dc813d13850a143ea7b7602_pg134_table_04",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -60975,7 +60975,7 @@
    "id": "8160caa0f0e21fbd0ef674de8759df133ccf_pg12_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -60984,7 +60984,7 @@
    "id": "8160caa0f0e21fbd0ef674de8759df133ccf_pg12_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -61128,7 +61128,7 @@
    "id": "0684e33bd901b116725b6a0e0d21398f7315_pg4_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -61137,7 +61137,7 @@
    "id": "0684e33bd901b116725b6a0e0d21398f7315_pg4_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -61145,7 +61145,7 @@
    "pdf": "tables/0684e33bd901b116725b6a0e0d21398f7315_pg4_pg1.pdf",
    "id": "0684e33bd901b116725b6a0e0d21398f7315_pg4_table_04",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -61164,7 +61164,7 @@
    "id": "0684e33bd901b116725b6a0e0d21398f7315_pg4_table_06",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -61173,7 +61173,7 @@
    "id": "0684e33bd901b116725b6a0e0d21398f7315_pg4_table_07",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -61182,7 +61182,7 @@
    "id": "0684e33bd901b116725b6a0e0d21398f7315_pg4_table_08",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -61191,7 +61191,7 @@
    "id": "0684e33bd901b116725b6a0e0d21398f7315_pg4_table_09",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -61397,7 +61397,7 @@
    "pdf": "tables/7da0ec0c155250045e8579db4ec43e470f28_pg27_pg1.pdf",
    "id": "7da0ec0c155250045e8579db4ec43e470f28_pg27_table_05",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": true
   },
@@ -61406,7 +61406,7 @@
    "pdf": "tables/7da0ec0c155250045e8579db4ec43e470f28_pg27_pg1.pdf",
    "id": "7da0ec0c155250045e8579db4ec43e470f28_pg27_table_06",
    "type": "table",
-   "binn": true,
+   "binn": false,
    "binn_before": true,
    "ocria": false
   },
@@ -61830,7 +61830,7 @@
    "id": "bb9fad9e75c312741367451678105682fa9b_pg1_table_00",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -61902,7 +61902,7 @@
    "id": "371cfed48826fdffb18d9e1d5a9010ab0ccf_pg10_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -61911,7 +61911,7 @@
    "id": "371cfed48826fdffb18d9e1d5a9010ab0ccf_pg10_table_01",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -61920,7 +61920,7 @@
    "id": "371cfed48826fdffb18d9e1d5a9010ab0ccf_pg10_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -61929,7 +61929,7 @@
    "id": "371cfed48826fdffb18d9e1d5a9010ab0ccf_pg10_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -61938,7 +61938,7 @@
    "id": "371cfed48826fdffb18d9e1d5a9010ab0ccf_pg10_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62145,7 +62145,7 @@
    "id": "5fd60eb18fec22bca5781bf1df90d601f0c6_pg15_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -62154,7 +62154,7 @@
    "id": "5fd60eb18fec22bca5781bf1df90d601f0c6_pg15_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -62252,7 +62252,7 @@
    "pdf": "tables/863c470240a40ad162e052484aaf68601f9a_pg4_pg1.pdf",
    "id": "863c470240a40ad162e052484aaf68601f9a_pg4_table_15",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -62271,7 +62271,7 @@
    "id": "863c470240a40ad162e052484aaf68601f9a_pg4_table_19",
    "type": "table",
    "binn": false,
-   "binn_before": true,
+   "binn_before": false,
    "ocria": false
   },
   {
@@ -62342,7 +62342,7 @@
    "pdf": "tables/4c77cbf4de004721c9da33c7f3843716c9a6_pg4_pg1.pdf",
    "id": "4c77cbf4de004721c9da33c7f3843716c9a6_pg4_table_07",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -62451,7 +62451,7 @@
    "id": "105e91a0c9e26af4bb6fc23e13067d596a81_pg1_table_00",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62459,8 +62459,8 @@
    "pdf": "tables/105e91a0c9e26af4bb6fc23e13067d596a81_pg1_pg1.pdf",
    "id": "105e91a0c9e26af4bb6fc23e13067d596a81_pg1_table_01",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -62477,8 +62477,8 @@
    "pdf": "tables/105e91a0c9e26af4bb6fc23e13067d596a81_pg1_pg1.pdf",
    "id": "105e91a0c9e26af4bb6fc23e13067d596a81_pg1_table_03",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -62486,8 +62486,8 @@
    "pdf": "tables/105e91a0c9e26af4bb6fc23e13067d596a81_pg1_pg1.pdf",
    "id": "105e91a0c9e26af4bb6fc23e13067d596a81_pg1_table_04",
    "type": "table",
-   "binn": false,
-   "binn_before": true,
+   "binn": true,
+   "binn_before": false,
    "ocria": true
   },
   {
@@ -62621,7 +62621,7 @@
    "pdf": "tables/c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_pg1.pdf",
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_00",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -62630,7 +62630,7 @@
    "pdf": "tables/c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_pg1.pdf",
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_01",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -62639,7 +62639,7 @@
    "pdf": "tables/c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_pg1.pdf",
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_03",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": true
   },
@@ -62648,7 +62648,7 @@
    "pdf": "tables/c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_pg1.pdf",
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_04",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -62658,7 +62658,7 @@
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_05",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62694,7 +62694,7 @@
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_09",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62703,7 +62703,7 @@
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_10",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62712,7 +62712,7 @@
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_12",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -62720,7 +62720,7 @@
    "pdf": "tables/c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_pg1.pdf",
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_13",
    "type": "table",
-   "binn": false,
+   "binn": true,
    "binn_before": false,
    "ocria": false
   },
@@ -62730,7 +62730,7 @@
    "id": "c8c858692b4b469c2af1fc55edcf6292f6ed_pg4_table_14",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62793,7 +62793,7 @@
    "id": "b2a4c508f7839c1fbd2bb29a0d56c46bc00e_pg13_table_06",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62901,7 +62901,7 @@
    "id": "26076dc369efd78b3087643cc7153509bd18_pg3_table_03",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62910,7 +62910,7 @@
    "id": "26076dc369efd78b3087643cc7153509bd18_pg3_table_04",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62919,7 +62919,7 @@
    "id": "26076dc369efd78b3087643cc7153509bd18_pg3_table_06",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62946,7 +62946,7 @@
    "id": "26076dc369efd78b3087643cc7153509bd18_pg3_table_09",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62955,7 +62955,7 @@
    "id": "26076dc369efd78b3087643cc7153509bd18_pg3_table_10",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62964,7 +62964,7 @@
    "id": "26076dc369efd78b3087643cc7153509bd18_pg3_table_11",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62973,7 +62973,7 @@
    "id": "26076dc369efd78b3087643cc7153509bd18_pg3_table_12",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62982,7 +62982,7 @@
    "id": "26076dc369efd78b3087643cc7153509bd18_pg3_table_13",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -62991,7 +62991,7 @@
    "id": "26076dc369efd78b3087643cc7153509bd18_pg3_table_14",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -63018,7 +63018,7 @@
    "id": "cf7ccdf54537a970c960851cf1b07124a8e3_pg248_table_02",
    "type": "table",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": false
   },
   {
@@ -68445,7 +68445,7 @@
    "id": "headers_footers/14cd43ae9b6ad4d5a839bf1c7c1a7cf84046657b_page_7.pdf_baseline",
    "type": "baseline",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -68571,7 +68571,7 @@
    "id": "headers_footers/d660c61fbcb505d9f6e8ae38f435bed6822bd23b_page_12.pdf_baseline",
    "type": "baseline",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -70002,7 +70002,7 @@
    "id": "headers_footers/7f757df3765dcaae45710b624bb76553ded10b50_page_4.pdf_baseline",
    "type": "baseline",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -70137,7 +70137,7 @@
    "id": "headers_footers/f2cca1cd338edf4616f1bfe3f4b0ec7ea0e7ec67_page_3.pdf_baseline",
    "type": "baseline",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -72549,7 +72549,7 @@
    "id": "multi_column/0e5f0c3447c4f1335b330d58b5e14d6f15b1_page_2_pg1.pdf_baseline",
    "type": "baseline",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {
@@ -72594,7 +72594,7 @@
    "id": "multi_column/027880a87e3c2ad4cf8c05f477597c0c6da7_page_7_pg1.pdf_baseline",
    "type": "baseline",
    "binn": true,
-   "binn_before": false,
+   "binn_before": true,
    "ocria": true
   },
   {

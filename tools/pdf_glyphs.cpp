@@ -14,7 +14,9 @@
 //   V <x0> <y0> <x1> <y1> <k>  visible part of a drawn shape; k = c with curves, d with slanted lines, b filled box
 //   B <x0> <y0> <x1> <y1> <rrggbb> <k>  the same with its colour, for filled shapes of any size: bars and legends of charts
 //   L <rrggbb> <width> <x,y;x,y;...>  stroked line; curves are sampled
+//   O <rrggbb> <k> <x,y;x,y;...>  outline of a filled shape that is no box: areas and the slices of pies; k = c with curves
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -23,6 +25,8 @@
 #include <set>
 #include <string>
 #include <type_traits>
+#include <utility>
+#include <vector>
 
 #include <poppler/GfxFont.h>
 #include <poppler/GfxState.h>
@@ -33,6 +37,7 @@
 
 class GlyphDev : public OutputDev {
 public:
+    static void new_page() { outlines_ = 0; }
     bool upsideDown() override { return true; }
     bool useDrawChar() override { return true; }
     bool interpretType3Chars() override { return false; }
@@ -66,6 +71,8 @@ public:
     void eoFill(GfxState* st) override { path(st, false); }
 
     void drawImage(GfxState* st, Object*, Stream* str, int w, int h, GfxImageColorMap* map, bool, const int*, bool) override {
+        // Large pictures with a colour profile: Poppler renders them in gray through the profile, pixel by pixel, which takes ten times as long.
+        if (map && map->getColorSpace() && map->getColorSpace()->getMode() == csICCBased && map->getNumPixelComps() == 3 && static_cast<double>(w) * h > 3e6) std::printf("Q\n");
         // Large colour pictures with lossy compression are photographs, unless they compress as well as a drawing does.
         double bytes = 0;
         if (Dict* d = str ? str->getDict() : nullptr) {
@@ -148,16 +155,15 @@ private:
             GfxRGB c;
             st->getFillRGB(&c);
             std::printf("B\t%.2f\t%.2f\t%.2f\t%.2f\t%02x%02x%02x\t%c\n", x0, y0, x1, y1, colToByte(c.r), colToByte(c.g), colToByte(c.b), curve ? 'c' : slant ? 'd' : 'b');
+            if ((curve || slant) && std::max(x1 - x0, y1 - y0) > 14.0 && std::min(x1 - x0, y1 - y0) > 0.8) outline(st, s, curve);
         }
         if (x1 - x0 < 1.0 || y1 - y0 < 1.0 || (!curve && !slant && (x1 - x0 < 3.0 || y1 - y0 < 3.0))) return;
         std::printf("V\t%.2f\t%.2f\t%.2f\t%.2f\t%c\n", x0, y0, x1, y1, curve ? 'c' : slant ? 'd' : 'b');
     }
 
-    static void line(GfxState* st, const GfxSubpath& s, double lw) {
-        if (s.isClosed() && s.getNumPoints() <= 5) return;  // frames
-        GfxRGB c;
-        st->getStrokeRGB(&c);
-        std::printf("L\t%02x%02x%02x\t%.2f\t", colToByte(c.r), colToByte(c.g), colToByte(c.b), lw);
+    // The points of a path; curves are sampled.
+    static std::vector<std::pair<double, double>> sampled(GfxState* st, const GfxSubpath& s) {
+        std::vector<std::pair<double, double>> p;
         double px = 0, py = 0;
         for (int k = 0; k < s.getNumPoints(); ++k) {
             double x, y;
@@ -168,17 +174,56 @@ private:
                 st->transform(s.getX(k + 2), s.getY(k + 2), &x3, &y3);
                 for (int q = 1; q <= 4; ++q) {
                     const double u = q / 4.0, v = 1 - u;
-                    std::printf(";%.2f,%.2f", v * v * v * px + 3 * v * v * u * x + 3 * v * u * u * x2 + u * u * u * x3, v * v * v * py + 3 * v * v * u * y + 3 * v * u * u * y2 + u * u * u * y3);
+                    p.emplace_back(v * v * v * px + 3 * v * v * u * x + 3 * v * u * u * x2 + u * u * u * x3, v * v * v * py + 3 * v * v * u * y + 3 * v * u * u * y2 + u * u * u * y3);
                 }
                 k += 2;
                 px = x3; py = y3;
                 continue;
             }
-            std::printf(k ? ";%.2f,%.2f" : "%.2f,%.2f", x, y);
+            p.emplace_back(x, y);
             px = x; py = y;
         }
+        return p;
+    }
+
+    static void outline(GfxState* st, const GfxSubpath& s, bool curve) {
+        if (outlines_ > 4000 || s.getNumPoints() > 3000) return;
+        GfxRGB c;
+        st->getFillRGB(&c);
+        const auto p = sampled(st, s);
+        ++outlines_;
+        std::printf("O\t%02x%02x%02x\t%c\t", colToByte(c.r), colToByte(c.g), colToByte(c.b), curve ? 'c' : 'd');
+        for (size_t k = 0; k < p.size(); ++k) std::printf(k ? ";%.2f,%.2f" : "%.2f,%.2f", p[k].first, p[k].second);
         std::printf("\n");
     }
+
+    static void line(GfxState* st, const GfxSubpath& s, double lw) {
+        if (s.isClosed() && s.getNumPoints() <= 5) return;  // frames
+        GfxRGB c;
+        st->getStrokeRGB(&c);
+        std::vector<std::pair<double, double>> p = sampled(st, s);
+        // A chart that shows a part of its data hides the rest behind a clipping box: cut the line at its sides.
+        double x0 = -1e9, y0 = -1e9, x1 = 1e9, y1 = 1e9;
+        clip(st, x0, y0, x1, y1);
+        if (std::any_of(p.begin(), p.end(), [&](const auto& q) { return q.first < x0 - 1 || q.first > x1 + 1; })) {
+            std::vector<std::pair<double, double>> in;
+            for (size_t k = 0; k < p.size(); ++k) {
+                if (k)
+                    for (const double side : p[k].first > p[k - 1].first ? std::array<double, 2>{x0, x1} : std::array<double, 2>{x1, x0}) {
+                        const double a = p[k - 1].first, b = p[k].first;
+                        if ((a - side) * (b - side) < 0) in.emplace_back(side, p[k - 1].second + (p[k].second - p[k - 1].second) * (side - a) / (b - a));
+                    }
+                if (p[k].first >= x0 && p[k].first <= x1) in.push_back(p[k]);
+            }
+            p = std::move(in);
+        }
+        if (p.empty()) return;
+        std::printf("L\t%02x%02x%02x\t%.2f\t", colToByte(c.r), colToByte(c.g), colToByte(c.b), lw);
+        for (size_t k = 0; k < p.size(); ++k) std::printf(k ? ";%.2f,%.2f" : "%.2f,%.2f", p[k].first, p[k].second);
+        std::printf("\n");
+    }
+
+    static inline int outlines_ = 0;  // of this page: maps have thousands
 
     static void clip(GfxState* st, double& x0, double& y0, double& x1, double& y1) {
         double a, b, c, d;
@@ -261,6 +306,7 @@ int main(int argc, char** argv) {
         if (doc->getPageRotate(p) % 180) std::swap(w, h);
         std::printf("P\t%d\t%.2f\t%.2f\n", p - 1, w, h);
         if (Page* page = doc->getPage(p)) hide_jpx(*doc, page->getResourceDict(), seen);
+        GlyphDev::new_page();
         doc->displayPageSlice(&dev, p, 72, 72, 0, false, true, false, -1, -1, -1, -1);
     }
     return 0;

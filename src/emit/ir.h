@@ -14,10 +14,11 @@ bool join_hyphen(std::string& out, const std::string& next);
 
 // Text styles are stored in DocLine::text as two-byte marks, so that lines can be joined and cut before the output
 // format is known: 0x01 + ('0' + style) opens a run and 0x02 + ('0' + style) closes it. Runs do not nest.
-enum TextStyle { kBold = 1, kItalic = 2, kUnderline = 4, kStrike = 8 };
+enum TextStyle { kBold = 1, kItalic = 2, kUnderline = 4, kStrike = 8, kSup = 16, kSub = 32 };  // kSup and kSub also stand inside of words
 inline std::string style_open(int s) { return {'\x01', static_cast<char>('0' + s)}; }
 inline std::string style_close(int s) { return {'\x02', static_cast<char>('0' + s)}; }
 std::string styles_removed(const std::string& text);
+std::string scripts_removed(const std::string& text);  // only the marks of raised and lowered letters
 // Markdown with HTML <u>. `drop` holds styles that the context already implies, such as bold in a heading.
 std::string styles_to_markdown(const std::string& text, int drop = 0);
 std::string styles_to_latex(const std::string& escaped);
@@ -32,6 +33,7 @@ struct DocLine {
     float confidence = 0.f;
     float size = 0.f;           // font size, 0 when unknown
     bool item = false;          // starts a list item
+    float item_x = -1.f;        // left edge of its marker, which tells the level
 };
 
 struct TableCell {
@@ -47,6 +49,8 @@ struct DocBlock {
     std::vector<std::vector<std::string>> table_rows;  // populated when role == "table"
     std::vector<std::vector<TableCell>> table_cells;   // optional: same table with spans and header rows
     bool chart = false;                                // a table that was read from a chart: JSON reports it as a figure
+    std::vector<std::pair<std::string, float>> read_words;  // words of a table that were read from pixels, with the confidence of their reading
+    float grid = -1.f;                                 // probability that all rows and columns of a table are right; -1: not known
     float x0 = 0, y0 = 0, x1 = 0, y1 = 0;              // region of a table rebuilt from words; else use the lines
 
     std::string joined_text() const {

@@ -406,3 +406,324 @@ Behind OCRia: old scans (22.2 against 24.3), ParseBench-2 text (62.9 against 68.
 Lower than before: Mozhi lines in Kannada and Telugu, 0.9 points each.
 
 Next: a small network for tables without rules, handwriting, the text score on scans, and the speed of scanned math.
+
+## 17. After the release
+
+**Charts.** Tuning half 56.8 -> 63.5, check half 47.5 -> 51.9. The gains came from pages with a score of zero: years under some of the bars, scales that
+run downwards or are logarithmic, lines that are clipped at the plot, panels that share a legend, bars drawn as thick strokes, dot plots. Tables did not change.
+One page of the check half was looked at by mistake while the rule for thick strokes was made.
+
+**Handwriting.** `src/vision/hand_lines.cpp` finds whole lines by their even pitch. The lines are nearly perfect on the pages that were looked at, but the olmOCR tests
+stay the same (90 of 352): the recognizer reads "portunity to send a line by him to you" as "fohonly to ere a berie by hen to gore". The letters it was
+trained on were cut by the old finders, which chop words and merge lines.
+Cutting 200 pages of Library of Congress letters again with the new finder gave only 3 to 8 % more usable text (2,418 lines against 2,358, and 3,014 against
+2,851), nearly all of it typed. The transcripts keep the line breaks on 16 of 200 pages, so lines cannot be matched by their number, and keeping lines by
+their position between two good ones adds about 1 to 3 %, some of them wrong. The line finding of section 11 is done, without a gain in the score. Old handwriting
+needs a recognizer trained for it (stage 6, about 40 Colab units).
+
+**Letter models.** `models/indic_letters.bin` (665 KB, made by `train/export_letter_lm.py` from the training texts) says for nine scripts how likely a letter is
+after the last three of its word. The recognizer uses it only for lines below a confidence of 0.985 and never for digits. Errors:
+
+| Set | Without | With |
+|---|---|---|
+| Scanned words, validation | 2.49 % | 2.10 % |
+| Printed lines, validation | 3.48 % | 2.37 % |
+| Mozhi test, character accuracy | 97.48 % | 97.92 % |
+| Mozhi line pages, character accuracy | 94.96 % | 95.76 % |
+
+Every language gains on every set. The printed lines come from the same generator as the training texts, so their gain is flattered.
+
+## 18. Table-structure model: first tests (26 and 27 December)
+
+Question: does a small model find columns and rows clearly better than the rules? If not, this part stops here.
+
+- **Model** (`research/table_net.py`): 0.95 million weights, float for now. It sees the words of one table (place, shape, hashed text), 128 places across the table and the text lines. It answers where the column borders are and which line begins a new row. It copies no text.
+- **Data**: FinTabNet.c and a third of PubTables-1M (both CDLA-Permissive 2.0), word boxes and structure only. A tenth of the companies and papers is kept for validation and never trained on; the official test part is left out.
+- **Augmentation** (`research/table_aug.py`): every sample is made afresh. About 60 % are set again from the cell contents with other widths, alignments, line breaks, spacing, and some of the rows and columns. Most samples then get the damage of scans and OCR: skew, waves, uneven boxes, joined and split words, misread letters, lost words, specks. It works on word boxes, not on pixels: the model never sees the image.
+- **Label repair**: the boxes of FinTabNet.c cut through leader dots, so part of the dots counted as numbers. Leader dots are removed before training, and must be removed before the model is asked.
+- **Rules on 749 validation tables of FinTabNet.c** (no ruling lines given, so this is a little unfair to them):
+
+| | relation F1 | table exactly right | columns | rows |
+|---|---|---|---|---|
+| as printed | 0.873 | 0.491 | 0.908 | 0.724 |
+| augmented | 0.710 | 0.280 | 0.712 | 0.511 |
+
+**First answers (27 December).** The float model at a third of its training, put into the parser in place of the rules' grid but inside the regions that the rules find,
+on the tuning half of the ParseBench-2 table pages (weighted): rules 61.4, model on tables without a drawn grid 62.7, model on all tables 60.6. So drawn grids stay with the rules.
+
+**Leak found.** 35 papers of the benchmark (58 tables, behind `complex_table_headers`) were in the PubTables-1M sample of this float model. It will not ship and teaches no other
+model; its numbers for `complex_table_headers` do not count. `research/table_benchmark_papers.json` keeps all 101 papers out of every later run.
+
+**W1A8 in the parser, unfinished (step 52,000 of the first run):** 61.2, below the rules (61.4). Taking the better of the two on every page would give 64.7. Two causes that more training
+does not remove: the model did not see ruling lines, and 128 places are too few for tables of 30 columns. The next run has synthetic ruling lines, 192 places and repeated
+columns, and starts from those weights.
+
+**What ships is W1A8:** 1-bit weights and 8-bit activations in all large layers and in the word table (2.6 of 2.7 million weights); the small layers for the 20 features and the
+answers are not 1-bit. It is trained from scratch with straight-through signs; `--rule ivon` and `--rule bayes` learn the same model with IVON-sign or BayesBiNN 2.0 for comparison.
+
+## 19. Charts, second round (27 December)
+
+Tuning half 63.5 -> 67.3, check half 51.9 -> 55.2 (looked at once, for confirmation). 1,710 other pages (olmOCR dev set and ParseBench-2 tables, tuning half) did not change.
+New: pies and rings (share of a slice = its area, printed values where they agree), single and stacked areas, categories in two levels ("2020 Q2"), sideways names,
+scales on the right. The three scatter pages with a score of zero are pictures and stay unread.
+
+Third round, same night: tuning half 67.3 -> 69.2, check half 55.2 -> 56.3; 350 other pages did not change. New: bar panels side by side that share their row names,
+stacks drawn as nested bars, two-digit years, one series in two shades, numbers of a line that crosses the bars. About 1.2 of the 1.9 points come from one report.
+
+## 20. The table model is in the parser (27 December)
+
+`models/table_1bit.bin` (0.47 MB, W1A8, 0.95 million weights; all models together 4.98 of 5 MB). It sets the grid of every table without drawn columns. Drawn grids stay with the rules.
+Without the file the parser works with the rules alone.
+
+| | rules | with the model |
+|---|---|---|
+| ParseBench-2 table pages, tuning half (weighted) | 61.42 | 63.97 |
+| ParseBench-2 table pages, check half (looked at once) | 58.74 | 60.64 |
+| olmOCR-bench tables, dev half | 76.7 | 77.6 |
+
+Every one of the five ParseBench-2 table groups gains on both halves. The other olmOCR groups that were tested (headers and footers, columns, tiny text) did not change.
+
+- **Final training:** 202,000 steps on a T4 with synthetic ruling lines, 192 places and repeated columns. Validation tables fully right: 72 % as printed, 67 % with scan damage.
+- **The model alone was not enough.** Put in as it was, it lost 3 points on olmOCR tables (76.7 -> 73.4). What it needed around it (`TableNet::rebuild`): words one space apart
+  answer together; the words of a text line vote on their row; a number under a number begins a new row; borders and rows of the rules count when the model gives them at least 15 %;
+  no columns that hold only spanning cells; and when it is unsure about columns or rows, the grid of the rules stays.
+- **Straight-through signs against Bayesian rules**, 8,000 steps each on the same data: loss 1.29 (straight-through), 1.40 (IVON-sign), 1.89 (BayesBiNN); tables fully right as printed
+  12.9 %, 9.4 %, 2.5 %. Straight-through stays. A longer run could still order the first two differently.
+- **Speed:** 15 ms for a table of 240 words. The table group of the gate takes about 66 ms a page against 57 ms for the release, measured side by side; the times were noisy that day,
+  so the gate has to confirm it on a quiet machine. (The recorded 41 ms of the release cannot be reached on this machine at present, by the release either.)
+- **Next lever:** tables that stand close together are read as one (24 of 242 pages in the heaviest group score zero, several for this reason). The model could learn to mark the first
+  line of a new table from stacked pairs of training tables.
+
+**Fault of the release found on the way:** the English word list was looked for in the working folder only. A server started elsewhere with `--models-dir` ran without it and without a
+warning: scans were read slightly worse, and pages with broken fonts came out as garbage. The published numbers are not affected, they were measured from the project folder. Fixed.
+
+## 21. Small pictures of tables, confidence, and the next recognizer (27 December, running)
+
+- **Largest hole found:** 55 of the 78 `complex_table_headers` pages of the tuning half are pictures about 490 pixels wide; 44 of them scored zero. Now they are enlarged smoothly and
+  stretched in contrast, taken as one table, and cells such as `n = 115` stay text. Cells read right: 30 % -> 39.5 %; pictures with one table of the right size: about 10 -> 22 of 55. The group
+  score moves little (20.4 -> 21.7), because one wrong letter costs a row. Scans, tables and tiny text of olmOCR (dev) kept their scores.
+- **Reading is the limit there:** the shipped recognizer has 20 % wrong letters on such print, 3 to 6 % on normal print. `research/prepare_screen_lines.py` makes that print from real table cells.
+- **Round v18, on the laptop:** 27 % small screen print; the rest is Indic, European Latin and handwriting, so that nothing is forgotten. `--guard` measures the shipped model on every set and
+  language and lets a checkpoint that reads one of them worse lose the choice. `augment.screen` gives the same damage to every script while training; handwriting now gets the strong augmentation.
+- **Confidence in JSON:** `confidence` per block, `cell_confidence` for tables read from pixels, `grid_confidence` for tables set by the table model. The last one is a probability: measured on 3,000
+  validation tables, half with scan damage; on the unseen half the mean gap to the true share was 0.026. The reading confidence was measured later, with v18 (section 27).
+
+**Training tables were being thrown away (found 27 December, by the session that tests looped models).** `parse()` counted captions and text around a table as strays and refused the table. The
+shipped table model therefore learned from 38,676 of 304,091 tables, those without text around them. Checked on 5,500 sampled tables: PubTables-1M 7 % -> 99 % usable, FinTabNet.c 32 % -> 98 %, no
+table lost or changed. On the kind it never saw, the shipped model gets 74 % fully right as printed, against 82 % on the kind it knows; its grid confidence holds on both. Validation now keeps the two
+kinds apart (`val`, `new`). Open: whether training on all tables raises the benchmark scores.
+
+## 22. Reading the output by hand (27 December)
+
+The owner looked at a comparison page and found that OCRia-nano-1 reads well although we pass more tests. Seven random pages were read against the original: ours was better on two, OCRia on one (a slide), four
+were level or failed on both sides. **The olmOCR tests do not see what a reader sees:** after the changes below 398 of the development pages differ and the score is the same (71.3). ParseBench-2,
+tuning half: text 64.46 -> 64.60, formatting 82.18 -> 83.19.
+
+- **Fixed:** nested lists; raised and lowered letters (`u<sub>total</sub>`); one paragraph per reference; captions apart from the text; tables after the text beside them in two-column pages;
+  section numbers with their headings; headings by type size; no tables from scraps of handwriting; list items that go on with a capital letter; frames around links are no underlines.
+- **Text that was lost:** a legal notice at the foot of a page was dropped as a running foot except for its last line. Paragraphs at the page edge are now kept.
+- **Accepted:** two tests of olmOCR fail because they expect `S K` where the page has a lowered K.
+- **Still worse than it should be:** papers from the 1990s with Type 3 fonts have no headings; words that a PDF draws twice come out twice; pull quotes break into parts; handwriting and
+  determinants are not read. Rule for later work: read a fresh random sample by hand before a release, not only the scores.
+
+## 23. 200 real documents (27 December)
+
+Pages of the National Archives and the Library of Congress (olmOCR-mix-1025, ODC-BY; none of them is a benchmark page), parsed without a crash or an error. Words found: 73 % on the National Archives
+(typed letters, forms, some handwriting), 41 % on the Library of Congress (mostly handwriting). These pages serve to find faults and are also training material for the recognizer, so the numbers are no score.
+
+- **Speed fault:** a scan with a colour profile took up to 78 s, nearly all of it in `pdftoppm -gray`, which sends every pixel through the profile. Such pages are now rendered in colour and made gray by us: 78 s -> 4 s.
+- **Mirrored scans** (thin paper scanned from behind) came out as garbage. When hardly a line reads, a few lines are tried mirrored, and the page is turned over if they read clearly better.
+- **Pictures and posters:** single stray signs, also of other scripts, are dropped on pages with six or more of them.
+- Words that a PDF draws twice come out once; papers with Type 3 fonts get their section headings.
+- **Open:** blurred carbon copies (a typed profit and loss statement: right table, wrong letters) and handwriting; both depend on the recognizer round that is running. Still to test: phone photos, invoices, Indian-language scans.
+
+**Recognizer round, corrected:** after 192,000 lines the small print was at 10.9 % errors (from 20.3 %), but Indic words had gone from 2.6 to 3.1 % and old print from 3.2 to 3.9 %. The guard showed it; the round
+starts again from its best checkpoint with half the learning rate, twice the tie to the shipped model, less small print, and the real letters.
+
+## 24. Phone photos and white text on dark ground (27 December)
+
+Test set: 40 English pages of Real5-OmniDocBench (Apache-2.0; real phone photos of printed pages), each in five conditions. It is only used for measuring, never for training. Score: share of the words of the page
+that come out (recall). The new steps were developed on these same 40 pages, so the "now" column is a little flattering; the other 1,315 pages of the set are untouched.
+
+| Condition | before | now |
+|---|---:|---:|
+| flat scan | 0.854 | 0.922 |
+| tilted | 0.625 | 0.887 |
+| bent paper | 0.766 | 0.814 |
+| bad light | 0.773 | 0.866 |
+| photo of a screen | 0.799 | 0.881 |
+
+What was added (`src/vision/photo.cpp`):
+
+- **The sheet is found and flattened.** Each side of the sheet is a curve on which the picture steps from dark to light. Slant and curl are undone together. A side outside the picture is taken parallel to the opposite one. An edge
+  does not count when paper just as light goes on beyond it, so no column is cut off.
+- **Even light.** The page is divided by the brightness of the paper when that varies (shadow of a hand, a lamp from one side).
+- **White letters on dark ground** (slides, banners, table headings) could not be read at all, also in plain scans: three slides went from nearly nothing to nearly everything. A dark area is turned over only
+  when the recognizer then reads clearly more there, so photographs and pages in deep shade stay as they are.
+- **Headlines** many times larger than the text are looked for in a smaller copy of the page. One is taken only when it reads surely and reads more than the lines found there before.
+- The test for sideways pages uses both line finders; without a sheet a photo may lean up to 20 degrees; PNG files are turned upright by their EXIF tag, as JPEG files already were.
+
+The steps for sheets and dark areas also run on scanned PDF pages. olmOCR-bench dev stays at 71.3. The first version, before dark areas and headlines, changed none of 40 archive pages by more than 0.013. In JSON, the coordinates of a photo refer to the flattened page.
+
+**Open:** strongly crumpled paper (the curl is taken from the edges only), motion blur, white-on-black print in pictures that are photographs at the same time, and speed (4 to 9 seconds for a 12-megapixel photo while a training runs
+on the same laptop).
+
+**Recognizer training:** single states of 1-bit weights swing between the languages (Indic words 2.4 % errors at 128,000 lines, 2.8 % at 192,000). `train_rec.py --ema 0.999` keeps a running average, which is what gets checked and kept.
+The first check of the average, at 256,000 lines, is the best so far: every set is better than with the shipped model (Indic words 2.49 against 2.56 %, small print 11.3 against 20.3 %, typed and handwritten letters 15.0 against 17.0 %).
+
+**Table model trained on all 304,091 tables** (192,000 steps, Colab; the shipped one saw 39,000 of them). The model alone is better, most of all on tables with text around them:
+
+| Validation tables fully right | shipped | new |
+|---|---:|---:|
+| as printed | 72.7 % | 74.4 % |
+| with scan damage | 67.3 % | 70.4 % |
+| with scan damage and text around | 60.6 % | 66.0 % |
+
+In the parser most of that does not arrive. ParseBench-2 tables, tuning half: 64.60 -> 64.83 (95 % interval of the difference -0.4 to +0.9; 114 of 893 pages changed). olmOCR tables dev: 78.3 -> 77.5 (6 tests won, 11 lost of 644, which can be chance).
+Insurance filings, 72.0 -> 70.1, is the only group with a difference beyond chance. Of its largest losses, one page has a better header than before (right column names where the shipped model mixes two up) and two merge a label cell with the sentence beside it.
+The limits and votes around the model were set with the shipped weights, which favours them. Decided on 27 December: the shipped weights stay for now (changed on 28 December, section 26). Before the new ones are judged for good, the rules need to be fitted to them.
+
+## 25. Indian-language pages (28 December)
+
+Test set: the small split of Sarvam Indic OCR Bench (Apache-2.0; 918 text blocks of real pages in 18 languages we support, 19th century to today). Only for measuring; its full test split is untouched. Empty output counts as wrong. Same recognizer in both columns; the steps
+were developed on these blocks.
+
+| | before | now |
+|---|---:|---:|
+| words right | 50.7 % | 63.2 % |
+| characters right | 75.5 % | 85.2 % |
+| empty blocks | 28 | 1 |
+
+Mozhi (single clean words, 97.9 % of characters) had hidden this gap. Most of it was line finding, not reading:
+
+- **Signs back to their lines** (`gather_signs`): vowel signs above and half letters below were cut off or taken for lines of their own, so lines were read without them. On pages in Indian scripts both line finders now run on the whole
+  page, every sign goes to the line it touches, and the set that reads the most text surely is kept. A line is read with and without its signs when they could belong to the next line.
+- **Cut-outs get margins** (`set_on_page`): in a picture of one line or paragraph the stems of large letters were erased as table rules.
+- **Indian text is no formula:** the page network took some lines for formulas and replaced them.
+- **Letters that only the page tells apart** (`settle_scripts`): Assamese and Bengali ra, and the visarga of Sanskrit that reads as a colon.
+
+Checks: 120 photos score the same as before; of 431 olmOCR dev pages one differs (scribble in both versions). Pages in Indian scripts take up to twice as long.
+
+**Open:** Sanskrit (31.7 % of words), Odia (44.4 %) and Dogri (46.1 %), very small print, old print, handwriting: reading errors, for the recognizer. About a quarter of the remaining loss is text of neighbouring blocks that is on the picture but not in the transcript.
+
+**Receipts, first test:** 80 of 361 receipts of the SROIE test part (CC-BY-4.0, only for measuring): 75.5 % of the words found, totals 89 %, dates 85 %, company names 47 % right. The errors are till-printer fonts (RM read as RH, MART as HART).
+
+## 26. Table model on all tables, compared again with limits of its own (28 December)
+
+The limits that decide when the model is overruled had been set with the shipped weights. Both models got their own, from the certainty logged for every table: doubt about the columns 0.10 (shipped) and 0.15 (new) instead of 0.06, doubt about the rows 0.14 instead of 0.10, and no limit on
+words outside their columns.
+
+| | ParseBench-2 tables, tuning half | same, untouched half | olmOCR tables dev |
+|---|---:|---:|---:|
+| shipped weights, old limits | 64.60 | 61.17 | 78.2 |
+| shipped weights, new limits | 64.95 | 61.61 | 78.5 |
+| new weights, old limits | 64.83 | 62.21 | 77.5 |
+| new weights, new limits | 65.13 | 62.38 | 77.7 |
+
+On the untouched half the new weights win by 0.77 over the shipped ones with new limits (95 % interval 0.03 to 1.53) and by 1.21 over what was in the parser (0.51 to 2.03). The loss on insurance filings of the tuning half does not come back there (-0.25). On olmOCR they win 5 tests and
+lose 10 of 642, which can be chance. Blends of the old and new weights (they differ in 9.6 % of the bits) are worse than either.
+
+**Decided on 28 December: the new weights are in `models/table_1bit.bin`**, with `kDoubt` 0.15 and `kAstray` 0.14. The parser gives the tested output on all 305 pages compared. The certainty curve `right_share` was measured for the new weights as well and stays. This replaces the advice of section 24.
+
+## 27. Recognizer v18 finished (28 December)
+
+900,000 lines on the laptop: small screen print, European Latin, letters of archives, all Indian scripts and handwriting, averaged weights. Same parser in both columns.
+
+| | shipped (v16) | v18 |
+|---|---:|---:|
+| Mozhi words, six languages, characters right | 97.92 % | 98.20 % |
+| Indian-language blocks, words right | 63.2 % | 64.7 % |
+| tables in pictures (ParseBench-2, tuning half) | 23.0 | 31.7 |
+| olmOCR dev overall | 70.3 | 70.8 |
+| of which old scans | 25.6 | 27.8 |
+| of which old scanned math | 40.2 | 39.3 |
+| receipts, words found | 75.5 % | 79.3 % |
+| phone photos, words found (mean of five conditions) | 87.4 % | 88.0 % |
+
+Losses: English blocks of the Indian-language set 91.3 -> 89.3 % of words (51 blocks, at the edge of chance; the largest is one block set as a table), old scanned math (7 tests won, 11 lost), receipt dates 85 -> 80 % (3 won, 7 lost, single letters such as 06/O1/2018, now corrected
+by a rule). Punjabi words are 0.65 points over the limit on one training check, but 75.3 -> 77.2 % on real blocks. Same size and speed.
+
+**Decided on 28 December: v18 is the recognizer in use** (`models/best.binn` points to `rec_retnet_13lang_d384_v18.binn`). Only local, not in a release yet.
+
+**Reading confidence, now measured** (`eval/confidence.py`: 4,000 lines of eight validation sets, curve fitted on one half and checked on the other). Mean distance between the confidence and the share of characters that are right: 4.5 points with v16 and 2.7 with v18
+as they are, 0.6 with the curve for v18. The JSON output uses that curve, so `confidence`, `cell_confidence` and `conf` are now the share of characters expected to be right. Per kind of print the distance is 0.7 to 3.2 points, largest for handwriting. The limits inside the parser
+still use the confidence as it comes from the network. The curve belongs to v18 and has to be measured again with every new recognizer.
+
+**Next round, running on the laptop** (800,000 lines, from v18): lines of 566 real receipts of the SROIE training part (`research/prepare_receipts.py`; its transcripts are all in capitals, the true case is the spelling the recognizer finds most likely), drawn till-printer lines, and lines
+rich in joined letters of Indian scripts (`prepare_indic_lines.py --joined`), because most errors in Odia and Sanskrit are joined letters. The limits for every language are now those of v18.
+
+## 28. Table grids without training (28 December)
+
+On the tuning half of ParseBench-2, pages with at least 98 % of the words right still lost 18 points of the table score. The shared causes, and what was done:
+
+- **Headings left above the table** (149 pages): `add_headings` takes them in, over several lines, with groups spread over their columns by the line drawn under them or by equal parts. A single phrase over many columns is a title and stays outside.
+- **Tables cut from top to bottom:** `join_beside` joins two parts whose rows line up when the right one has no row names; it also takes in row names on the left of a table of numbers.
+- **Two numbers in one cell** in most rows become two columns (`part_number_pairs`); "24 211" and codes such as "01 15" stay whole.
+- **Second heading rows** above columns of numbers are marked as headings (`mark_heading_rows`), and "$100" over 10 %, 20 %, 30 % spans the three (`spread_groups`).
+
+| | before | after |
+|---|---:|---:|
+| ParseBench-2 tables, tuning half | 66.38 | 67.52 |
+| same, untouched half | 64.16 | 64.94 |
+| olmOCR tables, dev | 78.7 | 79.2 |
+| olmOCR dev, all tests | | 5 won, 0 lost |
+
+Before means recognizer v18 with the old rules. On the untouched half 43 pages are better and 16 worse.
+
+**Formulas, found on the comparison page:** drawn arrows of exact sequences and diagrams are read (`0 \to M \to N \to P \to 0`), a tilde over an equals sign from another font is `\cong`, a word with a superscript right above a subscript is one formula instead of a broken line, and the sign at the end of a proof stays in the text.
+
+Large signs such as a sum hang from a point that may lie in a word of the line above; the word was cut there ("comu ltiplication"). 63 such words on 38 of the development pages from arXiv are whole again; no test changes.
+
+**Open:** tables with one label for several rows of staggered text, forms with cells of running text, several small tables in one frame, tables of two text columns (term and definition), and pictures of tables, which are a matter of reading.
+
+## 29. Plain text of ParseBench-2, and unreadable pages (28 December)
+
+Every wrong, lost or invented number costs a flat 10 points on a page, so small shared slips matter. On the tuning half digital pages lost as much (17.2 points) as scans without a text layer (17.9). Fixed:
+
+- **Large paper was rendered too coarsely:** Legal and A3 pages were read at 115 to 135 dpi, a limit meant for posters. Several pages went from 0 to between 0.4 and 0.8.
+- **A text layer without letters** counted as 100 % English and was trusted; now the page is read from its image (0 to 0.87).
+- **Letter pairs and accented letters whose code table is wrong** (`f_t` shown as "!", `Ccaron` as "#") take the name of the glyph.
+- "15th" with raised letters stays one word, a hyphen at the end of a line stays in a web address, and look-alike letters for apostrophes and quotation marks are replaced.
+
+| | before | after |
+|---|---:|---:|
+| ParseBench-2 text, tuning half | 64.30 | 65.2 |
+| same, untouched half | 61.76 | 62.3 |
+
+Tried without gain: other resolutions than 200 dpi, and replacing the text layer of scans more often (both readings know about equally many words).
+
+**Unreadable text:** on a page where less than 70 % of the characters are expected to be right and hardly any line is read surely, Markdown and LaTeX show *[illegible]* instead of noise (`hide_illegible`). JSON keeps every line with its confidence. 30 of 67 old scans of the olmOCR development half get the note; no test changes. Receipts are as before, Indian-language blocks
+64.71 -> 64.69 % of words (3 blocks). One of 40 badly lit photos, a newspaper of which a third of the words were right, is hidden as well.
+
+olmOCR tables: 2 tests won and 3 lost on one page.
+
+## 30. Recognizer v19 (28 December)
+
+The round described at the end of section 27 is finished (800,000 lines from v18, on the laptop). Its best checkpoint (step 24,000) and its last one were compared with v18, all with the same parser:
+
+| | v18 | v19 (best) | last |
+|---|---:|---:|---:|
+| olmOCR dev, seven categories without arXiv | 70.9 | 71.4 | 71.2 |
+| of which old scans | 27.8 | 29.8 | 28.4 |
+| of which old scanned math | 39.3 | 40.2 | 41.0 |
+| of which tables | 79.0 | 80.7 | 80.6 |
+| of which long tiny text | 85.0 | 84.3 | 84.3 |
+| receipts, words found | 79.4 % | 89.4 % | 89.4 % |
+| receipts, right date / total | 84 / 89 % | 90 / 94 % | 90 / 94 % |
+| tables in pictures (ParseBench-2, 78 pages) | 31.6 | 34.7 | 34.3 |
+| Mozhi, characters, six languages | 98.20 % | 98.37 % | 98.42 % |
+| Indian-language blocks, words | 64.7 % | 65.2 % | 65.4 % |
+
+Phone photos are unchanged. Losses: long tiny text (2 of 306 tests), Malayalam blocks 67.6 -> 65.6 % and Punjabi 77.2 -> 75.6 % of words (51 blocks each), although single Malayalam words improve.
+
+The receipts of this test come from the test part of the collection whose training part was used, so the gain on receipts from elsewhere may be smaller.
+
+**The best checkpoint is the recognizer in use** (`rec_retnet_13lang_d384_v19.binn`, same size). The confidence curve was measured again: 2.6 points from the truth as it comes, 0.6 with the curve.
+
+## 31. Release 0.3.0 (28 December)
+
+- **Gate passed** with `--allow-slower`, on the user's decision: speed is left for later work on the 1-bit kernels. olmOCR 69.4 -> 70.3, ParseBench-2 67.5 -> 70.7, Mozhi 97.5 -> 98.4 %, models 4.98 MB (limit 5).
+- **Untouched half of ParseBench-2:** tables 53.1 -> 60.6, charts 47.5 -> 56.3, text 61.7 -> 62.8. **Held-out olmOCR:** 69.5 -> 70.2; tables +3.5 and tiny text +4.4, but old scans 15.5 -> 13.8 (3 tests) and multi-column 68.2 -> 67.4 (3 tests).
+- **281 unused receipts:** 86.8 % of the words. They exposed a memory fault: the black ground beside a pale receipt counted as a letter and the page grew to gigabytes (fixed, with a test).
+- **Speed, side by side:** old scans 703 -> 1093 ms, table pages 49 -> 73, scanned maths 923 -> 988. Of a scan's time, the check for mirrored pages and the search for handwriting take 200 to 400 ms; on digital table pages the table model takes 5 to 14 ms. Running the check for turned pages on all cores brings such a page from 2.0 to 1.3 s with the same output; not in this release, because every change of the program asks for the full tests again.
+- **Read by hand (8 random pages):** letters of slanted watermarks between the lines (2 pages, older than this release), a legible letter by hand shown as *[illegible]*, a slide whose bullets run into the table beside them.

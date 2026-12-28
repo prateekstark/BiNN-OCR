@@ -19,6 +19,8 @@ struct LineBox {
     float h() const { return y1 - y0; }
     // Baseline shape inside the box: dy(x) = slope * (x - xref) + curve * (x - xref)^2 (scanned pages only).
     float xref = 0.f, slope = 0.f, curve = 0.f;
+    float grown_up = 0.f, grown_down = 0.f;  // by how much signs made the box taller
+    bool whole = false;             // the crop keeps rows with little ink: signs above and below the letters
 };
 
 struct FlowLink {

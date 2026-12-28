@@ -31,7 +31,7 @@ def load_bench_summary():
     pb = json.load(open("eval/parsebench2_official.json"))
     mozhi = json.load(open("eval/mozhi_vs_ocria.json"))
     release = json.load(open("eval/release.json"))
-    size = {k: os.path.getsize(f"models/{k}.binn") for k in ("best", "math_1bit", "pagenet_multi_1bit")}
+    size = {k.split(".")[0]: os.path.getsize(f"models/{k}") for k in ("best.binn", "math_1bit.binn", "pagenet_multi_1bit.binn", "table_1bit.bin", "indic_letters.bin")}
     return full, pb, mozhi, release["mozhi"], f"{sum(size.values()) / 1e6:.2f} MB", f"{size['best'] / 1000:,.0f} KB"
 
 
@@ -169,10 +169,11 @@ def build():
     p2.text = f"From First Principles (Tokenization, Losses, Decoding & Parsing) to the Complete {total} Pure C++20 1-Bit BiNN-OCR Implementation"
     p2.font.size = Pt(18); p2.font.color.rgb = CYAN; p2.font.name = "DejaVu Sans"; p2.space_before = Pt(14)
 
-    add_card(s, 0.8, 4.3, 3.7, 2.2, f"3-Model 1-Bit Stack ({total})", [
-        f"Rec-RetNet v16: {rec} (13 langs + cursive)",
+    add_card(s, 0.8, 4.3, 3.7, 2.2, f"4-Model 1-Bit Stack ({total})", [
+        f"Rec-RetNet v19: {rec} (13 langs + cursive)",
         "PageNet-Multi v4: 186 KB (8 layout heads)",
         "BiMathNet v7: 2.17 MB (2D Vision-to-LaTeX)",
+        "TableNet: 468 KB (table grids)",
     ], accent=GREEN, body_pt=11.5)
     add_card(s, 4.8, 4.3, 3.7, 2.2, "Pure C++20 / AVX2 Engine", [
         "Zero Python runtime, zero GPU in prod",

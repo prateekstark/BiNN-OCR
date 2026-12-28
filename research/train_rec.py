@@ -13,7 +13,7 @@ from data_rec import DATA, Mix, Split, collate
 from optim import make
 
 SOURCES = "train13_v2:0.34,mozhi_full:0.36:join,old_scans_train:0.14,cursive_train:0.06,fin_tables_train:0.06,inline_math:0.04"
-VALS = dict(mozhi_val=0.35, val13=0.25, old_scans_val=0.15, tiny=0.15, cursive_val=0.10, letters_val=0.20, latin_val=0.15, spaced_val=0.10)  # weights of the selection score; missing sets do not count
+VALS = dict(mozhi_val=0.35, val13=0.25, old_scans_val=0.15, tiny=0.15, cursive_val=0.10, letters_val=0.20, latin_val=0.15, spaced_val=0.10, screen_val=0.25, receipt_val=0.20)  # weights of the selection score; missing sets do not count
 
 
 def edit(a, b):
@@ -46,7 +46,7 @@ def gpu_temp():
 class Evaluator:
     def __init__(s, chars, langs, dev, limit):
         s.chars, s.dev, s.langs = chars, dev, langs
-        s.sets = {}
+        s.sets, s.guard, s.slack, s.forgotten = {}, {}, 0.004, {}
         for name in VALS:
             f = "old_scans_val" if name == "tiny" else name
             if os.path.exists(f"{DATA}/{f}.npz"):
@@ -78,7 +78,20 @@ class Evaluator:
             out[name] = float((err[have] / tot[have]).mean())
             by_lang[name] = {sp.langs[l]: round(float(err[l] / tot[l]), 4) for l in np.flatnonzero(have)}
         ws = sum(VALS[n] for n in out)
-        return sum(VALS[n] * v for n, v in out.items()) / ws, out, by_lang
+        score = sum(VALS[n] * v for n, v in out.items()) / ws
+        # Forgetting: a language (or a set of English lines, such as handwriting) that reads worse than the guard model costs extra.
+        s.forgotten = {f"{n}/{l}": round(v - s.guard[n][l], 4) for n, r in by_lang.items() for l, v in r.items() if n in s.guard and l in s.guard[n] and v > s.guard[n][l] + s.slack}
+        return score + 0.25 * sum(v - s.slack for v in s.forgotten.values()), out, by_lang
+
+    def set_guard(s, path, slack=0.004):
+        """Errors of the model at `path` on every set and language become the limits of later checkpoints."""
+        k = torch.load(path, map_location="cpu", weights_only=False)
+        net = model.Rec(model.Cfg(**k["cfg"]), len(k["chars"]) + 1, len(k["langs"])).to(s.dev)
+        net.load_state_dict(k["net"])
+        chars, s.chars = s.chars, k["chars"]
+        _, sets, by_lang = s.run(net)
+        s.chars, s.guard, s.slack = chars, by_lang, slack
+        print("GUARD", json.dumps({n: round(v, 5) for n, v in sets.items()}), flush=True)
 
 
 def main():
@@ -93,9 +106,12 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--warm-start", default="", help="copy every tensor whose name and shape match, on a fresh start")
     ap.add_argument("--anchor", type=float, default=0, help="weight of a KL term to the readings of the warm start; plain training otherwise undoes its RL gains")
+    ap.add_argument("--guard", default="", help="checkpoint whose errors per set and language are the limits: more costs extra in the choice of best.pt")
     ap.add_argument("--freeze-bn", action="store_true", help="keep the BatchNorm statistics of the warm start, in training too, as the RL trainer does: batches of one "
                     "source have other statistics than the average, and a model tuned with fixed ones loses its gains")
-    ap.add_argument("--free", default="letters,latin,spaced", help="sources without the anchor (comma list of name parts): what the warm start cannot read yet")
+    ap.add_argument("--ema", type=float, default=0, help="running average of the weights (0.999 = about 1000 steps); it is what gets checked and kept as best.pt, "
+                    "because single states of 1-bit weights swing between the languages")
+    ap.add_argument("--free", default="letters,latin,spaced,screen,receipt,joined", help="sources without the anchor (comma list of name parts): what the warm start cannot read yet")
     ap.add_argument("--amp", choices=["no", "fp16", "bf16"], default="no")
     ap.add_argument("--every", type=float, default=64e3, help="lines between validations")
     ap.add_argument("--save-minutes", type=float, default=10)
@@ -146,6 +162,11 @@ def main():
         new.update({n: old[n] for n in hit})
         net.load_state_dict(new)
         print(f"warm start: {len(hit)} of {len(new)} tensors copied", flush=True)
+    avg = None
+    if a.ema:
+        assert a.freeze_bn, "the average would need BatchNorm statistics of its own"
+        avg = {n: v.detach().clone().float() for n, v in net.named_parameters()}
+        if k and "avg" in k: avg = {n: v.to(dev) for n, v in k["avg"].items()}
     ref = None
     if a.anchor:
         rk = ws or torch.load(a.warm_start, map_location="cpu", weights_only=False)
@@ -157,6 +178,9 @@ def main():
                           sources=a.sources, bs=a.bs, amp=a.amp)), flush=True)
 
     ev = Evaluator(chars, langs, dev, a.val_limit)
+    if a.guard: ev.set_guard(a.guard)
+    if k and k.get("vals", sorted(ev.sets)) != sorted(ev.sets):
+        best = 9.0  # scores over other validation sets do not compare
     scaler = torch.amp.GradScaler("cuda", enabled=a.amp == "fp16")
     amp_type = dict(fp16=torch.float16, bf16=torch.bfloat16).get(a.amp)
 
@@ -181,12 +205,17 @@ def main():
                 yield q.popleft().result()
 
     def augmented(x, w, name, rng):
+        """The line with fresh damage, and whether the reference model is a fair teacher for it."""
         r = rng.random()
-        if "cursive" in name:
-            return augment.mild(x)
-        if r < 0.18:
-            return augment.mild(tiny(x, float(rng.uniform(0.32, 0.7)))).clamp(0, 1)
-        return augment.strong(x, w) if r < 0.48 else augment.mild(x)
+        if "screen" in name:  # damaged when they were made
+            return augment.mild(augment.geometry(x, w).clamp(0, 1) if r < 0.4 else x), False
+        if "cursive" in name or "letters" in name:
+            return (augment.screen(x, w, 0.38 if any(q in name for q in ("mozhi", "13", "indic")) else 0.25), False) if r < 0.08 else (augment.strong(x, w), True) if r < 0.58 else (augment.mild(x), True)
+        if r < 0.16:
+            return augment.screen(x, w, 0.38 if any(q in name for q in ("mozhi", "13", "indic")) else 0.25), False
+        if r < 0.28:
+            return augment.mild(tiny(x, float(rng.uniform(0.32, 0.7)))).clamp(0, 1), True
+        return (augment.strong(x, w) if r < 0.60 else augment.mild(x)), True
 
     def set_bn():
         """BatchNorm statistics from 40 fixed training batches, as the exporter needs them."""
@@ -214,18 +243,24 @@ def main():
         f = f"{a.ckpt}/{name}"
         if not all(torch.isfinite(p).all() for p in net.parameters()):  # never replace a good checkpoint by a broken one
             raise SystemExit(f"weights are not finite at step {step}; {name} was not written")
-        torch.save(dict(step=step, seen=seen, run=run, best=best, net=net.state_dict(), opts=[o.state_dict() for o in opts],
-                        cfg=vars(c), chars=chars, langs=langs, sources=a.sources, total=a.total), f + ".tmp")
+        torch.save(dict(step=step, seen=seen, run=run, best=best, net=net.state_dict(), opts=[o.state_dict() for o in opts], **(dict(avg=avg) if avg and name == "last.pt" else {}),
+                        cfg=vars(c), chars=chars, langs=langs, sources=a.sources, total=a.total, vals=sorted(ev.sets)), f + ".tmp")
         os.replace(f + ".tmp", f)
 
     def validate():
         nonlocal best
         set_bn()
+        own = {n: v.detach().clone() for n, v in net.named_parameters()} if avg else None
+        def put(weights):
+            with torch.no_grad():
+                for n, v in net.named_parameters(): v.copy_(weights[n])
+        if avg: put(avg)
         score, sets, by_lang = ev.run(net)
         if score < best:
             best = score
-            save("best.pt")
-        rec = dict(step=step, seen=seen, loss=round(run or 0, 4), score=round(score, 5), **{n: round(v, 5) for n, v in sets.items()},
+            save("best.pt")  # with the average as its weights
+        if avg: put(own)
+        rec = dict(step=step, seen=seen, loss=round(run or 0, 4), score=round(score, 5), **{n: round(v, 5) for n, v in sets.items()}, forgotten=ev.forgotten,
                    by_lang=by_lang, minutes=round((time.time() - t_start) / 60, 1))
         with open(f"{a.ckpt}/val.jsonl", "a") as fv:
             fv.write(json.dumps(rec) + "\n")
@@ -250,13 +285,13 @@ def main():
                 g["lr"] = l * f
         torch.manual_seed(a.seed * 1000003 + step)
         x, w = to_ink(x, dev), torch.as_tensor(w, device=dev)
-        x = augmented(x, w, name, rng)
+        x, fair = augmented(x, w, name, rng)
         with torch.autocast("cuda", amp_type, enabled=amp_type is not None):
             out, sc = net(x, w)
         lp = out.float().log_softmax(-1)
         loss = F.ctc_loss(lp.transpose(0, 1), y.to(dev), w // 4, yl.to(dev), zero_infinity=True)
         loss = loss + 0.2 * F.cross_entropy(sc.float(), lg.to(dev))
-        if ref is not None and not any(n in name for n in a.free.split(",")):
+        if ref is not None and fair and not any(n in name for n in a.free.split(",")):
             with torch.no_grad(), torch.autocast("cuda", amp_type, enabled=amp_type is not None):
                 want = ref(x, w)[0]
             want = want.float().log_softmax(-1)
@@ -277,6 +312,10 @@ def main():
                 print(f"step {step}: gradient is not finite, skipped", flush=True)
         scaler.update()
         step, seen = step + 1, seen + a.bs
+        if avg:
+            with torch.no_grad():
+                names, now = zip(*net.named_parameters())
+                torch._foreach_lerp_([avg[n] for n in names], [v.detach().float() for v in now], 1 - a.ema)
         if step % 20 == 0 or run is None:
             v = loss.item()
             bad = 0 if math.isfinite(v) else bad + 1  # half precision may overflow once; the scaler skips that step

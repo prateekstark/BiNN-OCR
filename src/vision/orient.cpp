@@ -9,8 +9,7 @@ namespace binnocr {
 namespace {
 
 // Mean confidence of the longest lines; short readings count less, because noise reads as one or two sure characters.
-float reading_score(const GrayImage& img, const Recognizer& rec) {
-    auto boxes = detect_text_lines(img, 0, "rot");
+float reading_score(const GrayImage& img, const Recognizer& rec, std::vector<LineBox> boxes) {
     if (boxes.empty()) return 0.f;
     std::sort(boxes.begin(), boxes.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
     const int k = std::min<int>(6, static_cast<int>(boxes.size()));
@@ -21,6 +20,11 @@ float reading_score(const GrayImage& img, const Recognizer& rec) {
         sum += r.confidence * std::min(1.f, static_cast<float>(r.text.size()) / 12.f);
     }
     return sum / static_cast<float>(k);
+}
+
+// Either line finder may be the one that can follow the lines of this page.
+float reading_score(const GrayImage& img, const Recognizer& rec) {
+    return std::max(reading_score(img, rec, detect_text_lines(img, 0, "rot")), reading_score(img, rec, detect_printed_lines(img, 0, "rot")));
 }
 
 }  // namespace

@@ -200,7 +200,7 @@ def align(a):
         y[~ok] = idx["."]
         q = np.concatenate(L); st = np.cumsum([0] + [len(x) for x in L])
         if len(y) * len(q) > 3e8: return [None] * len(L)
-        seg, sc = fit(q.astype(np.float32), st, y, WORD, LINE)
+        seg, sc = fit(q.astype(np.float32), st, y, a.word, a.line)
         r = []
         for (s, e), v, x in zip(seg, sc, L):
             t = truth[s:e].strip(); g = x.argmax(1); g = "".join(name[c] for n, c in enumerate(g) if c and (n == 0 or c != g[n - 1]))
@@ -218,7 +218,11 @@ def align(a):
                     x[1] = x[1] / 2  # the word break explains most of the cost
                     if y2: y2[1] = y2[1] / 2
                     break
-        return [x and (x[0], x[1], len(x[2])) for x in r]
+        # A line whose words fill the space between the words of its neighbours is in the right place, however badly it is read.
+        m = [n for n, x in enumerate(r) if x]; tight = {}
+        for p, n, q in zip([None] + m[:-1], m, m[1:] + [None]):
+            tight[n] = (p is None or seg[n][0] - seg[p][1] <= 1) and (q is None or seg[q][0] - seg[n][1] <= 1) and (p is not None or q is not None)
+        return [x and (x[0], x[1], len(x[2]), tight[n]) for n, x in enumerate(r)]
 
     P, keep = len(z["ids"]), []
     with ThreadPoolExecutor(a.jobs) as ex:
@@ -232,10 +236,11 @@ def align(a):
                 worst = a.worst if cost and np.median(cost) > 0.25 else 0.7  # an easy page has no reason for a bad line
                 for n, x in enumerate(r):
                     if not x: continue
-                    t, v, read = x; i = first[p] + n; w = off[i + 1] - off[i]
+                    t, v, read, tight = x; i = first[p] + n; w = off[i + 1] - off[i]
                     if len(t) < 2 or w / len(t) < 4.3 or w > 1100 or not 0.55 < (read + 1) / (len(t) + 1) < 1.8: continue
                     odd = max(w / len(t) / pitch, pitch / (w / len(t))) if pitch else 1.0
                     if v > -worst and (len(t) >= 6 or v > -0.3) and odd < (1.6 if len(t) < 10 else 1.4): keep.append((i, t, v, p))
+                    elif a.tight and tight and pitch and len(t) >= 12 and -a.tight < v <= -worst and odd < 1.2: keep.append((i, t, v, p))
             if s // 64 % 10 == 9: print(f"{s + 64} of {P} pages, {len(keep)} lines kept", flush=True)
     def write(out, keep):
         offs = np.concatenate([[0], np.cumsum([off[i + 1] - off[i] for i, *_ in keep])]).astype(np.int64)
@@ -262,6 +267,8 @@ def main():
     d.add_argument("--raw", required=True); d.add_argument("--ckpt", required=True); d.add_argument("--out", required=True)
     d.add_argument("--val", default="", help="write every fortieth page here instead")
     d.add_argument("--device", default="cuda"); d.add_argument("--jobs", type=int, default=8); d.add_argument("--bs", type=int, default=64)
+    d.add_argument("--word", type=float, default=WORD, help="price of leaving out a character of the transcript"); d.add_argument("--line", type=float, default=LINE, help="price of leaving out a character of the reading")
+    d.add_argument("--tight", type=float, default=0, help="also keep lines up to this cost whose words fill the gap between their neighbours")
     d.add_argument("--worst", type=float, default=1.6, help="highest cost per character of a kept line")
     a = p.parse_args(); dict(dump=dump, align=align)[a.cmd](a)
 

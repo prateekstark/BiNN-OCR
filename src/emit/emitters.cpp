@@ -1,5 +1,7 @@
 #include "emit/emitters.h"
 
+#include "text/unicode.h"
+
 #include <string_view>
 #include <vector>
 #include <cstring>
@@ -8,7 +10,7 @@
 #include <cmath>
 #include <cctype>
 #include <cstdio>
-#include <fstream>
+#include <map>
 #include <set>
 #include <sstream>
 #include <unordered_map>
@@ -19,13 +21,8 @@ namespace binnocr {
 namespace {
 const std::unordered_set<std::string>& lexicon() {
     static const std::unordered_set<std::string> lex = [] {
-        std::unordered_set<std::string> s;
-        for (const char* path : {"models/en_lexicon.txt", "../models/en_lexicon.txt"}) {
-            std::ifstream f(path);
-            for (std::string w; f && std::getline(f, w);) s.insert(w);
-            if (!s.empty()) break;
-        }
-        return s;
+        const auto words = english_words();
+        return std::unordered_set<std::string>(words.begin(), words.end());
     }();
     return lex;
 }
@@ -40,6 +37,8 @@ bool join_hyphen(std::string& out, const std::string& next) {
     if (out.size() < 2 || out.back() != '-' || next.empty() || out[out.size() - 2] == '-' || out[out.size() - 2] == ' ') return false;
     const unsigned char p = static_cast<unsigned char>(out[out.size() - 2]), n = static_cast<unsigned char>(next[0]);
     if (n == ' ' || n == '$' || n == '|') return false;
+    // The hyphen in a web address belongs to it.
+    if (const size_t w = out.find_last_of(" \n(<") + 1; out.find("://", w) != std::string::npos || out.compare(w, 4, "www.") == 0) return std::isalnum(n);
     if (std::isdigit(p) || std::isdigit(n) || std::isupper(n)) return std::isalnum(p) && std::isalnum(n);  // keep the hyphen
     if (!(std::islower(p) || p >= 0x80 || std::isupper(p)) || !(std::islower(n) || n >= 0x80)) return false;
     size_t a = out.size() - 1, b = 0;
@@ -71,16 +70,59 @@ int marker_kind(const std::string& t) {
 }
 }  // namespace
 
+// Font size of most of the text; 0 when the sizes are not known.
+static float body_size(const std::vector<const DocLine*>& lines) {
+    std::map<int, size_t> chars;  // in tenths of a point
+    for (const auto* l : lines) if (l->size > 0.f && l->role != "header" && l->role != "pagenum") chars[static_cast<int>(std::lround(l->size * 10))] += l->text.size();
+    if (chars.empty()) return 0.f;
+    return 0.1f * static_cast<float>(std::max_element(chars.begin(), chars.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first);
+}
+
 std::vector<int> attach_list_markers(std::vector<DocLine>& lines) {
     std::vector<int> into(lines.size(), -1);
+    std::vector<const DocLine*> every;
+    for (const auto& l : lines) every.push_back(&l);
+    const float body = body_size(every);
+    auto dash = [](const std::string& t) { return t == "-" || t == "\xE2\x80\x93" || t == "\xE2\x80\x94" || t == "\xE2\x88\x92"; };
+    // A dash begins an item when it stands alone before its line, or when several lines begin so at one place.
+    std::vector<float> dashed;
+    for (const auto& l : lines) {
+        const std::string t = styles_removed(l.text);
+        if (const size_t sp = t.find(' '); sp != std::string::npos && sp + 1 < t.size() && dash(t.substr(0, sp))) dashed.push_back(l.x0);
+    }
     for (size_t i = 0; i < lines.size(); ++i) {
         DocLine& m = lines[i];
         const std::string t = styles_removed(m.text);
         if (const size_t sp = t.find(' '); sp != std::string::npos && sp + 1 < t.size()) {
-            if (marker_kind(t.substr(0, sp)) == 1) m.item = true;
+            const bool line_dash = dash(t.substr(0, sp)) && std::count_if(dashed.begin(), dashed.end(), [&](float x) { return std::abs(x - m.x0) < 2.f; }) >= 2;
+            if (line_dash && m.text.compare(0, sp, t, 0, sp) == 0) m.text.replace(0, sp, "\xE2\x80\xA2");
+            if (marker_kind(t.substr(0, sp)) || line_dash) m.item = line_dash || marker_kind(t.substr(0, sp)) == 1, m.item_x = m.x0;
             continue;
         }
-        const int kind = marker_kind(t);
+        // "2.1" and its heading, set apart by a wide space.
+        const bool number = !t.empty() && t.size() <= 8 && (std::isdigit(static_cast<unsigned char>(t[0])) || (std::isupper(static_cast<unsigned char>(t[0])) && t.size() >= 2 && t[1] == '.')) &&
+                            t.find_first_not_of("0123456789.", 1) == std::string::npos && t.find("..") == std::string::npos;
+        if (number && m.role != "header" && m.role != "pagenum") {
+            const float h = std::max(1.f, m.y1 - m.y0);
+            const auto bold = [](const DocLine& l) { return l.text.size() > 4 && l.text[0] == '\x01' && ((l.text[1] - '0') & kBold); };
+            int best = -1;
+            for (size_t j = 0; j < lines.size(); ++j) {
+                const DocLine& l = lines[j];
+                if (j == i || into[j] >= 0 || l.x0 < m.x1 || l.x0 - m.x1 > 4 * h || std::abs(l.y0 + l.y1 - m.y0 - m.y1) > 0.5f * h || std::abs(l.y1 - l.y0 - h) > 0.25f * h) continue;
+                const std::string u = styles_removed(l.text);
+                const bool title = (l.role == "heading" || (bold(l) && bold(m)) || (bold(l) && l.text.find('\x02') == l.text.size() - 2) || (body > 0 && l.size > 1.12f * body && m.size > 1.12f * body)) && u.size() >= 3 && u.size() < 100 && (std::isupper(static_cast<unsigned char>(u[0])) || static_cast<unsigned char>(u[0]) >= 0x80);
+                if (title && (best < 0 || l.x0 < lines[static_cast<size_t>(best)].x0)) best = static_cast<int>(j);
+            }
+            if (best >= 0) {
+                DocLine& l = lines[static_cast<size_t>(best)];
+                l.text.insert(l.text[0] == '\x01' ? 2 : 0, t + " ");
+                l.x0 = m.x0;
+                m.text.clear();
+                into[i] = best;
+                continue;
+            }
+        }
+        const int kind = dash(t) || t == "o" ? 1 : marker_kind(t);
         if (!kind || m.role == "header" || m.role == "pagenum") continue;
         const float h = std::max(1.f, m.y1 - m.y0), cy = 0.5f * (m.y0 + m.y1);
         int best = -1;
@@ -94,7 +136,7 @@ std::vector<int> attach_list_markers(std::vector<DocLine>& lines) {
         DocLine& l = lines[static_cast<size_t>(best)];
         l.text = (kind == 1 ? std::string("\xE2\x80\xA2") : t) + " " + l.text;
         l.x0 = m.x0;
-        l.item = true;
+        l.item = true, l.item_x = m.x0;
         m.text.clear();
         into[i] = best;
     }
@@ -146,6 +188,90 @@ bool one_heading(const DocLine& a, const DocLine& b) {
 }
 }  // namespace
 
+// "Figure 3. ..." ends here: the next line stands further off than lines of one paragraph do, or begins a wider block.
+static bool caption_ends(const std::vector<DocLine>& block, const DocLine& next) {
+    if (block.empty() || block.size() > 6) return false;
+    const std::string t = styles_removed(block[0].text);
+    size_t n = 0;
+    for (const char* w : {"Figure ", "Fig. ", "FIGURE ", "FIG. ", "Table ", "TABLE ", "Exhibit ", "Chart "}) if (t.compare(0, std::strlen(w), w) == 0) n = std::strlen(w);
+    if (!n || n >= t.size() || !std::isalnum(static_cast<unsigned char>(t[n]))) return false;
+    size_t e = n;
+    while (e < t.size() && (std::isalnum(static_cast<unsigned char>(t[e])) || t[e] == '-' || (t[e] == '.' && e + 1 < t.size() && std::isdigit(static_cast<unsigned char>(t[e + 1]))))) ++e;
+    if (e - n > 6 || e >= t.size() || (t[e] != '.' && t[e] != ':')) return false;  // "Table 2 shows ..." is a sentence
+    const DocLine& last = block.back();
+    const float h = std::max(1.f, std::min(last.y1 - last.y0, next.y1 - next.y0)), gap = next.y0 - last.y1;
+    const float usual = block.size() > 1 ? block[1].y0 - block[0].y1 : 0.35f * h;
+    if (gap > std::max(0.8f * h, usual + 0.4f * h)) return true;
+    return gap > usual + 0.15f * h && next.x0 < last.x0 - 2 * h && next.x1 > last.x1 + 2 * h;
+}
+
+// Lists of references: every entry begins at the edge, its further lines are set in. The line finder takes the set-in lines for
+// new paragraphs or runs all entries together; here every entry becomes one paragraph.
+static void part_references(Document& doc) {
+    for (size_t from = 0; from < doc.blocks.size(); ++from) {
+        size_t to = from;
+        auto plain = [&](const DocBlock& b) { return b.role == "text" && !b.lines.empty() && b.lines[0].item_x < 0 && b.lines[0].page_idx == doc.blocks[from].lines[0].page_idx && b.lines[0].text.compare(0, 2, "$$") != 0; };
+        while (to < doc.blocks.size() && !doc.blocks[from].lines.empty() && plain(doc.blocks[to])) ++to;
+        if (to == from) continue;
+        std::vector<DocLine> all;
+        std::vector<char> begin;
+        for (size_t i = from; i < to; ++i) for (size_t k = 0; k < doc.blocks[i].lines.size(); ++k) all.push_back(doc.blocks[i].lines[k]), begin.push_back(k == 0);
+        bool changed = false, before = false;  // before: the column before was such a list
+        for (size_t a = 0, b; a < all.size(); a = b) {
+            for (b = a + 1; b < all.size() && all[b].y0 > all[b - 1].y0 + 0.3f * (all[b - 1].y1 - all[b - 1].y0) && all[b].x0 < all[b - 1].x1 && all[b].x1 > all[b - 1].x0;) ++b;
+            const size_t n = b - a;
+            std::vector<float> hs, in;
+            float x0 = 1e9f;
+            for (size_t i = a; i < b; ++i) hs.push_back(all[i].y1 - all[i].y0), x0 = std::min(x0, all[i].x0);
+            std::nth_element(hs.begin(), hs.begin() + static_cast<long>(n / 2), hs.end());
+            const float h = std::max(1.f, hs[n / 2]);
+            for (size_t i = a; i < b; ++i) if (all[i].x0 > x0 + 0.6f * h) in.push_back(all[i].x0);
+            size_t edge = 0, set_in = 0, after_end = 0, starts = 0;
+            float mid = 0;
+            if (!in.empty()) { std::nth_element(in.begin(), in.begin() + static_cast<long>(in.size() / 2), in.end()); mid = in[in.size() / 2]; }
+            auto at_edge = [&](size_t i) { return all[i].x0 < x0 + 0.4f * h; };
+            for (size_t i = a; i < b; ++i) {
+                if (at_edge(i)) {
+                    ++edge;
+                    const std::string t = styles_removed(all[i].text);
+                    const unsigned char c = t.empty() ? 0 : static_cast<unsigned char>(t[0]);
+                    starts += std::isupper(c) || std::isdigit(c) || c == '[' || c == '(' || c >= 0x80;
+                    if (i > a) { const std::string p = styles_removed(all[i - 1].text); after_end += !p.empty() && (std::strchr(".)];/", p.back()) || std::isdigit(static_cast<unsigned char>(p.back()))); }
+                } else set_in += std::abs(all[i].x0 - mid) < 0.6f * h;
+            }
+            const bool list = n >= 6 && edge >= 3 && set_in * 4 >= n && (edge + set_in) * 10 >= n * 9 && mid - x0 < 5 * h && starts * 100 >= edge * 85 && after_end * 100 >= (edge - 1) * 85;
+            if (list) {
+                for (size_t i = a; i < b; ++i) begin[i] = at_edge(i);
+                if (!at_edge(a)) begin[a] = !before;  // an entry that began in the column before
+                changed = true;
+            }
+            before = list;
+        }
+        if (changed) {
+            std::vector<DocBlock> made;
+            const DocBlock like = [&] { DocBlock b; b.role = "text", b.page_idx = doc.blocks[from].page_idx; return b; }();
+            for (size_t i = 0; i < all.size(); ++i) {
+                if (begin[i] || made.empty()) made.push_back(like);
+                made.back().lines.push_back(std::move(all[i]));
+            }
+            doc.blocks.erase(doc.blocks.begin() + static_cast<long>(from), doc.blocks.begin() + static_cast<long>(to));
+            doc.blocks.insert(doc.blocks.begin() + static_cast<long>(from), std::make_move_iterator(made.begin()), std::make_move_iterator(made.end()));
+            to = from + made.size();
+        }
+        from = to - 1;
+    }
+}
+
+// A line that stands under the text of a list item, not under its marker, and goes on where the line above has not ended.
+static bool item_goes_on(const std::vector<DocLine>& block, const DocLine& next) {
+    if (block.empty() || block[0].item_x < 0 || next.item_x >= 0 || next.role != "text" || next.page_idx != block[0].page_idx) return false;
+    const DocLine& last = block.back();
+    const std::string s = styles_removed(last.text);
+    const float h = std::max(1.f, last.y1 - last.y0), gap = next.y0 - last.y1;
+    if (s.empty() || std::strchr(".:;!?", s.back()) || gap < -0.4f * h || gap > 0.6f * h || std::abs(next.y1 - next.y0 - h) > 0.3f * h) return false;
+    return next.x0 > block[0].item_x + 0.5f * h && (block.size() == 1 || std::abs(next.x0 - last.x0) < 0.5f * h) && next.x0 < block[0].item_x + 6 * h;
+}
+
 Document assemble_document(const std::vector<DocLine>& lines, const std::vector<FlowLink>& links,
                            int num_pages) {
     Document doc;
@@ -185,8 +311,11 @@ Document assemble_document(const std::vector<DocLine>& lines, const std::vector<
             if (it == succ.end()) break;
             const size_t nxt = it->second.first;
             const std::string& rel = it->second.second;
-            const bool joined = rel == "same" || continues(lines[cur], lines[nxt]);
-            if (!joined || lines[nxt].item) {
+            const bool joined = rel == "same" || continues(lines[cur], lines[nxt]) || item_goes_on(blk.lines, lines[nxt]);
+            // Clearly larger type ends with its line: a heading above its paragraph.
+            const float s0 = lines[cur].size, s1 = lines[nxt].size;
+            const bool larger = s0 > 0 && s1 > 0 && s0 > 1.12f * s1 && blk.lines.size() <= 3 && lines[nxt].y0 > lines[cur].y0 + 0.5f * (lines[cur].y1 - lines[cur].y0) && lines[nxt].text.size() > 30;
+            if (!joined || larger || lines[nxt].item || caption_ends(blk.lines, lines[nxt])) {
                 doc.blocks.push_back(std::move(blk));
                 blk = DocBlock{};
                 blk.role = lines[nxt].role;
@@ -196,11 +325,35 @@ Document assemble_document(const std::vector<DocLine>& lines, const std::vector<
         }
         if (!blk.lines.empty()) doc.blocks.push_back(std::move(blk));
     }
+    part_references(doc);
+    // Short lines in larger type: a heading when they are much larger, or when they carry a section number or a usual name.
+    {
+        std::vector<const DocLine*> every;
+        for (const auto& l : lines) every.push_back(&l);
+        const float body = body_size(every);
+        static const std::unordered_set<std::string> usual = {"abstract", "introduction", "references", "bibliography", "conclusion", "conclusions", "discussion", "results", "methods", "appendix", "acknowledgements", "acknowledgments", "summary", "contents", "background"};
+        for (auto& b : doc.blocks) {
+            if (body <= 0 || b.role != "text" || b.lines.empty() || b.lines.size() > 3 || b.lines[0].item) continue;
+            float least = 1e9f;
+            for (const auto& l : b.lines) least = std::min(least, l.size);
+            const std::string t = styles_removed(b.joined_text());
+            if (least < 1.12f * body || t.size() < 4 || t.size() > 95 || t.find('$') != std::string::npos || std::strchr(".,;:", t.back()) || t.find('@') != std::string::npos) continue;
+            const auto words = 1 + std::count(t.begin(), t.end(), ' ');
+            const size_t letters = static_cast<size_t>(std::count_if(t.begin(), t.end(), [](unsigned char c) { return std::isalpha(c) || c >= 0x80; }));
+            const size_t sp = t.find(' ');
+            const bool numbered = std::isdigit(static_cast<unsigned char>(t[0])) && sp != std::string::npos && sp <= 6 && t.find_first_not_of("0123456789.") == sp && sp + 1 < t.size() && std::isupper(static_cast<unsigned char>(t[sp + 1]));
+            const bool starts = std::isupper(static_cast<unsigned char>(t[0])) || static_cast<unsigned char>(t[0]) >= 0x80;
+            if (letters * 10 < t.size() * 6 || words > 16) continue;
+            if (numbered || (starts && (least > 1.3f * body || usual.count(lower(t))))) b.role = "heading";
+        }
+    }
+    // An item of a list is no heading, however large it is set.
+    for (auto& b : doc.blocks) if (b.role == "heading" && !b.lines.empty() && b.lines[0].item) b.role = "text";
     // A short paragraph set entirely in bold is a heading, unless most of the page is bold.
     size_t bold = 0;
     auto all_bold = [](const DocBlock& b) {
         for (const auto& l : b.lines) {
-            const std::string& t = l.text;
+            const std::string t = scripts_removed(l.text);
             if (t.size() < 5 || t[0] != '\x01' || !((t[1] - '0') & kBold) || t[t.size() - 2] != '\x02' || t.find('\x02') != t.size() - 2) return false;
         }
         return !b.lines.empty();
@@ -259,6 +412,10 @@ std::string map_styles(const std::string& t, F&& mark) {
 
 std::string styles_removed(const std::string& t) { return map_styles(t, [](bool, int) { return ""; }); }
 
+std::string scripts_removed(const std::string& t) {
+    return map_styles(t, [](bool open, int s) { return s & (kSup | kSub) ? std::string() : std::string{open ? '\x01' : '\x02', static_cast<char>('0' + s)}; });
+}
+
 std::string styles_to_markdown(const std::string& t, int drop) {
     return map_styles(t, [&](bool open, int s) {
         s &= ~drop;
@@ -268,7 +425,11 @@ std::string styles_to_markdown(const std::string& t, int drop) {
             if (s & kStrike) m += "~~";
             if (s & kBold) m += "**";
             if (s & kItalic) m += "*";
+            if (s & kSup) m += "<sup>";
+            if (s & kSub) m += "<sub>";
         } else {
+            if (s & kSub) m += "</sub>";
+            if (s & kSup) m += "</sup>";
             if (s & kItalic) m += "*";
             if (s & kBold) m += "**";
             if (s & kStrike) m += "~~";
@@ -285,6 +446,8 @@ std::string styles_to_latex(const std::string& t) {
         if (s & kStrike) m += open ? "\\sout{" : "}";
         if (s & kBold) m += open ? "\\textbf{" : "}";
         if (s & kItalic) m += open ? "\\textit{" : "}";
+        if (s & kSup) m += open ? "\\textsuperscript{" : "}";
+        if (s & kSub) m += open ? "\\textsubscript{" : "}";
         return m;
     });
 }
@@ -612,7 +775,7 @@ std::string emit_markdown(const Document& doc) {
         if (c0 == '"' || c0 == '\'' || c0 == '(' || c0 == '[' || c0 == '-' || (c0 >= 'a' && c0 <= 'z')) return false;
         if (ce == ',' || ce == ';' || ce == '-' || ce == '.') return false;
         // Reject dictionary/prose sentences that contain a period followed by a space (e.g. "PERTE. (1) ...")
-        if (s.find(". ") != std::string::npos && !std::isdigit(c0)) return false;
+        for (size_t p = s.find(". "); p != std::string::npos && !std::isdigit(c0); p = s.find(". ", p + 1)) if (p == 0 || s[p - 1] != '.') return false;  // "Cont... (part 2)" is no sentence
         return true;
     };
     // Heading levels follow the font sizes used for headings; without sizes every heading is level two.
@@ -629,7 +792,41 @@ std::string emit_markdown(const Document& doc) {
     };
     std::string out;
     out.reserve(4096);
+    // Open list levels: left edge of the markers, and how far the text of an item is indented.
+    struct Level { float x; size_t indent; };
+    std::vector<Level> levels;
+    int list_page = -1;
+    float list_y = 0;
     for (const auto& blk : doc.blocks) {
+        // A bullet, or a number with a dot or bracket, of an item: the length of the marker in the text; 0 for other text.
+        size_t marker = 0;
+        bool bullet = false;
+        const std::string first = blk.role == "text" && !blk.lines.empty() && blk.lines[0].item_x >= 0 ? blk.joined_text() : std::string();
+        if (const size_t sp = first.find(' '); sp != std::string::npos && sp + 1 < first.size()) {
+            const std::string m = styles_removed(first.substr(0, sp));
+            const int kind = marker_kind(m);
+            if (kind == 1 && first[0] != '\x01') marker = sp + 1, bullet = true;
+            else if (kind == 2 && first[0] != '\x01' && m.size() <= 4 && std::isdigit(static_cast<unsigned char>(m[0]))) marker = sp + 1;
+        }
+        const bool goes_on = !levels.empty() && !blk.lines.empty() && blk.lines[0].page_idx == list_page;
+        if (!marker) {
+            if (!levels.empty()) out += "\n";
+            levels.clear();
+        } else {
+            const auto& l = blk.lines[0];
+            const float h = std::max(4.f, l.y1 - l.y0);
+            // Another column or page: the levels cannot be compared, so the list starts afresh at its first level.
+            if (!goes_on || l.y0 < list_y - h || std::abs(l.item_x - levels.front().x) > 14 * h)  levels.clear();
+            while (!levels.empty() && l.item_x < levels.back().x - 0.4f * h) levels.pop_back();
+            const size_t width = bullet ? 2 : marker;
+            if (levels.empty()) levels.push_back({l.item_x, 0});
+            else if (l.item_x > levels.back().x + 0.5f * h) levels.push_back({l.item_x, levels.back().indent});
+            const size_t at = levels.size() >= 2 ? levels[levels.size() - 2].indent : 0;
+            levels.back().indent = at + width;
+            out += std::string(at, ' ') + (bullet ? "- " + styles_to_markdown(first.substr(marker)) : styles_to_markdown(first)) + "\n";
+            list_page = l.page_idx, list_y = l.y0;
+            continue;
+        }
         if (blk.role == "table" && !blk.table_rows.empty()) {
             size_t ncols = 0;
             for (const auto& r : blk.table_rows) ncols = std::max(ncols, r.size());
@@ -698,6 +895,7 @@ std::string emit_markdown(const Document& doc) {
         else if (blk.role == "footnote") { out += "> "; out += txt; out += "\n\n"; }
         else { out += txt; out += "\n\n"; }
     }
+    if (!levels.empty()) out += "\n";
     return out;
 }
 
@@ -723,6 +921,58 @@ std::string escape_json(std::string_view s) {
 }
 }  // namespace
 
+static float share(float v) { return std::round(std::clamp(v, 0.f, 1.f) * 1000.f) / 1000.f; }
+
+// The recognizer's confidence as the share of characters that are right. Measured with eval/confidence.py on 4,000 lines of eight kinds
+// for rec_retnet_13lang_d384_v19; to be measured again with every new recognizer.
+static float share_right(float sure) {
+    static constexpr float at[] = {0.f, 0.5f, 0.6f, 0.7f, 0.8f, 0.85f, 0.9f, 0.93f, 0.96f, 0.98f, 0.99f, 1.f};
+    static constexpr float right[] = {0.024f, 0.397f, 0.529f, 0.635f, 0.744f, 0.885f, 0.912f, 0.95f, 0.982f, 0.993f, 0.994f, 1.f};
+    size_t k = 1;
+    while (k + 1 < std::size(at) && sure > at[k]) ++k;
+    return right[k - 1] + (right[k] - right[k - 1]) * std::clamp((sure - at[k - 1]) / (at[k] - at[k - 1]), 0.f, 1.f);
+}
+
+void hide_illegible(Document& doc) {
+    static const std::string note = std::string("\x01") + static_cast<char>('0' + kItalic) + "[illegible]" + "\x02" + static_cast<char>('0' + kItalic);
+    std::map<int, std::pair<float, float>> page;  // sum of the shares, characters
+    std::map<int, float> sure;                    // characters in lines that are read surely
+    std::map<int, size_t> count;
+    for (const auto& b : doc.blocks)
+        for (const auto& l : b.lines) {
+            if (l.confidence < 0) continue;
+            auto& p = page[b.page_idx >= 0 ? b.page_idx : l.page_idx];
+            const auto n = static_cast<float>(l.text.size());
+            p.first += share_right(l.confidence) * n, p.second += n, ++count[b.page_idx >= 0 ? b.page_idx : l.page_idx];
+            if (share_right(l.confidence) >= 0.9f && l.text.size() > 3) sure[b.page_idx >= 0 ? b.page_idx : l.page_idx] += n;
+        }
+    std::vector<DocBlock> out;
+    bool noted = false;  // one note for all that is missing at a place
+    int at = -1;
+    for (auto& b : doc.blocks) {
+        const int pi = b.page_idx >= 0 ? b.page_idx : b.lines.empty() ? -1 : b.lines[0].page_idx;
+        if (pi != at) noted = false, at = pi;
+        const auto p = page.find(pi);
+        if (p == page.end() || count[pi] < 5 || p->second.first >= 0.7f * p->second.second || sure[pi] > 0.08f * p->second.second || (b.lines.empty() && b.read_words.empty())) { out.push_back(std::move(b)), noted = false; continue; }
+        float sum = 0, n = 0;
+        for (const auto& l : b.lines) if (l.confidence >= 0) sum += share_right(l.confidence) * static_cast<float>(l.text.size()), n += static_cast<float>(l.text.size());
+        if (n == 0) for (const auto& [w, c] : b.read_words) sum += share_right(c) * static_cast<float>(w.size()), n += static_cast<float>(w.size());
+        size_t signs = 0;
+        for (const auto& l : b.lines) for (unsigned char c : styles_removed(l.text)) signs += std::isalnum(c) || c >= 0x80;
+        // What is read surely on such a page stays, such as a printed heading; a letter or two in a stain do not.
+        if (signs >= 5 && sum >= (b.role == "table" ? 0.7f : 0.9f) * n) { out.push_back(std::move(b)), noted = false; continue; }
+        if (noted) continue;
+        DocBlock q;
+        q.role = "text", q.page_idx = pi;
+        DocLine l;
+        if (!b.lines.empty()) l = b.lines[0]; else l.x0 = b.x0, l.y0 = b.y0, l.x1 = b.x1, l.y1 = b.y1;
+        l.page_idx = pi, l.role = "text", l.text = note, l.lang = "en";
+        q.lines.push_back(std::move(l));
+        out.push_back(std::move(q)), noted = true;
+    }
+    doc.blocks = std::move(out);
+}
+
 std::string emit_json(const Document& whole) {
     // A paragraph that goes on in the next column has one region per column; the later ones are marked as continued.
     Document doc;
@@ -734,7 +984,7 @@ std::string emit_json(const Document& whole) {
         part.lines.clear();
         bool later = false;
         for (const auto& l : b.lines) {
-            if (!part.lines.empty()) {
+            if (!part.lines.empty() && b.role != "table") {
                 const auto& p = part.lines.back();
                 if (l.page_idx != p.page_idx || l.y1 < p.y0 - 0.5f * (p.y1 - p.y0)) {
                     doc.blocks.push_back(part);
@@ -770,6 +1020,40 @@ std::string emit_json(const Document& whole) {
             x0 = std::clamp(x0, 0.f, w), x1 = std::clamp(x1, 0.f, w), y0 = std::clamp(y0, 0.f, h), y1 = std::clamp(y1, 0.f, h);
         }
         os << "      \"box\": [" << x0 << "," << y0 << "," << x1 << "," << y1 << "],\n";
+        // Confidence of the text: of its lines, or of the words of a table that was read from pixels. Text of the file itself is certain.
+        std::vector<std::vector<float>> cells;
+        float sum = 0, count = 0;
+        if (!b.read_words.empty()) {
+            std::unordered_multimap<std::string, float> left(b.read_words.begin(), b.read_words.end());
+            for (const auto& row : b.table_rows) {
+                cells.emplace_back();
+                for (const auto& cell : row) {
+                    std::istringstream words(styles_removed(cell));
+                    float part = 0, n = 0;
+                    for (std::string w; words >> w;) {
+                        const auto at = left.find(w);
+                        if (at == left.end()) continue;
+                        part += share_right(at->second) * static_cast<float>(w.size()), n += static_cast<float>(w.size());
+                        left.erase(at);
+                    }
+                    cells.back().push_back(n > 0 ? part / n : 1.f);
+                    sum += part, count += n;
+                }
+            }
+        } else {
+            for (const auto& l : b.lines) if (l.confidence >= 0) sum += share_right(l.confidence) * static_cast<float>(l.text.size()), count += static_cast<float>(l.text.size());
+        }
+        if (count > 0) os << "      \"confidence\": " << share(sum / count) << ",\n";
+        if (b.role == "table" && !b.chart && b.grid >= 0 && !b.table_rows.empty()) os << "      \"grid_confidence\": " << share(b.grid) << ",\n";
+        if (!cells.empty()) {
+            os << "      \"cell_confidence\": [";
+            for (size_t ri = 0; ri < cells.size(); ++ri) {
+                os << (ri ? ", " : "") << "[";
+                for (size_t ci = 0; ci < cells[ri].size(); ++ci) os << (ci ? ", " : "") << share(cells[ri][ci]);
+                os << "]";
+            }
+            os << "],\n";
+        }
         if (b.role == "table" && !b.table_rows.empty()) {
             os << "      \"rows\": [";
             for (size_t ri = 0; ri < b.table_rows.size(); ++ri) {
@@ -785,8 +1069,9 @@ std::string emit_json(const Document& whole) {
             const auto& l = b.lines[li];
             os << (li ? ", " : "") << "{\"id\":\"" << escape_json(l.id)
                << "\",\"lang\":\"" << escape_json(l.lang)
-               << "\",\"conf\":" << l.confidence
-               << ",\"box\":[" << l.x0 << "," << l.y0 << "," << l.x1 << "," << l.y1
+               << "\"";
+            if (l.confidence >= 0) os << ",\"conf\":" << share(share_right(l.confidence));
+            os << ",\"box\":[" << l.x0 << "," << l.y0 << "," << l.x1 << "," << l.y1
                << "],\"text\":\"" << escape_json(styles_removed(l.text)) << "\"}";
         }
         os << "]\n    }" << (bi + 1 < doc.blocks.size() ? "," : "") << "\n";

@@ -19,7 +19,7 @@ import bench_olmocr  # noqa: E402
 import score  # noqa: E402
 
 RELEASE = os.path.join(HERE, "release.json")
-MODELS = ("best.binn", "math_1bit.binn", "pagenet_multi_1bit.binn")
+MODELS = ("best.binn", "math_1bit.binn", "pagenet_multi_1bit.binn", "indic_letters.bin", "table_1bit.bin")
 LANGS = ("hindi", "bengali", "tamil", "kannada", "telugu", "malayalam")
 # Largest accepted change against the release.
 MAX_DROP_CATEGORY, MAX_DROP_MOZHI, MAX_SLOWDOWN, MAX_MODEL_MB = 0.5, 0.3, 1.25, 5.0

@@ -28,7 +28,7 @@ bool load_pgm(const std::string& path, GrayImage& out, std::string* err) {
     if (!f) { if (err) *err = "cannot open " + path; return false; }
     std::string magic;
     f >> magic;
-    if (magic != "P5") { if (err) *err = "not a P5 PGM"; return false; }
+    if (magic != "P5" && magic != "P6") { if (err) *err = "not a P5 or P6 file"; return false; }
     auto skip_ws = [&]() {
         while (f && (std::isspace(f.peek()) || f.peek() == '#')) {
             if (f.peek() == '#') { std::string dummy; std::getline(f, dummy); }
@@ -43,8 +43,38 @@ bool load_pgm(const std::string& path, GrayImage& out, std::string* err) {
     if (w <= 0 || h <= 0 || maxv != 255) { if (err) *err = "unsupported PGM header"; return false; }
     out.w = w; out.h = h;
     out.px.resize(static_cast<size_t>(w) * h);
-    f.read(reinterpret_cast<char*>(out.px.data()), out.px.size());
+    if (magic == "P5") {
+        f.read(reinterpret_cast<char*>(out.px.data()), static_cast<std::streamsize>(out.px.size()));
+        return static_cast<bool>(f);
+    }
+    std::vector<uint8_t> rgb(out.px.size() * 3);
+    f.read(reinterpret_cast<char*>(rgb.data()), static_cast<std::streamsize>(rgb.size()));
+    for (size_t i = 0; i < out.px.size(); ++i) out.px[i] = static_cast<uint8_t>((77 * rgb[3 * i] + 151 * rgb[3 * i + 1] + 28 * rgb[3 * i + 2] + 128) >> 8);
     return static_cast<bool>(f);
+}
+
+// EXIF orientation (1 to 8) from a TIFF block, 1 when absent.
+int exif_orientation(const unsigned char* t, unsigned len) {
+    if (len < 14) return 1;
+    const bool le = t[0] == 'I';
+    auto u16 = [&](unsigned o) -> unsigned { return o + 2 > len ? 0u : le ? t[o] | t[o + 1] << 8 : t[o] << 8 | t[o + 1]; };
+    auto u32 = [&](unsigned o) -> unsigned { return o + 4 > len ? 0u : le ? u16(o) | u16(o + 2) << 16 : u16(o) << 16 | u16(o + 2); };
+    const unsigned ifd = u32(4);
+    if (ifd > len) return 1;
+    const unsigned count = std::min(u16(ifd), 64u);
+    for (unsigned i = 0; i < count; ++i) {
+        const unsigned e = ifd + 2 + 12 * i;
+        if (e + 12 > len) break;
+        if (u16(e) == 0x0112) return std::clamp(static_cast<int>(u16(e + 8)), 1, 8);
+    }
+    return 1;
+}
+
+// Turns an image upright by its EXIF tag.
+void turn_upright(GrayImage& img, int turn) {
+    if (turn == 3 || turn == 4) img = rotate_90(rotate_90(img, true), true);
+    else if (turn == 6 || turn == 5) img = rotate_90(img, true);
+    else if (turn == 8 || turn == 7) img = rotate_90(img, false);
 }
 
 bool load_png(const std::string& path, GrayImage& out, std::string* err) {
@@ -96,8 +126,16 @@ bool load_png(const std::string& path, GrayImage& out, std::string* err) {
     std::vector<png_bytep> rows(h);
     for (int y = 0; y < h; ++y) rows[y] = out.px.data() + static_cast<size_t>(y) * w;
     png_read_image(png, rows.data());
+    int turn = 1;
+#ifdef PNG_eXIf_SUPPORTED
+    png_read_end(png, info);  // the tag may follow the picture
+    png_uint_32 n = 0;
+    png_bytep exif = nullptr;
+    if (png_get_eXIf_1(png, info, &n, &exif) && exif) turn = exif_orientation(exif, n);
+#endif
     png_destroy_read_struct(&png, &info, nullptr);
     std::fclose(fp);
+    turn_upright(out, turn);
     return true;
 }
 
@@ -106,25 +144,6 @@ struct JpegError {
     jpeg_error_mgr base;
     std::jmp_buf jump;
 };
-
-// EXIF orientation (1 to 8) from the APP1 marker, 1 when absent.
-int exif_orientation(const JOCTET* d, unsigned n) {
-    if (n < 20 || std::memcmp(d, "Exif\0\0", 6) != 0) return 1;
-    const JOCTET* t = d + 6;
-    const unsigned len = n - 6;
-    const bool le = t[0] == 'I';
-    auto u16 = [&](unsigned o) -> unsigned { return o + 2 > len ? 0u : le ? t[o] | t[o + 1] << 8 : t[o] << 8 | t[o + 1]; };
-    auto u32 = [&](unsigned o) -> unsigned { return o + 4 > len ? 0u : le ? u16(o) | u16(o + 2) << 16 : u16(o) << 16 | u16(o + 2); };
-    const unsigned ifd = u32(4);
-    if (ifd > len) return 1;
-    const unsigned count = std::min(u16(ifd), 64u);
-    for (unsigned i = 0; i < count; ++i) {
-        const unsigned e = ifd + 2 + 12 * i;
-        if (e + 12 > len) break;
-        if (u16(e) == 0x0112) return std::clamp(static_cast<int>(u16(e + 8)), 1, 8);
-    }
-    return 1;
-}
 
 bool load_jpeg(const std::string& path, GrayImage& out, std::string* err) {
     FILE* fp = std::fopen(path.c_str(), "rb");
@@ -148,7 +167,7 @@ bool load_jpeg(const std::string& path, GrayImage& out, std::string* err) {
     jpeg_save_markers(&c, JPEG_APP0 + 1, 0xFFFF);
     jpeg_read_header(&c, TRUE);
     int turn = 1;
-    for (auto* m = c.marker_list; m; m = m->next) if (m->marker == JPEG_APP0 + 1 && turn == 1) turn = exif_orientation(m->data, m->data_length);
+    for (auto* m = c.marker_list; m; m = m->next) if (m->marker == JPEG_APP0 + 1 && turn == 1 && m->data_length > 6 && std::memcmp(m->data, "Exif\0\0", 6) == 0) turn = exif_orientation(m->data + 6, m->data_length - 6);
     c.out_color_space = JCS_GRAYSCALE;
     // Phone photos have far more pixels than the text needs.
     while (std::max(c.image_width, c.image_height) / (c.scale_denom * 2) >= 2400 && c.scale_denom < 8) c.scale_denom *= 2;
@@ -163,9 +182,7 @@ bool load_jpeg(const std::string& path, GrayImage& out, std::string* err) {
     jpeg_finish_decompress(&c);
     jpeg_destroy_decompress(&c);
     std::fclose(fp);
-    if (turn == 3 || turn == 4) out = rotate_90(rotate_90(out, true), true);
-    else if (turn == 6 || turn == 5) out = rotate_90(out, true);
-    else if (turn == 8 || turn == 7) out = rotate_90(out, false);
+    turn_upright(out, turn);
     return true;
 }
 #endif
@@ -179,7 +196,7 @@ float median_f(std::vector<float> v) {
 }  // namespace
 
 bool load_gray_image(const std::string& path, GrayImage& out, std::string* err) {
-    if (path.size() >= 4 && path.substr(path.size() - 4) == ".pgm") return load_pgm(path, out, err);
+    if (path.size() >= 4 && (path.substr(path.size() - 4) == ".pgm" || path.substr(path.size() - 4) == ".ppm")) return load_pgm(path, out, err);
     if (load_png(path, out, err)) return true;
 #ifdef BINNOCR_JPEG
     if (load_jpeg(path, out, err)) return true;
@@ -275,7 +292,7 @@ GrayImage crop_line(const GrayImage& img, const LineBox& box, int pad) {
         }
         // Trim vertical whitespace caused by tall left-margin checkmarks/annotations:
         // measure row ink over the middle 70% of line width so margin marks cannot vertically squish text.
-        if (crop.w >= 4 * crop.h && crop.h >= 16) {
+        if (!box.whole && crop.w >= 4 * crop.h && crop.h >= 16) {
             const int mx0 = crop.w / 7;
             const int mx1 = crop.w - crop.w / 7;
             int ty0 = crop.h, ty1 = 0;
@@ -430,7 +447,7 @@ void rotate_row(const GrayImage& img, int y, float cs, float sn, float cx, float
 
 }  // namespace
 
-float deskew_image(GrayImage& img, int threads) {
+float deskew_image(GrayImage& img, int threads, float max_deg) {
     if (img.w < 64 || img.h < 64) return 0.f;
     // 4x downsampled ink points for <3ms skew search
     const int ds = (img.w >= 1000) ? 4 : 2;
@@ -454,7 +471,10 @@ float deskew_image(GrayImage& img, int threads) {
     double best_score = -1.0;
     float best_deg = 0.f;
     std::vector<int> hist(sh + 64, 0);
-    for (int deg_q = -14; deg_q <= 14; ++deg_q) {
+    const int most = static_cast<int>(max_deg * 4.f);
+    double near_score = 1.0;  // the best up to 3.5 deg
+    for (int step_q = 0; step_q <= 2 * most; ++step_q) {
+        const int deg_q = step_q <= 28 ? step_q - 14 : step_q <= most + 14 ? step_q - 14 : most - step_q;  // the small angles first
         const float deg = deg_q * 0.25f;
         const float rad = deg * 3.14159265f / 180.f;
         const float sn = std::sin(-rad), cs = std::cos(-rad);
@@ -465,6 +485,8 @@ float deskew_image(GrayImage& img, int threads) {
         }
         double score = 0.0;
         for (int c : hist) score += static_cast<double>(c) * c;
+        if (std::abs(deg_q) <= 14) near_score = std::max(near_score, score);
+        else if (score < 1.25 * near_score) continue;
         if (score > best_score) { best_score = score; best_deg = deg; }
     }
     if (std::abs(best_deg) < 0.25f) return 0.f;
@@ -485,7 +507,7 @@ namespace {
 
 std::vector<LineBox> detect_lines_impl(const GrayImage& img, int rx0, int ry0, int rx1, int ry1,
                                        int ds, float max_merge_mult, bool table_mode,
-                                       int page_idx, const std::string& page_id) {
+                                       int page_idx, const std::string& page_id, float letter = 0.f) {
     std::vector<LineBox> result;
     rx0 = std::clamp(rx0, 0, img.w);
     ry0 = std::clamp(ry0, 0, img.h);
@@ -673,7 +695,8 @@ std::vector<LineBox> detect_lines_impl(const GrayImage& img, int rx0, int ry0, i
     // 5. Estimate median line height and split vertically merged boxes via row projection valleys
     std::vector<float> hs;
     for (const auto& b : raw) hs.push_back(static_cast<float>(b.y1 - b.y0));
-    const float med_h = std::max(6.f, median_f(hs));
+    float med_h = std::max(6.f, median_f(hs));
+    if (letter > 0.f) med_h = std::clamp(med_h, 0.8f * letter / static_cast<float>(ds), 1.7f * letter / static_cast<float>(ds));  // tight lines stick together
 
     std::vector<RawBox> split_boxes;
     for (const auto& b : raw) {
@@ -885,15 +908,15 @@ std::vector<Comp> ink_components(const GrayImage& img) {
     for (size_t i = 0; i < parent.size(); ++i) if (parent[i] == static_cast<int>(i) && box[i].area >= 4) out.push_back(box[i]);
     return out;
 }
-}  // namespace
 
-std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, const std::string& page_id) {
+std::vector<LineBox> printed_lines(const GrayImage& img, int page_idx, const std::string& page_id, size_t least, int tall) {  // least: components a page must have; tall: smallest height that counts
     std::vector<LineBox> out;
     if (img.w < 60 || img.h < 60) return out;
-    const auto comps = ink_components(img);
+    auto comps = ink_components(img);
+    if (tall) std::erase_if(comps, [&](const Comp& c) { return c.h() < tall; });
     std::vector<float> hs;
-    for (const auto& c : comps) if (c.h() >= 5 && c.w() >= 2 && c.h() < img.h / 15 && c.w() < 8 * c.h()) hs.push_back(static_cast<float>(c.h()));
-    if (hs.size() < 20) return out;
+    for (const auto& c : comps) if (c.h() >= 5 && c.w() >= 2 && c.h() < img.h / (tall ? 6 : 15) && c.w() < 8 * c.h()) hs.push_back(static_cast<float>(c.h()));
+    if (hs.size() < least) return out;
     const float hm = median_f(hs);  // close to the x-height
 
     // Two passes: body text, then display sizes made of components too large for the first.
@@ -1093,7 +1116,7 @@ std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, co
         for (int c : l.c) { const float y = l.at(comps[c].cx()); up.push_back(y - static_cast<float>(comps[c].y0)); dn.push_back(static_cast<float>(comps[c].y1) - y); }
         std::sort(up.begin(), up.end());
         std::sort(dn.begin(), dn.end());
-        const float top = std::clamp(up[(up.size() - 1) * 97 / 100], 1.0f * l.sz, 2.3f * l.sz), bot = std::clamp(dn[(dn.size() - 1) * 97 / 100], 0.15f * l.sz, 0.75f * l.sz);
+        const float top = std::clamp(up[(up.size() - 1) * 97 / 100], 1.0f * l.sz, (tall ? 3.3f : 2.3f) * l.sz), bot = std::clamp(dn[(dn.size() - 1) * 97 / 100], 0.15f * l.sz, 0.75f * l.sz);
         LineBox b;
         b.id = page_id + "_l" + std::to_string(out.size());
         b.page_id = page_id; b.page_idx = page_idx; b.role = l.sz > 1.5f * hm ? "heading" : "text";
@@ -1105,8 +1128,108 @@ std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, co
     std::sort(out.begin(), out.end(), [](const LineBox& a, const LineBox& b) { return a.y0 < b.y0; });
     return out;
 }
+}  // namespace
 
-std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const std::string& page_id) {
+std::vector<LineBox> detect_printed_lines(const GrayImage& img, int page_idx, const std::string& page_id) { return printed_lines(img, page_idx, page_id, 20, 0); }
+
+void gather_signs(const GrayImage& img, std::vector<LineBox>& lines) {
+    if (lines.empty()) return;
+    // Usual height of a line, by width: rows of signs are low and mostly short.
+    std::vector<std::pair<float, float>> hw;
+    float total = 0, half = 0, usual = 0;
+    for (const auto& l : lines) hw.emplace_back(l.y1 - l.y0, l.x1 - l.x0), total += l.x1 - l.x0;
+    std::sort(hw.begin(), hw.end());
+    for (const auto& [h, w] : hw) if (half += w; half * 2.f >= total) { usual = h; break; }
+    const std::vector<Comp> comps = ink_components(img);
+    // A low box is a row of signs, unless it is packed like small print.
+    std::vector<char> body(lines.size(), 1);
+    for (size_t i = 0; i < lines.size(); ++i) {
+        const LineBox& l = lines[i];
+        const float h = l.y1 - l.y0, w = l.x1 - l.x0;
+        if (h >= 0.6f * usual) continue;
+        float inked = 0;
+        for (const Comp& c : comps) {
+            const float cy = 0.5f * static_cast<float>(c.y0 + c.y1);
+            if (c.cx() > l.x0 && c.cx() < l.x1 && cy > l.y0 && cy < l.y1) inked += static_cast<float>(c.w());
+        }
+        body[i] = w > 5.f * h && inked > 0.65f * w;
+    }
+    std::vector<float> up(lines.size(), 0.f), down(lines.size(), 0.f);
+    for (const Comp& c : comps) {
+        if (c.h() < 2 || c.w() < 2) continue;
+        size_t best = lines.size();
+        float nearest = 1e9f, over = 0, under = 0;
+        for (size_t i = 0; i < lines.size(); ++i) {
+            const LineBox& l = lines[i];
+            const float h = l.y1 - l.y0;
+            if (!body[i] || c.cx() < l.x0 - 0.3f * h || c.cx() > l.x1 + 0.3f * h) continue;
+            const float u = c.cx() - l.xref, dy = l.slope * u + l.curve * u * u;
+            const float y0 = static_cast<float>(c.y0) - dy, y1 = static_cast<float>(c.y1) - dy;
+            const float gap = std::max({0.f, l.y0 - y1, y0 - l.y1});  // 0: it touches the line
+            const float share = std::max(0.f, std::min(y1, l.y1) - std::max(y0, l.y0)) / static_cast<float>(c.h());
+            const float far = gap > 0.f ? gap : -share * h;
+            if (far < nearest) nearest = far, best = i, over = l.y0 - y0, under = y1 - l.y1;
+        }
+        if (best == lines.size()) continue;
+        const float h = lines[best].y1 - lines[best].y0;
+        if (nearest > 0.25f * h || static_cast<float>(c.h()) > 1.8f * h) continue;
+        if (over > 0.f && over < 0.7f * h) up[best] = std::max(up[best], over);
+        if (under > 0.f && under < 0.9f * h) down[best] = std::max(down[best], under);
+    }
+    std::vector<LineBox> out;
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (!body[i]) continue;
+        lines[i].y0 = std::max(0.f, lines[i].y0 - up[i]), lines[i].y1 = std::min(static_cast<float>(img.h), lines[i].y1 + down[i]);
+        lines[i].whole = true, lines[i].grown_up = up[i], lines[i].grown_down = down[i];
+        out.push_back(lines[i]);
+    }
+    const size_t kept = out.size();
+    for (size_t i = 0; i < lines.size(); ++i) {
+        if (body[i]) continue;
+        const LineBox& s = lines[i];
+        const bool taken = std::any_of(out.begin(), out.begin() + static_cast<long>(kept), [&](const LineBox& l) {
+            const float u = 0.5f * (s.x0 + s.x1) - l.xref, dy = l.slope * u + l.curve * u * u;
+            const float in = std::max(0.f, std::min(s.x1, l.x1 + 0.3f * usual) - std::max(s.x0, l.x0 - 0.3f * usual)) * std::max(0.f, std::min(s.y1, l.y1 + dy) - std::max(s.y0, l.y0 + dy));
+            return in > 0.5f * (s.x1 - s.x0) * (s.y1 - s.y0);
+        });
+        if (!taken) out.push_back(s);
+    }
+    std::stable_sort(out.begin(), out.end(), [](const LineBox& a, const LineBox& b) { return a.y0 < b.y0; });
+    lines = std::move(out);
+}
+
+std::vector<LineBox> detect_headlines(const GrayImage& img, const std::vector<LineBox>& lines, int page_idx, const std::string& page_id) {
+    constexpr int k = 4;
+    std::vector<LineBox> out;
+    if (lines.size() < 8 || img.w < 100 * k || img.h < 100 * k) return out;
+    std::vector<float> hs;
+    for (const auto& l : lines) hs.push_back(l.y1 - l.y0);
+    const float usual = median_f(hs);
+    GrayImage small;
+    small.w = img.w / k, small.h = img.h / k;
+    small.px.resize(static_cast<size_t>(small.w) * small.h);
+    for (int y = 0; y < small.h; ++y)
+        for (int x = 0; x < small.w; ++x) {
+            int sum = 0;
+            for (int j = 0; j < k; ++j) for (int i = 0; i < k; ++i) sum += img.px[static_cast<size_t>(y * k + j) * img.w + static_cast<size_t>(x * k + i)];
+            small.px[static_cast<size_t>(y) * small.w + x] = static_cast<uint8_t>(sum / (k * k));
+        }
+    for (auto b : printed_lines(small, page_idx, page_id + "_h", 3, std::max(6, static_cast<int>(1.4f * usual / k)))) {
+        b.x0 *= k, b.x1 *= k, b.y0 *= k, b.y1 *= k, b.xref *= k, b.curve /= k;
+        const float h = b.y1 - b.y0;
+        if (h < 2.f * usual || b.x1 - b.x0 < 1.5f * h) continue;
+        const bool known = std::any_of(lines.begin(), lines.end(), [&](const LineBox& l) {
+            return l.y1 - l.y0 > 0.6f * h && std::min(l.x1, b.x1) - std::max(l.x0, b.x0) > 0.6f * (b.x1 - b.x0) && std::min(l.y1, b.y1) - std::max(l.y0, b.y0) > 0.5f * h;
+        });
+        if (known) continue;
+        b.role = "heading";
+        out.push_back(std::move(b));
+    }
+    return out;
+}
+
+std::vector<LineBox> detect_text_lines(const GrayImage& img, int page_idx, const std::string& page_id, float letter) {
+    if (letter > 0.f) return detect_lines_impl(img, 0, 0, img.w, img.h, std::max(1, static_cast<int>(letter / 14.f)), 4.2f, false, page_idx, page_id, letter);
     // Keep effective detection width near ~900-1400 px for huge >=3200 px archival scans
     // while preserving exact ds=2 behavior on standard scans (<3200 px).
     const int ds = (img.w < 1000) ? 1 : ((img.w >= 3200) ? std::max(2, (img.w + 400) / 1100) : 2);

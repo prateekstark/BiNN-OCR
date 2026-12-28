@@ -2,6 +2,7 @@
 # colab_watch.sh SESSION "REMOTE_CKPT_DIR ..." LOCAL_PARENT_DIR MIN_BALANCE   (logs are REMOTE_CKPT_DIR.log)
 # Copies log and weights of a detached Colab training about every 12 minutes. Stops the session when the training has ended and its
 # weights are here, or when the compute-unit balance reaches MIN_BALANCE.
+# A fifth argument KEEP leaves the stopping to the caller.
 # Ends with "lost" when Colab has taken the machine back; colab_start.sh then continues from the copied weights.
 S=$1 DIRS=$2 P=$3 MIN=$4 C=${COLAB:-$HOME/anaconda3/bin/colab}
 vm() { timeout 280 "$C" ssh -s "$S" -- "$1" 2>/dev/null; }
@@ -30,7 +31,7 @@ while sleep 60; do
   gone=0
   b=$("$C" usage 2>/dev/null | awk '/balance/{print int($3)}')
   if [ "$alive" = END ] || { [ -n "$b" ] && [ "$b" -le "$MIN" ]; }; then
-    for n in 1 2; do for d in $DIRS; do pull $d; done; done; "$C" stop -s "$S" >> "$W" 2>&1; echo "$(date +%H:%M) stopped: $alive, balance $b" >> "$W"; exit 0
+    for n in 1 2; do for d in $DIRS; do pull $d; done; done; [ "$5" = KEEP ] || "$C" stop -s "$S" >> "$W" 2>&1; echo "$(date +%H:%M) stopped: $alive, balance $b" >> "$W"; exit 0
   fi
   if [ $((i % 8)) = 1 ]; then for d in $DIRS; do pull $d; done; echo "$(date +%H:%M) balance $b" >> "$W"; fi
 done

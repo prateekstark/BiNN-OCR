@@ -1,6 +1,6 @@
 // Batch C++ Recognizer runner for fast benchmarking.
 // Reads binary stream from input file: repeated [u32 id_len][id bytes][u32 h][u32 w][h*w uint8 gray]
-// Writes TSV to stdout: line_id <TAB> text <TAB> lang <TAB> ms
+// Writes TSV to stdout: line_id <TAB> text <TAB> lang <TAB> ms <TAB> confidence
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -49,7 +49,7 @@ int main(int argc, char** argv) {
         ++count;
         // Strip any stray tabs/newlines from recognized text for valid TSV
         for (char& c : r.text) if (c == '\t' || c == '\n' || c == '\r') c = ' ';
-        std::cout << id << '\t' << r.text << '\t' << r.lang << '\t' << ms << '\n';
+        std::cout << id << '\t' << r.text << '\t' << r.lang << '\t' << ms << '\t' << r.confidence << '\n';
     }
     std::fprintf(stderr, "rec_batch: %zu lines, %.1f ms total (%.2f ms/line)\n",
                  count, total_ms, count ? total_ms / count : 0.0);
