@@ -48,6 +48,9 @@ int table_evidence(const BuiltTable& t, const std::vector<TWord>& words, const s
 // A table stays whole unless every part is a table of its own.
 void part_tables(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules);
 
+// One table that was cut from top to bottom: the rows of both parts line up and the right part has no names of its own.
+void join_beside(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules);
+
 // Takes in the headings that stand above a table: names of the columns, also over several lines, and names of groups of columns.
 void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules);
 

@@ -2914,6 +2914,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                                 return in > 0.5f * (t.x1 - t.x0) * (t.y1 - t.y0);
                             });
                         }
+                        join_beside(built, twords, trules);
                         part_tables(built, twords, trules);
                         for (auto& t : built) model_grid(table_net.get(), t, twords, trules);
                         add_headings(built, twords, trules);
