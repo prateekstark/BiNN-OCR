@@ -12,7 +12,7 @@ The work is done by a C++ program that this module starts on a free port of the 
 import atexit, json, os, shutil, socket, subprocess, tempfile, threading, time, urllib.error, urllib.parse, urllib.request
 
 __all__ = ["Parser", "parse", "Error"]
-__version__ = "0.3.0.dev0"
+__version__ = "0.3.0"
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _TOOLS = ("pdftotext", "pdftoppm", "pdfinfo", "pdfimages")
 _open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open  # never through a proxy

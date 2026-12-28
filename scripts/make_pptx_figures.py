@@ -47,7 +47,7 @@ def fig01_pipeline():
     rbox(ax, 1.5, 19, 13, 12, "1. Ingestion", "PDF / Scan /\nPhone Photo", fc="#172554", ec=FG, tfs=9.5, sfs=8)
     rbox(ax, 18, 32, 18, 11, "2a. Born-Digital Path", "pdftotext -bbox-layout\nCMap/PUA check\nUnicode->LaTeX + EqTag", fc="#172554", ec="#60a5fa", tfs=9.2, sfs=7.6)
     rbox(ax, 18, 6, 18, 19, "2b. Visual Scan Path", "Auto-Rotate (90/270)\nDeskew (±3.5 deg)\nPageNet-Multi v4 (186 KB)\n8 Dense Layout Heads", fc="#1e1b4b", ec=PURPLE, tfs=9.2, sfs=7.6)
-    rbox(ax, 40.5, 25, 19, 14, "3a. 1D Text OCR", "Sauvola + Line Detect\nRec-RetNet v16 (1,494 KB)\n13 Scripts + Cursive\nK=8 CTC Beam + Trie LM", fc="#064e3b", ec=GREEN, tfs=9.2, sfs=7.5)
+    rbox(ax, 40.5, 25, 19, 14, "3a. 1D Text OCR", "Sauvola + Line Detect\nRec-RetNet v19 (1,494 KB)\n13 Scripts + Cursive\nK=8 CTC Beam + Trie LM", fc="#064e3b", ec=GREEN, tfs=9.2, sfs=7.5)
     rbox(ax, 40.5, 6, 19, 14, "3b. 2D Math OCR", "BiMathNet v7 (2.17 MB)\n2D CNN + 6L Transformer\nW_max=576, V=512\nKV-Cached Beam=3", fc="#3b0764", ec=PINK, tfs=9.2, sfs=7.5)
     rbox(ax, 64, 14, 16.5, 23, "4. Structural Parse", "Multi-Col Gutter Split\nBanded 2D Order\nTable Grid & Density\nHeader/Footer Dedup\nSoft De-Hyphenation", fc=PANEL, ec=AMBER, tfs=9.2, sfs=7.6)
     rbox(ax, 84.5, 16, 14, 19, "5. Emitters", "Markdown\n(KaTeX Math)\n\nLaTeX (.tex)\nJSON IR", fc="#0c4a6e", ec=CYAN, tfs=9.5, sfs=8.0)
@@ -61,7 +61,7 @@ def fig01_pipeline():
     arr(ax, 60.0, 31, 63.5, 28, GREEN)
     arr(ax, 60.0, 13, 63.5, 20, PINK)
     arr(ax, 81.0, 25.5, 84.0, 25.5, CYAN)
-    ax.text(50, 1.8, "Pure C++20 + AVX2 Production Runtime  •  3.85 MB Total 3-Model 1-Bit Stack  •  Zero Python / Zero GPU",
+    ax.text(50, 1.8, "Pure C++20 + AVX2 Production Runtime  •  4.98 MB Total 4-Model 1-Bit Stack  •  Zero Python / Zero GPU",
             ha="center", va="center", color="#94a3b8", fontsize=8.8)
     plt.tight_layout(); plt.savefig(f"{OUT}/fig01_pipeline.png", dpi=180, facecolor=BG); plt.close()
 
@@ -214,7 +214,7 @@ def fig06_rec_vs_math():
         ax.set_facecolor(PANEL); ax.set_xlim(0, 100); ax.set_ylim(0, 100); ax.axis("off")
 
     ax = axes[0]
-    ax.text(50, 93, "Rec-RetNet v16 (1,494 KB) — 1D Text & Cursive", ha="center", color=GREEN, fontsize=10.8, fontweight="bold")
+    ax.text(50, 93, "Rec-RetNet v19 (1,494 KB) — 1D Text & Cursive", ha="center", color=GREEN, fontsize=10.8, fontweight="bold")
     rbox(ax, 10, 76, 80, 11, "Line Crop: (1, 32, W)", "Variable width, grayscale ink", fc="#172554", ec=FG, tfs=9, sfs=7.5)
     rbox(ax, 10, 58, 80, 13, "1-Bit W1A8 CNN Encoder", "Height 32 -> 1, Width stride = 4\nExtracts (T=W/4, D=384) sequence", fc="#064e3b", ec=GREEN, tfs=9, sfs=7.5)
     rbox(ax, 10, 39, 80, 13, "1-Bit RetNet Sequence Mixer", "Multi-scale exponential retention\nO(T) linear-time CPU recurrence", fc="#064e3b", ec=CYAN, tfs=9, sfs=7.5)
@@ -246,16 +246,16 @@ def fig07_quantization_ste():
     arr(ax, 46.5, 75, 53.5, 75, FG); arr(ax, 50, 64.5, 50, 57.5, CYAN); arr(ax, 50, 35.5, 50, 29.5, AMBER)
 
     ax = axes[1]; ax.set_facecolor(PANEL)
-    labels = ["BiMathNet v7\n(2.17 MB)", "Rec-RetNet v16\n(1.49 MB)", "PageNet v4\n(0.19 MB)"]
-    sizes = [2.17, 1.49, 0.19]
-    cols = [PINK, GREEN, PURPLE]
+    labels = ["BiMathNet v7\n(2.17 MB)", "Rec-RetNet v19\n(1.49 MB)", "Indic letters\n(0.66 MB)", "TableNet\n(0.47 MB)", "PageNet v4\n(0.19 MB)"]
+    sizes = [2.17, 1.49, 0.66, 0.47, 0.19]
+    cols = [PINK, GREEN, AMBER, CYAN, PURPLE]
     y = np.arange(len(labels))
     bars = ax.barh(y, sizes, color=cols, edgecolor=BG, height=0.55)
     for b, v in zip(bars, sizes):
         ax.text(v + 0.06, b.get_y() + b.get_height() / 2, f"{v:.2f} MB", va="center", color=FG, fontsize=9.2, fontweight="bold")
     ax.set_yticks(y); ax.set_yticklabels(labels, color=FG, fontsize=9)
     ax.set_xlim(0, 2.75); ax.set_xlabel("Packed .binn Size (MB)", color=MUTED, fontsize=9)
-    ax.set_title("Total Neural Stack: 3.85 MB\n(vs 30 MB OCRia / 150 MB Tesseract)", color=FG, fontsize=10, fontweight="bold")
+    ax.set_title("Total Model Stack: 4.98 MB\n(vs 30 MB OCRia / 150 MB Tesseract)", color=FG, fontsize=10, fontweight="bold")
     ax.grid(axis="x", linestyle=":", color="#475569", alpha=0.5); ax.tick_params(colors=MUTED)
     plt.tight_layout(pad=1.0); plt.savefig(f"{OUT}/fig07_quantization_ste.png", dpi=180, facecolor=BG); plt.close()
 

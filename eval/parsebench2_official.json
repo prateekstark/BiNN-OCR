@@ -1,95 +1,95 @@
 {
  "system": "BiNN-OCR",
  "scorer": "parse-bench 2.3.0, --dataset parsebench-2",
- "overall": 67.4940736700267,
+ "overall": 70.70958203797305,
  "dimensions": {
-  "text": 62.94486667218747,
-  "formatting": 83.43930629438007,
-  "tables": 60.144280591217736,
-  "charts": 52.62776305850946,
-  "layout": 72.30308021365624,
-  "forms": 73.50514519020912
+  "text": 64.11229363051527,
+  "formatting": 83.97743942980229,
+  "tables": 66.45121485674518,
+  "charts": 63.53527979446719,
+  "layout": 72.79693778287307,
+  "forms": 73.38432673343523
  },
  "subsets": {
   "text": {
    "text": {
     "metric": "text_next",
-    "score": 62.94486667218747,
+    "score": 64.11229363051527,
     "documents": 508
    }
   },
   "formatting": {
    "text": {
     "metric": "formatting_v2",
-    "score": 82.8208027146635,
+    "score": 83.49744115006968,
     "documents": 508
    },
    "headings": {
     "metric": "formatting_v2",
-    "score": 90.36097111072918,
+    "score": 90.74160559226348,
     "documents": 100
    },
    "strikeout": {
     "metric": "formatting_v2",
-    "score": 72.33667328103498,
+    "score": 72.42987503542095,
     "documents": 128
    },
    "underline": {
     "metric": "formatting_v2",
-    "score": 88.1206526316261,
+    "score": 87.75665085605247,
     "documents": 125
    }
   },
   "tables": {
    "tables": {
     "metric": "table_next",
-    "score": 69.73481402704978,
+    "score": 74.57428447947667,
     "documents": 500
    },
    "complex_table_headers": {
     "metric": "table_next",
-    "score": 17.09905382226474,
+    "score": 35.67859830222354,
     "documents": 149
    },
    "financial_tables": {
     "metric": "table_next",
-    "score": 52.22432907854168,
+    "score": 58.52440191272944,
     "documents": 319
    },
    "insurance_filing_tables": {
     "metric": "table_next",
-    "score": 69.53451279853302,
+    "score": 71.49468857626623,
     "documents": 412
    },
    "dense_tables": {
     "metric": "table_next",
-    "score": 63.35709292220335,
+    "score": 67.61489214483555,
     "documents": 373
    }
   },
   "charts": {
    "charts": {
     "metric": "chart_next",
-    "score": 52.62776305850946,
+    "score": 63.53527979446719,
     "documents": 568
    }
   },
   "layout": {
    "layout": {
     "metric": "layout_grounding_pass_rate",
-    "score": 72.30308021365624,
+    "score": 72.79693778287307,
     "documents": 535
    }
   },
   "forms": {
    "forms": {
     "metric": "forms_v2",
-    "score": 71.36313666240368,
+    "score": 71.3323828943395,
     "documents": 500
    },
    "fillable_forms": {
     "metric": "forms_v2",
-    "score": 88.49920488484723,
+    "score": 87.74793360710537,
     "documents": 100
    }
   }

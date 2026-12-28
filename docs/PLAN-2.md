@@ -719,3 +719,11 @@ Phone photos are unchanged. Losses: long tiny text (2 of 306 tests), Malayalam b
 The receipts of this test come from the test part of the collection whose training part was used, so the gain on receipts from elsewhere may be smaller.
 
 **The best checkpoint is the recognizer in use** (`rec_retnet_13lang_d384_v19.binn`, same size). The confidence curve was measured again: 2.6 points from the truth as it comes, 0.6 with the curve.
+
+## 31. Release 0.3.0 (28 December)
+
+- **Gate passed** with `--allow-slower`, on the user's decision: speed is left for later work on the 1-bit kernels. olmOCR 69.4 -> 70.3, ParseBench-2 67.5 -> 70.7, Mozhi 97.5 -> 98.4 %, models 4.98 MB (limit 5).
+- **Untouched half of ParseBench-2:** tables 53.1 -> 60.6, charts 47.5 -> 56.3, text 61.7 -> 62.8. **Held-out olmOCR:** 69.5 -> 70.2; tables +3.5 and tiny text +4.4, but old scans 15.5 -> 13.8 (3 tests) and multi-column 68.2 -> 67.4 (3 tests).
+- **281 unused receipts:** 86.8 % of the words. They exposed a memory fault: the black ground beside a pale receipt counted as a letter and the page grew to gigabytes (fixed, with a test).
+- **Speed, side by side:** old scans 703 -> 1093 ms, table pages 49 -> 73, scanned maths 923 -> 988. Of a scan's time, the check for mirrored pages and the search for handwriting take 200 to 400 ms; on digital table pages the table model takes 5 to 14 ms. Running the check for turned pages on all cores brings such a page from 2.0 to 1.3 s with the same output; not in this release, because every change of the program asks for the full tests again.
+- **Read by hand (8 random pages):** letters of slanted watermarks between the lines (2 pages, older than this release), a legible letter by hand shown as *[illegible]*, a slide whose bullets run into the table beside them.

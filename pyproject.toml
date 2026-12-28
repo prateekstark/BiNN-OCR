@@ -4,7 +4,7 @@ build-backend = "scikit_build_core.build"
 
 [project]
 name = "binnocr"
-version = "0.3.0.dev0"
+version = "0.3.0"
 description = "Small 1-bit document parser for the CPU: PDF and images to Markdown, LaTeX or JSON with tables, charts and math in 13 languages"
 readme = "README.md"
 requires-python = ">=3.9"
