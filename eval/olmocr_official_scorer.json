@@ -2,18 +2,18 @@
  "scorer": "olmocr 0.4.27, python -m olmocr.bench.benchmark",
  "dataset": "allenai/olmOCR-bench 54a96a6fb6a2",
  "ci95": [
-  68.6,
-  70.6
+  69.5,
+  71.5
  ],
  "scores": {
-  "arxiv_math": 76.6655278442091,
+  "arxiv_math": 76.80218653911855,
   "baseline": 99.71305595408896,
-  "headers_footers": 91.84210526315789,
-  "long_tiny_text": 78.95927601809954,
-  "multi_column": 71.49321266968326,
-  "old_scans": 22.24334600760456,
+  "headers_footers": 91.71052631578948,
+  "long_tiny_text": 80.31674208144797,
+  "multi_column": 71.60633484162896,
+  "old_scans": 24.524714828897338,
   "old_scans_math": 40.17467248908297,
-  "table_tests": 75.24461839530332,
-  "overall": 69.5419768301537
+  "table_tests": 78.18003913894324,
+  "overall": 70.37853402362468
  }
 }
