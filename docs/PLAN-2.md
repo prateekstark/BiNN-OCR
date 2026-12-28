@@ -743,4 +743,4 @@ Counted again with 0.3.0: 129 of 893 tuning pages score below 0.1. The table sco
 | untouched half | 65.23 | 65.45 |
 | olmOCR development tables | 80.7 | 81.1 (2 won, 0 lost) |
 
-**The pages near zero hardly change** (129 -> 128, untouched half 158 -> 156): most of them have several faults at once. A third are pictures of tables whose words are not read well enough. The others are tables side by side, one label for several rows, and forms.
+**The pages near zero hardly change** (129 -> 128, untouched half 158 -> 156): most of them have several faults at once. On 33 of the 129 fewer than 80 % of the words are right, which is a matter of reading. Among the others are tables side by side, one label for several rows, and forms.

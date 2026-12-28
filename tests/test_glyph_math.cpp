@@ -142,7 +142,7 @@ int main() {
         std::vector<TWord> w;
         for (int r = 0; r < 12; ++r) {
             const float y = 100.f + 14 * r;
-            const std::string c[5] = {r ? "Car" : "Group", r ? "Fire" : "Cover", r ? std::to_string(r) + "1.5" : "Rate", r ? std::to_string(r) + "2.5" : "Loss", r ? std::to_string(r) + "3.5" : "Sum"};
+            const std::string c[5] = {r ? "Car" : "Group", r ? "Fire" : "Cover", r ? "5,000" : "Limit", r ? "1.000" : "Factor", r ? std::to_string(r) + "3.5" : "Sum"};
             for (int k = 0; k < 5; ++k) w.push_back({60.f + 70 * k, y, 90.f + 70 * k, y + 10, c[k]});
         }
         std::vector<BuiltTable> t = {table(w, 58, 99, 372, 266)};
