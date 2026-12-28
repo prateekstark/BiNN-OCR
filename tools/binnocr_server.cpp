@@ -1180,8 +1180,10 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
             if (const float cx = 0.5f * (words[i].x0 + words[i].x1), cy = 0.5f * (words[i].y0 + words[i].y1); cx > t.x0 - 1 && cx < t.x1 + 1 && cy > t.y0 - 1 && cy < t.y1 + 1) sum += sure[i] * static_cast<float>(words[i].text.size()), count += static_cast<float>(words[i].text.size());
         return count > 0 && !whole && !ruled_grid(t, words, tr) && scraps(t.block.table_rows, sum / count);
     });
+    join_below(built, words);
+    for (auto& t : built) model_grid(net, t, words, tr);
+    add_headings(built, words, tr, true);
     for (auto& t : built) {
-        model_grid(net, t, words, tr);
         for (size_t i = 0; i < words.size(); ++i)
             if (const float cx = 0.5f * (words[i].x0 + words[i].x1), cy = 0.5f * (words[i].y0 + words[i].y1); cx > t.x0 - 1 && cx < t.x1 + 1 && cy > t.y0 - 1 && cy < t.y1 + 1) t.block.read_words.emplace_back(words[i].text, sure[i]);
         t.x0 /= k, t.y0 /= k, t.x1 /= k, t.y1 /= k;

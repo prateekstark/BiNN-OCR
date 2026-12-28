@@ -2075,6 +2075,13 @@ void join_below(std::vector<BuiltTable>& tables, const std::vector<TWord>& words
                 }
                 if (!ok || (!between.empty() && between[0]->x0 > a.x0 + 0.25f * wide)) continue;
                 if (B.table_rows.size() > 1 && (own_heading(b) || B.table_rows[0] == A.table_rows[0] || (!B.table_rows[0][0].empty() && !numeric(B.table_rows[0][0]) && B.table_rows[0][0] == A.table_rows[0][0]))) continue;
+                bool again = false;
+                for (size_t r = 0; gap > 0.2f * h && r < std::min<size_t>(5, A.table_rows.size()) && !again; ++r) {
+                    size_t same = 0, all = 0;
+                    for (const auto& x : B.table_rows[0]) if (!x.empty() && !numeric(x)) ++all, same += std::find(A.table_rows[r].begin(), A.table_rows[r].end(), x) != A.table_rows[r].end();
+                    again = all >= 2 && same * 2 > all && !A.table_cells[r].empty() && A.table_cells[r][0].header;
+                }
+                if (again) continue;
                 // Every border of the piece with fewer columns is a border of the other one: no word of the piece lies between the two.
                 const bool above = na >= nb;
                 const auto &more_cuts = above ? a.cuts : b.cuts, &less = above ? b.cuts : a.cuts;
@@ -2139,8 +2146,12 @@ void join_below(std::vector<BuiltTable>& tables, const std::vector<TWord>& words
         }
 }
 
-void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules) {
-    for (auto& t : tables) if (!t.block.chart && !t.block.table_cells.empty()) part_number_pairs(t, words), mark_heading_rows(t);
+void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules, bool scan) {
+    for (auto& t : tables) {
+        if (t.block.chart || t.block.table_cells.empty()) continue;
+        if (!scan) part_number_pairs(t, words);
+        mark_heading_rows(t);
+    }
     for (auto& t : tables) {
         const size_t nc = t.cuts.size() + 1;
         auto& R = t.block.table_rows;
@@ -2166,9 +2177,19 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
         for (size_t c = 0; c < nc; ++c)
             if (ink[c].first > ink[c].second) ink[c] = {c ? t.cuts[c - 1] : t.x0, c + 1 < nc ? t.cuts[c] : t.x1};
 
+        // How much of a phrase must lie over a column: on a scan the edges of both are estimates.
+        auto touch = [&](float u, float v, size_t c) { return scan ? std::max(0.25f * h, 0.35f * std::min(v - u, ink[c].second - ink[c].first)) : 0.25f * h; };
         size_t named = 0, nums = 0;
         for (size_t c = 0; c < nc; ++c) if (!R[0][c].empty()) ++named, nums += numeric(R[0][c]) && !year(R[0][c]);
-        const bool headed = C[0][0].header && nums * 3 <= named && named >= 2;
+        // A first row with numbers where numbers stand below, and nowhere a name above numbers, is a row like the others.
+        size_t names = 0, values = 0;
+        for (size_t c = 0; c < nc; ++c) {
+            size_t all = 0, number = 0;
+            for (size_t r = 1; r < R.size(); ++r) if (!R[r][c].empty()) ++all, number += numeric(R[r][c]);
+            if (R[0][c].empty() || all < 2 || number * 10 < all * 7) continue;
+            ++(numeric(R[0][c]) && !year(R[0][c]) ? values : names);
+        }
+        const bool headed = C[0][0].header && nums * 3 <= named && named >= 2 && !(values > 0 && names == 0);
 
         struct Phrase { size_t a, b; std::string text; float x0, x1; };
         std::vector<std::vector<Phrase>> up;  // from the table upwards
@@ -2181,7 +2202,7 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
             for (size_t k = 0; k < words.size(); ++k) {
                 const auto& w = words[k];
                 const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
-                if (cy < top && w.y1 > top - (!up.empty() ? 1.1f : headed ? 0.6f : 2.6f) * h && cx > t.x0 - 0.6f * h && cx < t.x1 + 0.6f * h) ids.push_back(static_cast<int>(k));
+                if (cy < top && w.y1 > top - (!up.empty() ? 1.1f : headed ? 1.3f : 2.6f) * h && cx > t.x0 - 0.6f * h && cx < t.x1 + 0.6f * h) ids.push_back(static_cast<int>(k));
             }
             if (ids.empty()) break;
             const auto near = text_lines(words, ids, h);
@@ -2208,6 +2229,18 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
                         segs.back().w.push_back(g.w[k]);
                     }
                 }
+                // On a scan the places of the words within a phrase are not known: as many words as columns are names of one word each.
+                if (scan) {
+                    std::vector<Seg> each;
+                    for (auto& g : segs) {
+                        size_t a = nc, b = 0;
+                        for (size_t c = 0; c < nc; ++c) if (std::min(g.x1, ink[c].second) - std::max(g.x0, ink[c].first) > touch(g.x0, g.x1, c)) a = std::min(a, c), b = std::max(b, c);
+                        if (a < b && g.w.size() == b - a + 1 && segs.size() > 1)
+                            for (size_t k = 0; k < g.w.size(); ++k) each.push_back({std::max(g.x0, ink[a + k].first), std::min(g.x1, ink[a + k].second), {g.w[k]}});
+                        else each.push_back(std::move(g));
+                    }
+                    segs = std::move(each);
+                }
                 l.segs = std::move(segs);
             }
             // Text that goes on outside of the table.
@@ -2226,8 +2259,8 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
                 float best = 1e9f;
                 size_t next = 0;
                 for (size_t c = 0; c < nc; ++c) {
-                    if (std::min(s.x1, ink[c].second) - std::max(s.x0, ink[c].first) > 0.25f * h) p.a = std::min(p.a, c), p.b = std::max(p.b, c);
-                    if (const float d = std::abs(s.x0 + s.x1 - ink[c].first - ink[c].second); d < best) best = d, next = c;
+                    if (std::min(s.x1, ink[c].second) - std::max(s.x0, ink[c].first) > touch(s.x0, s.x1, c)) p.a = std::min(p.a, c), p.b = std::max(p.b, c);
+                    if (const float d = std::abs(s.x0 + s.x1 - ink[c].first - ink[c].second) + (scan ? 100.f * std::max({0.f, s.x0 - ink[c].second, ink[c].first - s.x1}) : 0.f); d < best) best = d, next = c;
                 }
                 if (p.a == nc) p.a = p.b = next;
                 // A rule under a phrase shows how far it reaches.
@@ -2243,6 +2276,12 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
                 ok = ok && s.w.size() <= 4 + 3 * (p.b - p.a + 1) && !(p.a == 0 && p.b > 0);
                 line.push_back(std::move(p));
             }
+            if (scan)  // words of one name with wide spaces between them
+                for (size_t k = 1; k < line.size();) {
+                    if (line[k].a != line[k - 1].a || line[k].b != line[k - 1].b) { ++k; continue; }
+                    append_text(line[k - 1].text, line[k].text), line[k - 1].x1 = line[k].x1;
+                    line.erase(line.begin() + static_cast<long>(k));
+                }
             if (!ok || values * 3 > line.size()) break;
             for (size_t k = 1; k < line.size(); ++k) ok = ok && line[k].a > line[k - 1].b;
             if (!ok) break;
@@ -2263,6 +2302,7 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
             }
             // Further away only a line with a name for most columns counts.
             if (up.empty() && top - l.y1 > 1.1f * h && (data < 2 || data * 2 < nc - 1 || values)) break;
+            if (headed && up.empty() && top - l.y1 > 0.6f * h && (data < 2 || data * 3 < nc - 1 || values)) break;
             // One phrase over many columns is a title, unless a line is drawn under it, or it stands between the headings and the first row.
             if (line.size() == 1 && line[0].b > line[0].a && !ruled) {
                 if (headed || !up.empty() || !below.empty()) break;
@@ -2271,7 +2311,13 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
             }
             const bool group = std::all_of(line.begin(), line.end(), [](const Phrase& p) { return p.a == 0 || p.b > p.a; });
             up.push_back(std::move(line)), taken.push_back(l);
-            if (ruled || (data >= 2 && (!headed || group || data * 3 >= nc - 1))) good = up.size();
+            // A single name counts when it stands close above a column that has none yet.
+            const bool lone = up.size() == 1 && data == 1 && top - l.y1 < 1.1f * h && [&] {
+                const Phrase& p = up[0].back();
+                return p.a == p.b && p.x1 - p.x0 < 12 * h && std::count(p.text.begin(), p.text.end(), ' ') < 3 && p.text.size() > 2 && (headed ? R[0][p.a].empty() : !values && R.size() >= 4) &&
+                       std::abs(p.x0 + p.x1 - ink[p.a].first - ink[p.a].second) < std::max(3 * h, ink[p.a].second - ink[p.a].first);
+            }();
+            if (ruled || lone || (data >= 2 && (!headed || group || data * 3 >= nc - 1))) good = up.size();
             top = l.y0;
         }
         if (!good) continue;

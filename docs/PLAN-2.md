@@ -727,3 +727,20 @@ The receipts of this test come from the test part of the collection whose traini
 - **281 unused receipts:** 86.8 % of the words. They exposed a memory fault: the black ground beside a pale receipt counted as a letter and the page grew to gigabytes (fixed, with a test).
 - **Speed, side by side:** old scans 703 -> 1093 ms, table pages 49 -> 73, scanned maths 923 -> 988. Of a scan's time, the check for mirrored pages and the search for handwriting take 200 to 400 ms; on digital table pages the table model takes 5 to 14 ms. Running the check for turned pages on all cores brings such a page from 2.0 to 1.3 s with the same output; not in this release, because every change of the program asks for the full tests again.
 - **Read by hand (8 random pages):** letters of slanted watermarks between the lines (2 pages, older than this release), a legible letter by hand shown as *[illegible]*, a slide whose bullets run into the table beside them.
+
+## 32. Table grids after the release (28 December, not released)
+
+Counted again with 0.3.0: 129 of 893 tuning pages score below 0.1. The table score starts at 1 and loses 0.10 for every wrong row or column, so ten of them make zero.
+
+- **A rule of our own cut tables:** `part_tables` looks for a heading that comes again further down, and took rows of values with the same first names for one. Such a row must now consist of names.
+- **`join_below`:** pieces of one width close below each other, whose columns line up, are one table; a line between them is the name of a section. Not when the lower piece has a heading of its own.
+- **Scans use the same rules now:** joining and headings were only applied to digital pages.
+- **First row or heading:** numbers where numbers stand below, and nowhere a name above numbers, make it a row like the others, so the search for the heading above goes on. A single name close above a column counts as well.
+
+| ParseBench-2 tables | 0.3.0 | now |
+|---|---:|---:|
+| tuning half | 67.80 | 68.64 |
+| untouched half | 65.23 | 65.45 |
+| olmOCR development tables | 80.7 | 81.1 (2 won, 0 lost) |
+
+**The pages near zero hardly change** (129 -> 128, untouched half 158 -> 156): most of them have several faults at once. A third are pictures of tables whose words are not read well enough. The others are tables side by side, one label for several rows, and forms.

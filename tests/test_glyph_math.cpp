@@ -117,6 +117,38 @@ int main() {
         join_beside(t, w, {});
         expect(row(t[0], 0), "alpha|100.5|101.5|102.5|103.5", "row names taken in");
     }
+    {   // pieces below each other with the name of a section between them are one table, a piece with its own heading is not
+        auto piece = [&](float y0, int rows, bool head) {
+            std::vector<TWord> w;
+            const char* names[4] = {"Item", "First", "Second", "Third"};
+            for (int r = 0; r < rows; ++r)
+                for (int c = 0; c < 4; ++c)
+                    w.push_back({60.f + 70 * c, y0 + 14 * r, 90.f + 70 * c, y0 + 14 * r + 10, head && r == 0 ? names[c] : c == 0 ? std::string(1, static_cast<char>('a' + r)) + "name" : std::to_string(100 * r + c) + ".5"});
+            return w;
+        };
+        std::vector<TWord> w = piece(100, 5, true), low = piece(188, 4, false);
+        w.push_back({60, 172, 100, 182, "Section"});
+        w.insert(w.end(), low.begin(), low.end());
+        std::vector<BuiltTable> t = {table(w, 58, 99, 302, 168), table(w, 58, 187, 302, 242)};
+        join_below(t, w);
+        expect(std::to_string(t.size()) + " " + std::to_string(t[0].block.table_rows.size()) + " " + row(t[0], 5), "1 10 Section|.|.|.", "stacked pieces joined");
+        w = piece(100, 5, true), low = piece(178, 5, true);
+        w.insert(w.end(), low.begin(), low.end());
+        t = {table(w, 58, 99, 302, 168), table(w, 58, 177, 302, 246)};
+        join_below(t, w);
+        expect(std::to_string(t.size()), "2", "a piece with a heading stays apart");
+    }
+    {   // rows of values that begin with the same names are no heading that comes again
+        std::vector<TWord> w;
+        for (int r = 0; r < 12; ++r) {
+            const float y = 100.f + 14 * r;
+            const std::string c[5] = {r ? "Car" : "Group", r ? "Fire" : "Cover", r ? std::to_string(r) + "1.5" : "Rate", r ? std::to_string(r) + "2.5" : "Loss", r ? std::to_string(r) + "3.5" : "Sum"};
+            for (int k = 0; k < 5; ++k) w.push_back({60.f + 70 * k, y, 90.f + 70 * k, y + 10, c[k]});
+        }
+        std::vector<BuiltTable> t = {table(w, 58, 99, 372, 266)};
+        part_tables(t, w, {});
+        expect(std::to_string(t.size()), "1", "values cut no table");
+    }
     {   // an arrow between two terms is a drawn line with a head
         Dump d;
         d.g(100, 100, 9.7f, 10, 0, "M", 'M'); d.g(143, 100, 8, 10, 0, "N", 'N'); d.g(153, 100, 7.8f, 10, 2, "circleplus", 0x2295); d.g(163, 100, 6.4f, 10, 0, "P", 'P');
