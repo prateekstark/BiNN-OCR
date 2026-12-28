@@ -83,6 +83,13 @@ int main() {
     check(cut.letter > 40.f && cut.letter < 48.f && line.w == 600 + 2 * cut.left && line.h == 60 + 2 * cut.top && cut.left > 60, "a cut-out gets margins");
     check(detect_text_lines(line, 0, "c", cut.letter).size() == 1, "its line is found");
 
+    // A pale receipt on a scanner: only its few dark letters and the black ground beside it count as ink.
+    GrayImage slip;
+    slip.w = 800, slip.h = 1800, slip.px.assign(800u * 1800u, 235);
+    for (int y = 0; y < 1800; ++y) for (int x = 0; x < 200; ++x) slip.px[static_cast<size_t>(y) * 800 + static_cast<size_t>(x)] = 2;
+    for (int i = 0; i < 5; ++i) for (int y = 300; y < 318; ++y) for (int x = 400 + 14 * i; x < 410 + 14 * i; ++x) slip.px[static_cast<size_t>(y) * 800 + static_cast<size_t>(x)] = 60;
+    check(set_on_page(slip).letter == 0.f && slip.w == 800 && slip.h == 1800, "the ground beside a receipt is no letter");
+
     std::printf("%s\n", fails ? "photo: FAILED" : "photo: ok");
     return fails != 0;
 }

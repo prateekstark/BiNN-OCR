@@ -554,7 +554,9 @@ Cutout set_on_page(GrayImage& img) {
         }
         const int h = y1 - y0 + 1, w = x1 - x0 + 1;
         const bool frame = w * 5 > W * 3 && h * 5 > H * 3 && (ink - before) * 12 < static_cast<size_t>(w) * static_cast<size_t>(h);
-        if (h >= 5 && w <= 30 * h && !(h > 12 * w) && !frame) pieces.emplace_back(h, w);
+        // The dark ground beside a sheet, not a letter.
+        const bool ground = h > 200 && (x0 == 0 || y0 == 0 || x1 == W - 1 || y1 == H - 1);
+        if (h >= 5 && w <= 30 * h && !(h > 12 * w) && !frame && !ground) pieces.emplace_back(h, w);
     }
     if (pieces.empty() || ink * 2 > img.px.size()) return cut;
     std::sort(pieces.begin(), pieces.end());
@@ -570,6 +572,7 @@ Cutout set_on_page(GrayImage& img) {
     std::nth_element(rim.begin(), rim.begin() + static_cast<long>(rim.size() / 2), rim.end());
     const uint8_t paper = rim[rim.size() / 2];
     cut.letter = letter, cut.left = static_cast<int>(3.f * letter), cut.top = std::max(static_cast<int>(3.f * letter), static_cast<int>(0.5f * (32.f * letter - static_cast<float>(H))));
+    if (static_cast<double>(W + 2 * cut.left) * (H + 2 * cut.top) > 6e7) return Cutout{};  // a wrong letter height must not cost gigabytes
     GrayImage page;
     page.w = W + 2 * cut.left, page.h = H + 2 * cut.top;
     page.px.assign(static_cast<size_t>(page.w) * static_cast<size_t>(page.h), paper);
