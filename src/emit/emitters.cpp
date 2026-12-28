@@ -37,6 +37,8 @@ bool join_hyphen(std::string& out, const std::string& next) {
     if (out.size() < 2 || out.back() != '-' || next.empty() || out[out.size() - 2] == '-' || out[out.size() - 2] == ' ') return false;
     const unsigned char p = static_cast<unsigned char>(out[out.size() - 2]), n = static_cast<unsigned char>(next[0]);
     if (n == ' ' || n == '$' || n == '|') return false;
+    // The hyphen in a web address belongs to it.
+    if (const size_t w = out.find_last_of(" \n(<") + 1; out.find("://", w) != std::string::npos || out.compare(w, 4, "www.") == 0) return std::isalnum(n);
     if (std::isdigit(p) || std::isdigit(n) || std::isupper(n)) return std::isalnum(p) && std::isalnum(n);  // keep the hyphen
     if (!(std::islower(p) || p >= 0x80 || std::isupper(p)) || !(std::islower(n) || n >= 0x80)) return false;
     size_t a = out.size() - 1, b = 0;
@@ -929,6 +931,46 @@ static float share_right(float sure) {
     size_t k = 1;
     while (k + 1 < std::size(at) && sure > at[k]) ++k;
     return right[k - 1] + (right[k] - right[k - 1]) * std::clamp((sure - at[k - 1]) / (at[k] - at[k - 1]), 0.f, 1.f);
+}
+
+void hide_illegible(Document& doc) {
+    static const std::string note = std::string("\x01") + static_cast<char>('0' + kItalic) + "[illegible]" + "\x02" + static_cast<char>('0' + kItalic);
+    std::map<int, std::pair<float, float>> page;  // sum of the shares, characters
+    std::map<int, float> sure;                    // characters in lines that are read surely
+    std::map<int, size_t> count;
+    for (const auto& b : doc.blocks)
+        for (const auto& l : b.lines) {
+            if (l.confidence < 0) continue;
+            auto& p = page[b.page_idx >= 0 ? b.page_idx : l.page_idx];
+            const auto n = static_cast<float>(l.text.size());
+            p.first += share_right(l.confidence) * n, p.second += n, ++count[b.page_idx >= 0 ? b.page_idx : l.page_idx];
+            if (share_right(l.confidence) >= 0.9f && l.text.size() > 3) sure[b.page_idx >= 0 ? b.page_idx : l.page_idx] += n;
+        }
+    std::vector<DocBlock> out;
+    bool noted = false;  // one note for all that is missing at a place
+    int at = -1;
+    for (auto& b : doc.blocks) {
+        const int pi = b.page_idx >= 0 ? b.page_idx : b.lines.empty() ? -1 : b.lines[0].page_idx;
+        if (pi != at) noted = false, at = pi;
+        const auto p = page.find(pi);
+        if (p == page.end() || count[pi] < 5 || p->second.first >= 0.7f * p->second.second || sure[pi] > 0.08f * p->second.second || (b.lines.empty() && b.read_words.empty())) { out.push_back(std::move(b)), noted = false; continue; }
+        float sum = 0, n = 0;
+        for (const auto& l : b.lines) if (l.confidence >= 0) sum += share_right(l.confidence) * static_cast<float>(l.text.size()), n += static_cast<float>(l.text.size());
+        if (n == 0) for (const auto& [w, c] : b.read_words) sum += share_right(c) * static_cast<float>(w.size()), n += static_cast<float>(w.size());
+        size_t signs = 0;
+        for (const auto& l : b.lines) for (unsigned char c : styles_removed(l.text)) signs += std::isalnum(c) || c >= 0x80;
+        // What is read surely on such a page stays, such as a printed heading; a letter or two in a stain do not.
+        if (signs >= 5 && sum >= (b.role == "table" ? 0.7f : 0.9f) * n) { out.push_back(std::move(b)), noted = false; continue; }
+        if (noted) continue;
+        DocBlock q;
+        q.role = "text", q.page_idx = pi;
+        DocLine l;
+        if (!b.lines.empty()) l = b.lines[0]; else l.x0 = b.x0, l.y0 = b.y0, l.x1 = b.x1, l.y1 = b.y1;
+        l.page_idx = pi, l.role = "text", l.text = note, l.lang = "en";
+        q.lines.push_back(std::move(l));
+        out.push_back(std::move(q)), noted = true;
+    }
+    doc.blocks = std::move(out);
 }
 
 std::string emit_json(const Document& whole) {

@@ -136,6 +136,7 @@ std::string clean_unicode(const std::string& s) {
         {"\xEF\x80\xAB", "+"}, {"\xEF\x80\xAD", "-"}, {"\xEF\x80\xBD", "="}, {"\xEF\x80\xA8", "("}, {"\xEF\x80\xA9", ")"}, {"\xEE\x83\xBF", " "},
         {"\xEF\x82\xB7", "\xE2\x80\xA2"}, {"\xEF\x82\xA7", "\xE2\x80\xA2"}, {"\xEF\x83\x98", "\xE2\x80\xA2"}, {"\xEF\x81\xB6", "\xE2\x80\xA2"}, {"\xEF\x83\xBC", "\xE2\x9C\x93"}, {"\xEF\x82\xB1", "\xC2\xB1"}, {"\xEF\x82\xA3", "\xE2\x89\xA4"}, {"\xEF\x82\xB3", "\xE2\x89\xA5"}, {"\xEF\x82\xB4", "\xC3\x97"},
         {"\xC8\xB1", " "}, {"\xC8\xAD", "-"},  // space and hyphen of a common broken Type 1 encoding
+        {"\xCA\xBC", "\xE2\x80\x99"}, {"\xCB\xAE", "\xE2\x80\x9D"},  // letters in the shape of an apostrophe and a quotation mark
         {"\xE2\x80\x90", "-"}, {"\xE2\x80\x8B", ""}, {"\xEF\xBB\xBF", ""}};
     bool any = false;
     for (unsigned char c : s) any = any || c >= 0x80;
@@ -678,7 +679,12 @@ std::vector<PdfBboxPage> parse_pdftotext_bbox(const std::string& xml, bool legac
                              w.text == "." || w.text == ":");
                         const bool open_quote = !s.text.empty() && s.text.back() == '"' &&
                             (s.text.size() == 1 || s.text[s.text.size() - 2] == ' ');
-                        if (!s.text.empty() && s.text.back() != ' ' && !close_punct && !open_quote) {
+                        // The raised letters of "15th" are a word of their own in the file.
+                        bool ordinal = false;
+                        if (!s.text.empty() && std::isdigit(static_cast<unsigned char>(s.text.back())) && gap < 0.15f * med_h)
+                            for (const char* e : {"st", "nd", "rd", "th", "\xC2\xAA", "\xC2\xBA"})
+                                ordinal = ordinal || (w.text.compare(0, 2, e) == 0 && (w.text.size() == 2 || !std::isalnum(static_cast<unsigned char>(w.text[2]))));
+                        if (!s.text.empty() && s.text.back() != ' ' && !close_punct && !open_quote && !ordinal) {
                             s.text.push_back(' ');
                         }
                         const size_t c0 = s.text.size();

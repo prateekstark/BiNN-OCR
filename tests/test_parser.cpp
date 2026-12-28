@@ -117,6 +117,25 @@ int main() {
         assert(js.find("\"box\": [50,100,100,110]") != std::string::npos);
     }
 
+    // A page of handwriting: what is read surely stays, the rest becomes one note; a page that is read well stays as it is.
+    for (float sure : {0.55f, 0.97f}) {
+        Document d;
+        d.num_pages = 1;
+        for (int i = 0; i < 24; ++i) {
+            DocBlock b;
+            b.page_idx = 0;
+            DocLine l;
+            l.page_idx = 0, l.text = i ? "tee hat on" : "PUBLIC SCHOOLS", l.confidence = i ? sure : 0.99f, l.y0 = 20.f * i, l.y1 = l.y0 + 10, l.x1 = 100;
+            b.lines.push_back(l);
+            d.blocks.push_back(b);
+        }
+        hide_illegible(d);
+        const std::string md = emit_markdown(d);
+        assert(md.find("PUBLIC SCHOOLS") != std::string::npos);
+        assert((md.find("tee hat") == std::string::npos) == (sure < 0.9f) && (md.find("[illegible]") != std::string::npos) == (sure < 0.9f));
+        assert(d.blocks.size() == (sure < 0.9f ? 2u : 24u));
+    }
+
     // Table model: a damaged file is refused; with the shipped file a plain table keeps its rows and columns.
     {
         TableNet none;

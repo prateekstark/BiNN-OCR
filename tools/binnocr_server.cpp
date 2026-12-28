@@ -225,6 +225,8 @@ int size_dpi(float w, float h, int dpi, float max_px = 1900.f, float limit = 260
     const float side = std::max(w, h) / 72.f;
     // Pocket-sized pages need more than the default resolution for the same reason.
     if (side * static_cast<float>(dpi) < 1000.f) return std::min(700, static_cast<int>(2400.f / side));
+    // Legal paper and double pages (A3) hold print of the usual size; only posters are read coarsely.
+    if (side <= 17.f && max_px >= 1900.f) return std::min(dpi, static_cast<int>(limit / side));
     return side * static_cast<float>(dpi) > limit ? std::max(20, static_cast<int>(max_px / side)) : dpi;
 }
 
@@ -2622,7 +2624,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     const bool stamp = ((pic > 0.5f * bp.width * bp.height) || drawn) && chars < 260;  // a scan with a printed-on case number, or with hardly any text behind it
                     size_t letters = 0, signs = 0;
                     for (char32_t c : decode_utf8(all)) (c > 0xBF || std::isalnum(static_cast<int>(c)) ? letters : signs) += c > 32;
-                    const float theirs = english_ratio(all);  // a page of formulas is full of signs, but its words are words
+                    // Hardly any letters and no words: the ratio of words has nothing to count.
+                    const float theirs = signs > 2 * letters && word_share(all) < 0.1f ? 0.f : english_ratio(all);  // a page of formulas is full of signs, but its words are words
                     const bool noise = theirs < 0.5f && signs > 20 && signs * 2 > letters && !stamp && std::count(all.begin(), all.end(), '.') * 3 < static_cast<long>(signs);  // not dot leaders
                     // Fonts without a Unicode table: the page shows letters that the text layer does not contain.
                     const size_t mute = static_cast<size_t>(std::count_if(gp->glyphs.begin(), gp->glyphs.end(), [](const PdfGlyph& g) { return !g.uni && g.name.empty(); }));
@@ -3240,6 +3243,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     for (auto& blk : pdoc.blocks) doc.blocks.push_back(std::move(blk));
                 }
                 for (auto& b : doc.blocks) if (b.role == "table" && !b.chart) tidy_table(b);
+                if (job->format != "json") hide_illegible(doc);
                 std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
                                    : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);
                 job->total_pages = doc.num_pages;
@@ -3337,6 +3341,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             append_image_page(pi, doc);
         }
         for (auto& b : doc.blocks) if (b.role == "table" && !b.chart) tidy_table(b);
+        if (job->format != "json") hide_illegible(doc);
         std::string parsed = (job->format == "latex" || job->format == "tex") ? emit_latex(doc)
                            : (job->format == "json") ? emit_json(doc) : emit_markdown(doc);
 

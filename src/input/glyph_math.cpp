@@ -1,4 +1,5 @@
 #include "input/glyph_math.h"
+#include "text/unicode.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1166,7 +1167,30 @@ void correct_pi_fonts(std::vector<GlyphPage>& pages) {
     static const std::unordered_map<uint32_t, uint32_t> kZapf = {{'3', 0x2713}, {'4', 0x2714}, {'5', 0x2715}, {'6', 0x2716}, {'7', 0x2717}, {'8', 0x2718}, {'l', 0x25CF}, {'n', 0x25A0}, {'o', 0x274F}, {'q', 0x2751}, {'s', 0x25B2}, {'t', 0x25BC}, {'u', 0x25C6}},
         kWing = {{'l', 0x25CF}, {'n', 0x25A0}, {'o', 0x25A1}, {'q', 0x2751}, {'u', 0x25C6}, {0xA1, 0x25CB}, {0xA8, 0x25FB}, {0xFB, 0x2717}, {0xFC, 0x2713}, {0xFD, 0x2612}, {0xFE, 0x2611}},
         kWing2 = {{'O', 0x2717}, {'P', 0x2713}, {'Q', 0x2612}, {'R', 0x2611}, {'S', 0x2612}, {'T', 0x2612}, {'U', 0x2297}, {0xA3, 0x2610}}, kWeb = {{'a', 0x2714}, {'c', 0x2610}, {'g', 0x25A0}, {'n', 0x25CF}, {'r', 0x2716}};
+    // The name of a glyph is right where its code table makes a sign of a letter: "f_t" shown as "!", "Ccaron" as "#".
+    auto letters_of = [](std::string n) {
+        std::string out;
+        if (const size_t dot = n.find('.'); dot != std::string::npos && dot > 0) n.resize(dot);
+        static const std::unordered_set<std::string> pairs = {"ff", "fi", "fl", "ffi", "ffl", "ft", "tt"};
+        if (pairs.count(n)) return n;
+        if (n.find('_') != std::string::npos) {
+            for (size_t i = 0; i < n.size(); ++i) {
+                if (i % 2 ? n[i] != '_' : !ascii_alpha(static_cast<unsigned char>(n[i]))) return std::string();
+                if (i % 2 == 0) out += n[i];
+            }
+            return n.size() % 2 ? out : std::string();
+        }
+        static const std::unordered_map<std::string, uint32_t> kMark = {{"grave", 0x300}, {"acute", 0x301}, {"circumflex", 0x302}, {"tilde", 0x303}, {"macron", 0x304}, {"breve", 0x306}, {"dotaccent", 0x307},
+            {"dieresis", 0x308}, {"ring", 0x30A}, {"hungarumlaut", 0x30B}, {"caron", 0x30C}, {"cedilla", 0x327}, {"ogonek", 0x328}};
+        if (n.size() > 4 && ascii_alpha(static_cast<unsigned char>(n[0])))
+            if (const auto it = kMark.find(n.substr(1)); it != kMark.end()) return encode_utf8(nfc(std::u32string{static_cast<char32_t>(n[0]), static_cast<char32_t>(it->second)}));
+        return out;
+    };
     for (auto& pg : pages) {
+        for (auto& g : pg.glyphs) {
+            if (g.name.size() < 2 || g.uni >= 0x80 || std::isalpha(static_cast<int>(g.uni))) continue;
+            if (std::string t = letters_of(g.name); !t.empty() && t != g.text) g.uni = decode_utf8(t)[0], g.text = std::move(t), g.flags |= 2;
+        }
         std::vector<char> small;
         std::vector<const std::unordered_map<uint32_t, uint32_t>*> pictures;
         for (std::string f : pg.fonts) {

@@ -675,3 +675,24 @@ Before means recognizer v18 with the old rules. On the untouched half 43 pages a
 Large signs such as a sum hang from a point that may lie in a word of the line above; the word was cut there ("comu ltiplication"). 63 such words on 38 of the development pages from arXiv are whole again; no test changes.
 
 **Open:** tables with one label for several rows of staggered text, forms with cells of running text, several small tables in one frame, tables of two text columns (term and definition), and pictures of tables, which are a matter of reading.
+
+## 29. Plain text of ParseBench-2, and unreadable pages (28 December)
+
+Every wrong, lost or invented number costs a flat 10 points on a page, so small shared slips matter. On the tuning half digital pages lost as much (17.2 points) as scans without a text layer (17.9). Fixed:
+
+- **Large paper was rendered too coarsely:** Legal and A3 pages were read at 115 to 135 dpi, a limit meant for posters. Several pages went from 0 to between 0.4 and 0.8.
+- **A text layer without letters** counted as 100 % English and was trusted; now the page is read from its image (0 to 0.87).
+- **Letter pairs and accented letters whose code table is wrong** (`f_t` shown as "!", `Ccaron` as "#") take the name of the glyph.
+- "15th" with raised letters stays one word, a hyphen at the end of a line stays in a web address, and look-alike letters for apostrophes and quotation marks are replaced.
+
+| | before | after |
+|---|---:|---:|
+| ParseBench-2 text, tuning half | 64.30 | 65.2 |
+| same, untouched half | 61.76 | 62.3 |
+
+Tried without gain: other resolutions than 200 dpi, and replacing the text layer of scans more often (both readings know about equally many words).
+
+**Unreadable text:** on a page where less than 70 % of the characters are expected to be right and hardly any line is read surely, Markdown and LaTeX show *[illegible]* instead of noise (`hide_illegible`). JSON keeps every line with its confidence. 30 of 67 old scans of the olmOCR development half get the note; no test changes. Receipts are as before, Indian-language blocks
+64.71 -> 64.69 % of words (3 blocks). One of 40 badly lit photos, a newspaper of which a third of the words were right, is hidden as well.
+
+olmOCR tables: 2 tests won and 3 lost on one page.
