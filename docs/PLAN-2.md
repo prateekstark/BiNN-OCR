@@ -696,3 +696,26 @@ Tried without gain: other resolutions than 200 dpi, and replacing the text layer
 64.71 -> 64.69 % of words (3 blocks). One of 40 badly lit photos, a newspaper of which a third of the words were right, is hidden as well.
 
 olmOCR tables: 2 tests won and 3 lost on one page.
+
+## 30. Recognizer v19 (28 December)
+
+The round described at the end of section 27 is finished (800,000 lines from v18, on the laptop). Its best checkpoint (step 24,000) and its last one were compared with v18, all with the same parser:
+
+| | v18 | v19 (best) | last |
+|---|---:|---:|---:|
+| olmOCR dev, seven categories without arXiv | 70.9 | 71.4 | 71.2 |
+| of which old scans | 27.8 | 29.8 | 28.4 |
+| of which old scanned math | 39.3 | 40.2 | 41.0 |
+| of which tables | 79.0 | 80.7 | 80.6 |
+| of which long tiny text | 85.0 | 84.3 | 84.3 |
+| receipts, words found | 79.4 % | 89.4 % | 89.4 % |
+| receipts, right date / total | 84 / 89 % | 90 / 94 % | 90 / 94 % |
+| tables in pictures (ParseBench-2, 78 pages) | 31.6 | 34.7 | 34.3 |
+| Mozhi, characters, six languages | 98.20 % | 98.37 % | 98.42 % |
+| Indian-language blocks, words | 64.7 % | 65.2 % | 65.4 % |
+
+Phone photos are unchanged. Losses: long tiny text (2 of 306 tests), Malayalam blocks 67.6 -> 65.6 % and Punjabi 77.2 -> 75.6 % of words (51 blocks each), although single Malayalam words improve.
+
+The receipts of this test come from the test part of the collection whose training part was used, so the gain on receipts from elsewhere may be smaller.
+
+**The best checkpoint is the recognizer in use** (`rec_retnet_13lang_d384_v19.binn`, same size). The confidence curve was measured again: 2.6 points from the truth as it comes, 0.6 with the curve.

@@ -924,10 +924,10 @@ std::string escape_json(std::string_view s) {
 static float share(float v) { return std::round(std::clamp(v, 0.f, 1.f) * 1000.f) / 1000.f; }
 
 // The recognizer's confidence as the share of characters that are right. Measured with eval/confidence.py on 4,000 lines of eight kinds
-// for rec_retnet_13lang_d384_v18; to be measured again with every new recognizer.
+// for rec_retnet_13lang_d384_v19; to be measured again with every new recognizer.
 static float share_right(float sure) {
     static constexpr float at[] = {0.f, 0.5f, 0.6f, 0.7f, 0.8f, 0.85f, 0.9f, 0.93f, 0.96f, 0.98f, 0.99f, 1.f};
-    static constexpr float right[] = {0.f, 0.398f, 0.497f, 0.611f, 0.761f, 0.873f, 0.915f, 0.938f, 0.981f, 0.992f, 0.994f, 1.f};
+    static constexpr float right[] = {0.024f, 0.397f, 0.529f, 0.635f, 0.744f, 0.885f, 0.912f, 0.95f, 0.982f, 0.993f, 0.994f, 1.f};
     size_t k = 1;
     while (k + 1 < std::size(at) && sure > at[k]) ++k;
     return right[k - 1] + (right[k] - right[k - 1]) * std::clamp((sure - at[k - 1]) / (at[k] - at[k - 1]), 0.f, 1.f);
