@@ -51,6 +51,10 @@ void part_tables(std::vector<BuiltTable>& tables, const std::vector<TWord>& word
 // One table that was cut from top to bottom: the rows of both parts line up and the right part has no names of its own.
 void join_beside(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules);
 
+// One table that was cut from left to right, by a line, a gap or the name of a section: pieces of the same width close below each
+// other, whose columns line up and of which the lower one has no heading of its own.
+void join_below(std::vector<BuiltTable>& tables, const std::vector<TWord>& words);
+
 // Takes in the headings that stand above a table: names of the columns, also over several lines, and names of groups of columns.
 void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules);
 

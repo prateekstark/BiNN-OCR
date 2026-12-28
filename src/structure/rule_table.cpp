@@ -138,6 +138,13 @@ void append_text(std::string& dst, const std::string& t) {
 
 struct Cell { std::string text; int rs = 1, cs = 1; bool head = false, covered = false; };
 
+bool year(const std::string& s) {
+    size_t at = s.find("19");
+    if (at == std::string::npos) at = s.find("20");
+    return at != std::string::npos && at + 4 <= s.size() && std::isdigit(static_cast<unsigned char>(s[at + 2])) && std::isdigit(static_cast<unsigned char>(s[at + 3])) &&
+           (at == 0 || !std::isdigit(static_cast<unsigned char>(s[at - 1]))) && s.find_first_of(",.%$") == std::string::npos;
+}
+
 }  // namespace
 
 bool sentence_cells(const std::vector<std::vector<std::string>>& rows) {
@@ -1808,6 +1815,8 @@ void part_tables(std::vector<BuiltTable>& tables, const std::vector<TWord>& word
         // Below each other: the heading row again, with the lines that stand above it in the first table.
         for (size_t a = 0; a < std::min<size_t>(4, rows.size()) && !done; ++a) {
             if (rows[a].size() < 3 || std::count_if(rows[a].begin(), rows[a].end(), [&](const Entry& e) { return lettered(e.t); }) < 2 || rows[a].front().x0 > t.x0 + 0.25f * (t.x1 - t.x0)) continue;
+            // Rows of values that begin with the same names are no headings.
+            if (std::count_if(rows[a].begin(), rows[a].end(), [](const Entry& e) { return numeric(e.t) && !year(e.t); }) * 4 > static_cast<long>(rows[a].size())) continue;
             for (size_t b = a + 4; b + 2 < rows.size(); ++b) {
                 if (rows[b].size() != rows[a].size() || !again(rows[a], rows[b], 0.f)) continue;
                 size_t top = b;  // first line of the second heading
@@ -1825,13 +1834,6 @@ void part_tables(std::vector<BuiltTable>& tables, const std::vector<TWord>& word
 }
 
 namespace {
-
-bool year(const std::string& s) {
-    size_t at = s.find("19");
-    if (at == std::string::npos) at = s.find("20");
-    return at != std::string::npos && at + 4 <= s.size() && std::isdigit(static_cast<unsigned char>(s[at + 2])) && std::isdigit(static_cast<unsigned char>(s[at + 3])) &&
-           (at == 0 || !std::isdigit(static_cast<unsigned char>(s[at - 1]))) && s.find_first_of(",.%$") == std::string::npos;
-}
 
 // Group headings that stand over the middle of their columns only: "$100", "$250" over 10 %, 20 %, 30 %, 10 %, 20 %, 30 %.
 void spread_groups(BuiltTable& t) {
@@ -2023,6 +2025,118 @@ void join_beside(std::vector<BuiltTable>& tables, const std::vector<TWord>& word
         BuiltTable u;
         if (build_table_region(words, rules, x0 - 1, t.y0, t.x1, t.y1, u) && u.cuts.size() == t.cuts.size() + 1 && std::abs(u.cuts.back() - t.cuts.back()) < 2 * h) t = std::move(u);
     }
+}
+
+void join_below(std::vector<BuiltTable>& tables, const std::vector<TWord>& words) {
+    // Names over numbers: a table begins here.
+    auto own_heading = [](const BuiltTable& t) {
+        const auto& R = t.block.table_rows;
+        size_t names = 0, values = 0;
+        for (size_t c = 0; c < R[0].size(); ++c) {
+            if (R[0][c].empty()) continue;
+            size_t nums = 0, all = 0;
+            for (size_t r = 1; r < R.size(); ++r) if (c < R[r].size() && !R[r][c].empty()) ++all, nums += numeric(R[r][c]);
+            const auto letters = std::count_if(R[0][c].begin(), R[0][c].end(), [](unsigned char x) { return std::isalpha(x) != 0; });
+            const bool value = numeric(R[0][c]) && !year(R[0][c]) && letters < 2;
+            values += value;
+            names += c > 0 && !value && all > 0 && nums * 2 > all;
+        }
+        return names > 0 && values == 0;
+    };
+    std::sort(tables.begin(), tables.end(), [](const BuiltTable& a, const BuiltTable& b) { return a.y0 < b.y0; });
+    for (size_t i = 0; i < tables.size(); ++i)
+        for (bool more = true; more;) {
+            more = false;
+            for (size_t j = i + 1; j < tables.size() && !more; ++j) {
+                BuiltTable &a = tables[i], &b = tables[j];
+                const float wide = a.x1 - a.x0;
+                const auto &A = a.block, &B = b.block;
+                if (A.chart || B.chart || std::abs(a.x0 - b.x0) > 0.04f * wide || std::abs(a.x1 - b.x1) > 0.04f * wide) continue;
+                const size_t na = a.cuts.size() + 1, nb = b.cuts.size() + 1;
+                auto whole = [](const DocBlock& t, size_t n) { return !t.table_rows.empty() && t.table_cells.size() == t.table_rows.size() && std::all_of(t.table_rows.begin(), t.table_rows.end(), [&](const auto& r) { return r.size() == n; }); };
+                if (!whole(A, na) || !whole(B, nb) || std::min(na, nb) < 2 || std::max(na, nb) < 3) continue;
+                std::vector<float> hs;
+                std::vector<const TWord*> between;
+                for (const auto& w : words) {
+                    const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
+                    if (cx < a.x0 - 1 || cx > a.x1 + 1 || cy < a.y0 || cy > b.y1) continue;
+                    hs.push_back(w.y1 - w.y0);
+                    if (cy >= a.y1 && cy <= b.y0) between.push_back(&w);
+                }
+                const float h = std::max(3.f, median(hs, 10.f)), gap = b.y0 - a.y1;
+                if (gap < -0.5f * h || gap > (between.empty() ? 2.f : 3.2f) * h) continue;
+                // One line in between is the name of a section when it begins at the left and is short.
+                std::sort(between.begin(), between.end(), [](const TWord* l, const TWord* r) { return l->x0 < r->x0; });
+                std::string section;
+                bool ok = true;
+                for (const auto* w : between) {
+                    ok = ok && std::abs(w->y0 + w->y1 - between[0]->y0 - between[0]->y1) < 0.8f * h && w->x1 < a.x0 + 0.7f * wide;
+                    append_text(section, w->text);
+                }
+                if (!ok || (!between.empty() && between[0]->x0 > a.x0 + 0.25f * wide)) continue;
+                if (B.table_rows.size() > 1 && (own_heading(b) || B.table_rows[0] == A.table_rows[0] || (!B.table_rows[0][0].empty() && !numeric(B.table_rows[0][0]) && B.table_rows[0][0] == A.table_rows[0][0]))) continue;
+                // Every border of the piece with fewer columns is a border of the other one: no word of the piece lies between the two.
+                const bool above = na >= nb;
+                const auto &more_cuts = above ? a.cuts : b.cuts, &less = above ? b.cuts : a.cuts;
+                const BuiltTable& small = above ? b : a;
+                auto free = [&](float u, float v) {
+                    if (u > v) std::swap(u, v);
+                    return std::none_of(words.begin(), words.end(), [&](const TWord& w) {
+                        const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
+                        return cx > u && cx < v && cy > small.y0 && cy < small.y1;
+                    });
+                };
+                std::vector<size_t> at(1, 0);  // first column of the wider grid for every column of the other
+                for (float x : less) {
+                    size_t best = 0;
+                    for (size_t k = at.back(); k < more_cuts.size(); ++k)
+                        if ((std::abs(more_cuts[k] - x) < (between.empty() ? 0.5f : 1.2f) * h || (between.empty() && free(more_cuts[k], x))) && (best == 0 || std::abs(more_cuts[k] - x) < std::abs(more_cuts[best - 1] - x))) best = k + 1;
+                    ok = ok && best > at.back();
+                    at.push_back(best);
+                }
+                if (!ok) continue;
+                const size_t nc = std::max(na, nb);
+                at.push_back(nc);
+                auto widen = [&](DocBlock& t) {
+                    for (auto& r : t.table_rows) {
+                        std::vector<std::string> q(nc);
+                        for (size_t c = 0; c < r.size(); ++c) q[at[c]] = std::move(r[c]);
+                        r = std::move(q);
+                    }
+                    std::vector<int> down(at.size(), 0);  // rows that a cell above still covers
+                    for (auto& r : t.table_cells) {
+                        size_t c = 0;
+                        for (auto& cell : r) {
+                            while (c + 1 < at.size() && down[c] > 0) ++c;
+                            const size_t e = std::min(at.size() - 1, c + static_cast<size_t>(cell.colspan));
+                            for (size_t k = c; k < e; ++k) down[k] = cell.rowspan;
+                            if (e > c) cell.colspan = static_cast<int>(at[e] - at[c]);
+                            c = e;
+                        }
+                        for (int& d : down) d = std::max(0, d - 1);
+                    }
+                };
+                if (na != nb) widen(above ? b.block : a.block);
+                if (!above) a.cuts = b.cuts;
+                if (!section.empty()) {
+                    std::vector<std::string> r(nc);
+                    r[0] = section;
+                    TableCell cell;
+                    cell.text = section, cell.colspan = static_cast<int>(nc);
+                    a.block.table_rows.push_back(std::move(r)), a.block.table_cells.push_back({cell});
+                    a.row_y.push_back(0.5f * (between[0]->y0 + between[0]->y1));
+                }
+                for (auto& r : b.block.table_rows) a.block.table_rows.push_back(std::move(r));
+                for (auto& r : b.block.table_cells) {
+                    for (auto& cell : r) cell.header = false;
+                    a.block.table_cells.push_back(std::move(r));
+                }
+                a.row_y.insert(a.row_y.end(), b.row_y.begin(), b.row_y.end());
+                a.x0 = std::min(a.x0, b.x0), a.x1 = std::max(a.x1, b.x1), a.y1 = b.y1, a.drawn = a.drawn && b.drawn;
+                tables.erase(tables.begin() + static_cast<long>(j));
+                more = true;
+            }
+        }
 }
 
 void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules) {
