@@ -506,7 +506,7 @@ warning: scans were read slightly worse, and pages with broken fonts came out as
 - **Round v18, on the laptop:** 27 % small screen print; the rest is Indic, European Latin and handwriting, so that nothing is forgotten. `--guard` measures the shipped model on every set and
   language and lets a checkpoint that reads one of them worse lose the choice. `augment.screen` gives the same damage to every script while training; handwriting now gets the strong augmentation.
 - **Confidence in JSON:** `confidence` per block, `cell_confidence` for tables read from pixels, `grid_confidence` for tables set by the table model. The last one is a probability: measured on 3,000
-  validation tables, half with scan damage; on the unseen half the mean gap to the true share was 0.026. The reading confidence is not calibrated yet, since the recognizer is about to change.
+  validation tables, half with scan damage; on the unseen half the mean gap to the true share was 0.026. The reading confidence was measured later, with v18 (section 27).
 
 **Training tables were being thrown away (found 27 December, by the session that tests looped models).** `parse()` counted captions and text around a table as strays and refused the table. The
 shipped table model therefore learned from 38,676 of 304,091 tables, those without text around them. Checked on 5,500 sampled tables: PubTables-1M 7 % -> 99 % usable, FinTabNet.c 32 % -> 98 %, no
@@ -641,7 +641,13 @@ lose 10 of 642, which can be chance. Blends of the old and new weights (they dif
 | phone photos, words found (mean of five conditions) | 87.4 % | 88.0 % |
 
 Losses: English blocks of the Indian-language set 91.3 -> 89.3 % of words (51 blocks, at the edge of chance; the largest is one block set as a table), old scanned math (7 tests won, 11 lost), receipt dates 85 -> 80 % (3 won, 7 lost, single letters such as 06/O1/2018, now corrected
-by a rule). Punjabi words are 0.65 points over the limit on one training check, but 75.3 -> 77.2 % on real blocks. Same size and speed. The swap waits for a decision.
+by a rule). Punjabi words are 0.65 points over the limit on one training check, but 75.3 -> 77.2 % on real blocks. Same size and speed.
+
+**Decided on 28 December: v18 is the recognizer in use** (`models/best.binn` points to `rec_retnet_13lang_d384_v18.binn`). Only local, not in a release yet.
+
+**Reading confidence, now measured** (`eval/confidence.py`: 4,000 lines of eight validation sets, curve fitted on one half and checked on the other). Mean distance between the confidence and the share of characters that are right: 4.5 points with v16 and 2.7 with v18
+as they are, 0.6 with the curve for v18. The JSON output uses that curve, so `confidence`, `cell_confidence` and `conf` are now the share of characters expected to be right. Per kind of print the distance is 0.7 to 3.2 points, largest for handwriting. The limits inside the parser
+still use the confidence as it comes from the network. The curve belongs to v18 and has to be measured again with every new recognizer.
 
 **Next round, running on the laptop** (800,000 lines, from v18): lines of 566 real receipts of the SROIE training part (`research/prepare_receipts.py`; its transcripts are all in capitals, the true case is the spelling the recognizer finds most likely), drawn till-printer lines, and lines
 rich in joined letters of Indian scripts (`prepare_indic_lines.py --joined`), because most errors in Odia and Sanskrit are joined letters. The limits for every language are now those of v18.

@@ -919,6 +919,18 @@ std::string escape_json(std::string_view s) {
 }
 }  // namespace
 
+static float share(float v) { return std::round(std::clamp(v, 0.f, 1.f) * 1000.f) / 1000.f; }
+
+// The recognizer's confidence as the share of characters that are right. Measured with eval/confidence.py on 4,000 lines of eight kinds
+// for rec_retnet_13lang_d384_v18; to be measured again with every new recognizer.
+static float share_right(float sure) {
+    static constexpr float at[] = {0.f, 0.5f, 0.6f, 0.7f, 0.8f, 0.85f, 0.9f, 0.93f, 0.96f, 0.98f, 0.99f, 1.f};
+    static constexpr float right[] = {0.f, 0.398f, 0.497f, 0.611f, 0.761f, 0.873f, 0.915f, 0.938f, 0.981f, 0.992f, 0.994f, 1.f};
+    size_t k = 1;
+    while (k + 1 < std::size(at) && sure > at[k]) ++k;
+    return right[k - 1] + (right[k] - right[k - 1]) * std::clamp((sure - at[k - 1]) / (at[k] - at[k - 1]), 0.f, 1.f);
+}
+
 std::string emit_json(const Document& whole) {
     // A paragraph that goes on in the next column has one region per column; the later ones are marked as continued.
     Document doc;
@@ -979,7 +991,7 @@ std::string emit_json(const Document& whole) {
                     for (std::string w; words >> w;) {
                         const auto at = left.find(w);
                         if (at == left.end()) continue;
-                        part += at->second * static_cast<float>(w.size()), n += static_cast<float>(w.size());
+                        part += share_right(at->second) * static_cast<float>(w.size()), n += static_cast<float>(w.size());
                         left.erase(at);
                     }
                     cells.back().push_back(n > 0 ? part / n : 1.f);
@@ -987,9 +999,8 @@ std::string emit_json(const Document& whole) {
                 }
             }
         } else {
-            for (const auto& l : b.lines) if (l.confidence >= 0) sum += l.confidence * static_cast<float>(l.text.size()), count += static_cast<float>(l.text.size());
+            for (const auto& l : b.lines) if (l.confidence >= 0) sum += share_right(l.confidence) * static_cast<float>(l.text.size()), count += static_cast<float>(l.text.size());
         }
-        const auto share = [](float v) { return std::round(std::clamp(v, 0.f, 1.f) * 1000.f) / 1000.f; };
         if (count > 0) os << "      \"confidence\": " << share(sum / count) << ",\n";
         if (b.role == "table" && !b.chart && b.grid >= 0 && !b.table_rows.empty()) os << "      \"grid_confidence\": " << share(b.grid) << ",\n";
         if (!cells.empty()) {
@@ -1017,7 +1028,7 @@ std::string emit_json(const Document& whole) {
             os << (li ? ", " : "") << "{\"id\":\"" << escape_json(l.id)
                << "\",\"lang\":\"" << escape_json(l.lang)
                << "\"";
-            if (l.confidence >= 0) os << ",\"conf\":" << l.confidence;
+            if (l.confidence >= 0) os << ",\"conf\":" << share(share_right(l.confidence));
             os << ",\"box\":[" << l.x0 << "," << l.y0 << "," << l.x1 << "," << l.y1
                << "],\"text\":\"" << escape_json(styles_removed(l.text)) << "\"}";
         }

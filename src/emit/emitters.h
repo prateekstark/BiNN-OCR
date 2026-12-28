@@ -16,7 +16,7 @@ std::string emit_latex(const Document& doc);
 // Emit clean Markdown (for human inspection and ParseBench/olmOCR-bench).
 std::string emit_markdown(const Document& doc);
 
-// Emit structured JSON with blocks, lines, bounding boxes, languages, and confidences.
+// Emit structured JSON with blocks, lines, bounding boxes, languages, and confidences (the share of characters expected to be right).
 std::string emit_json(const Document& doc);
 
 }  // namespace binnocr

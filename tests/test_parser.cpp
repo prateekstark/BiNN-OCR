@@ -65,6 +65,9 @@ int main() {
         assert(md.find("## Title") != std::string::npos);
         const std::string js = emit_json(doc);
         assert(js.find("\"num_pages\": 1") != std::string::npos);
+        assert(js.find("\"conf\":0.994") != std::string::npos);  // measured share of right characters at 0.99
+        dlines[0].confidence = 1.f;  // text of the file itself stays certain
+        assert(emit_json(assemble_document(dlines, links, 1)).find("\"conf\":1,") != std::string::npos);
     }
 
     // 3. Financial table structure detection + Markdown & LaTeX tabular emission
