@@ -219,7 +219,9 @@ struct BinMat {
         if (abits == 1) {
             bits = pack_bits(unpacked.data(), m, n);
         } else {
-            bytes = pack_bytes(unpacked.data(), m, n);
+            // Wide layers go by table lookup, which saves a tenth under full load; both kernels give the same integers.
+            if (m >= 384 && n <= 1024) bits = pack_bits(unpacked.data(), m, n);
+            else bytes = pack_bytes(unpacked.data(), m, n);
         }
         scale = std::move(sc);
         bias = std::move(bi);
@@ -234,7 +236,8 @@ struct BinMat {
         sc.scales.resize(P);
         quantize_minmax_u8(x, P, n, stride, sc.qx.data(), sc.xmins.data(), sc.scales.data());
         sc.yi.resize(static_cast<size_t>(P) * m);
-        w1a8(bytes, sc.qx.data(), stride, P, sc.yi.data());
+        if (bits.n) w1a8_lut(bits, sc.qx.data(), stride, P, sc.yi.data());
+        else w1a8(bytes, sc.qx.data(), stride, P, sc.yi.data());
         const bool has_bias = !bias.empty();
         const float* ws_p = w_sum.data();
         const float* sc_p = scale.data();

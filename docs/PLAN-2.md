@@ -727,3 +727,59 @@ The receipts of this test come from the test part of the collection whose traini
 - **281 unused receipts:** 86.8 % of the words. They exposed a memory fault: the black ground beside a pale receipt counted as a letter and the page grew to gigabytes (fixed, with a test).
 - **Speed, side by side:** old scans 703 -> 1093 ms, table pages 49 -> 73, scanned maths 923 -> 988. Of a scan's time, the check for mirrored pages and the search for handwriting take 200 to 400 ms; on digital table pages the table model takes 5 to 14 ms. Running the check for turned pages on all cores brings such a page from 2.0 to 1.3 s with the same output; not in this release, because every change of the program asks for the full tests again.
 - **Read by hand (8 random pages):** letters of slanted watermarks between the lines (2 pages, older than this release), a legible letter by hand shown as *[illegible]*, a slide whose bullets run into the table beside them.
+
+## 32. Table grids after the release (28 December, not released)
+
+Counted again with 0.3.0: 129 of 893 tuning pages score below 0.1. The table score starts at 1 and loses 0.10 for every wrong row or column, so ten of them make zero.
+
+- **A rule of our own cut tables:** `part_tables` looks for a heading that comes again further down, and took rows of values with the same first names for one. Such a row must now consist of names.
+- **`join_below`:** pieces of one width close below each other, whose columns line up, are one table; a line between them is the name of a section. Not when the lower piece has a heading of its own.
+- **Scans use the same rules now:** joining and headings were only applied to digital pages.
+- **First row or heading:** numbers where numbers stand below, and nowhere a name above numbers, make it a row like the others, so the search for the heading above goes on. A single name close above a column counts as well.
+
+| ParseBench-2 tables | 0.3.0 | now |
+|---|---:|---:|
+| tuning half | 67.80 | 68.64 |
+| untouched half | 65.23 | 65.45 |
+| olmOCR development tables | 80.7 | 81.1 (2 won, 0 lost) |
+
+**The pages near zero hardly change** (129 -> 128, untouched half 158 -> 156): most of them have several faults at once. On 33 of the 129 fewer than 80 % of the words are right, which is a matter of reading. Among the others are tables side by side, one label for several rows, and forms.
+
+**Would a network that finds the tables help?** Tested with perfect regions: on 601 of the 893 tuning pages the true region follows from the words of the expected table, and the parser was given exactly these (no heading or joining rules). The table score goes from 68.64 to 71.34 (179 pages better, 80 worse), pages below 0.1 on the 601 pages from 47 to 38.
+So a perfect finder is worth 2.7 points of the table score on two thirds of the pages, less than half a point of ParseBench-2 overall, and a real one less. Most pages near zero stay there. Not worth 0.3 to 0.5 MB and the time per page now.
+
+## 33. BiTorch's C library against our kernels (28 December)
+
+`libbitorch_c` 1.2.0 (BiTorch commit fab18d9) reads our weight layout as it is. Its GOPS count multiplications and additions, twice our GMAC. All its matrix kernels give the same integers as ours.
+
+| GMAC/s, one thread, seven of our layer shapes | ours | BiTorch |
+|---|---:|---:|
+| W1A8, byte weights (used on pages) | 45 to 112 | 57 to 124 (4 to 27 % faster) |
+| W1A8, table lookup (used for single positions) | 56 to 109 | 14 to 92 |
+| W1A1 (not used by the shipped models) | 135 to 228 | 144 to 190 |
+
+On 30 scanned pages in the parser: 37.7 s with ours, 37.6 s with BiTorch's matrix kernels, output identical. With its steps around them as well (range, 8-bit values, patches) 37.6 s, but 17 of 30 pages change, because some values are rounded differently; its patch step takes 1.5 times as long.
+
+The W1A8 kernel is about 38 % of the processor time of a page. With eight threads each one reaches only 29 GMAC/s on pages instead of about 105 alone. A faster kernel hardly shows; fewer readings (checks for mirrored pages and handwriting) and better use of the four cores would. The laptop was not quiet during the test.
+
+## 34. Speed after release 0.3.0 (29 December)
+
+Measured page by page, all builds running side by side and taking turns in changing order. Other ways to measure misled by up to 20 % on the laptop: under load it is held at 2 to 2.5 GHz by its power limit, and whichever build ran on the cooler processor won.
+
+| Mean ms per page | 0.3.0 | now | processor time |
+|---|---:|---:|---:|
+| old scans | 1456 | 1199 | -22 % |
+| scanned maths | 1031 | 912 | -17 % |
+| long tiny text | 1146 | 989 | -21 % |
+| table pages | 286 | 232 | -6 % |
+| arXiv | 174 | 168 | -7 % |
+
+- **Lookup kernel for layers with 384 and more outputs:** the 16 sums of every four inputs come from two multiplications with 0/1 masks, two positions share the unpacking of the weights, and the ending is vector code. In total 382 GMAC/s against 301 for the byte kernel (384 to 1152, eight threads); same integers.
+- **Dry run before table cells are read:** on 35 sampled pages 986 of 1059 cell readings were on pages where no table came out. The builder now runs first with the words of the lines dealt out to the cells, and with a number in every cell; without a table in either the cells are not read. Small pictures that are one table, and pages with up to 40 unread cells, are always read: without that two of 361 receipts lost their table. The dry run takes 14 ms for 30 pages.
+- **Smaller:** readings of the script check are kept, turned pages are checked on all cores, the page picture is not rendered again for formulas, OpenJPEG decodes on several cores.
+
+**Output compared on 6,231 pages** of all test sets and 918 Indian-language blocks: identical but for three pages, two with figures and one badly lit photo, where noise is no longer set as a table (the photo is noise either way).
+
+**Tried without gain:** fewer threads, half-byte lookup tables, 1-bit weights unpacked on the fly, rendering the first page before its text layer is read, rendering colours beside the grey page, keeping freed memory. Exact repeats are only 3 % of all readings.
+
+**Where the time goes now:** about a tenth is `pdftoppm`, mostly for JPEG 2000 pictures; the rest is reading lines.
