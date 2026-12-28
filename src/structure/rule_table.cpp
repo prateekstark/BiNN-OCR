@@ -1993,6 +1993,36 @@ void join_beside(std::vector<BuiltTable>& tables, const std::vector<TWord>& word
                 more = true;
             }
     }
+    // Names of the rows on the left of a table of numbers.
+    for (auto& t : tables) {
+        if (t.block.chart) continue;
+        float h = 10.f;
+        const auto own = rows(t, h);
+        size_t body = 0, named = 0;
+        float x0 = t.x0;
+        bool ok = true;
+        for (const auto& l : own) {
+            std::string first;
+            for (int w : l.segs.front().w) append_text(first, words[static_cast<size_t>(w)].text);
+            const bool value = numeric(first) && !year(first);
+            std::vector<const TWord*> left;
+            for (const auto& w : words) if (0.5f * (w.x0 + w.x1) < t.x0 - 1 && std::abs(0.5f * (w.y0 + w.y1) - l.cy()) < 0.3f * h) left.push_back(&w);
+            std::sort(left.begin(), left.end(), [](const TWord* a, const TWord* b) { return a->x0 > b->x0; });
+            body += value;
+            float x = l.segs.front().x0;
+            size_t n = 0;
+            for (const auto* w : left) {
+                if (x - w->x1 > (n ? 1.f : 4.f) * h) { ok = ok && (n == 0 || x - w->x1 > 6 * h); break; }
+                ok = ok && std::none_of(tables.begin(), tables.end(), [&](const BuiltTable& o) { return &o != &t && w->x1 > o.x0 && w->x0 < o.x1 && w->y1 > o.y0 && w->y0 < o.y1; });
+                x = w->x0, ++n;
+            }
+            ok = ok && n <= 8;
+            if (value && n) ++named, x0 = std::min(x0, x);
+        }
+        if (!ok || body < 1 || named * 10 < body * 9 || body * 2 < own.size()) continue;
+        BuiltTable u;
+        if (build_table_region(words, rules, x0 - 1, t.y0, t.x1, t.y1, u) && u.cuts.size() == t.cuts.size() + 1 && std::abs(u.cuts.back() - t.cuts.back()) < 2 * h) t = std::move(u);
+    }
 }
 
 void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& words, const std::vector<TRule>& rules) {
@@ -2029,6 +2059,7 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
         struct Phrase { size_t a, b; std::string text; float x0, x1; };
         std::vector<std::vector<Phrase>> up;  // from the table upwards
         std::vector<Line> taken;
+        std::vector<Phrase> below;  // one phrase right above the first row
         size_t good = 0;
         float top = own.front().y0;
         for (int step = 0; step < 8; ++step) {
@@ -2036,7 +2067,7 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
             for (size_t k = 0; k < words.size(); ++k) {
                 const auto& w = words[k];
                 const float cx = 0.5f * (w.x0 + w.x1), cy = 0.5f * (w.y0 + w.y1);
-                if (cy < top && w.y1 > top - (headed && up.empty() ? 0.6f : 1.1f) * h && cx > t.x0 - 0.6f * h && cx < t.x1 + 0.6f * h) ids.push_back(static_cast<int>(k));
+                if (cy < top && w.y1 > top - (!up.empty() ? 1.1f : headed ? 0.6f : 2.6f) * h && cx > t.x0 - 0.6f * h && cx < t.x1 + 0.6f * h) ids.push_back(static_cast<int>(k));
             }
             if (ids.empty()) break;
             const auto near = text_lines(words, ids, h);
@@ -2116,15 +2147,21 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
                 i = 0;
                 if (mid) for (auto& p : line) if (p.a > 0) p.a = 1 + i * m, p.b = i * m + m, ++i;
             }
-            // One phrase over many columns is a title, unless a line is drawn under it.
-            if (line.size() == 1 && line[0].b > line[0].a && !ruled) break;
+            // Further away only a line with a name for most columns counts.
+            if (up.empty() && top - l.y1 > 1.1f * h && (data < 2 || data * 2 < nc - 1 || values)) break;
+            // One phrase over many columns is a title, unless a line is drawn under it, or it stands between the headings and the first row.
+            if (line.size() == 1 && line[0].b > line[0].a && !ruled) {
+                if (headed || !up.empty() || !below.empty()) break;
+                below = line, taken.push_back(l), top = l.y0;
+                continue;
+            }
             const bool group = std::all_of(line.begin(), line.end(), [](const Phrase& p) { return p.a == 0 || p.b > p.a; });
             up.push_back(std::move(line)), taken.push_back(l);
             if (ruled || (data >= 2 && (!headed || group || data * 3 >= nc - 1))) good = up.size();
             top = l.y0;
         }
         if (!good) continue;
-        up.resize(good), taken.resize(good);
+        up.resize(good), taken.resize(good + !below.empty());
 
         std::vector<std::string> leaf(nc);
         std::vector<std::vector<Phrase>> level;
@@ -2161,6 +2198,13 @@ void add_headings(std::vector<BuiltTable>& tables, const std::vector<TWord>& wor
             for (const auto& x : leaf) cells.back().push_back({x, 1, 1, true});
         }
         if (!headed) for (auto& r : C) for (auto& c : r) c.header = false;
+        if (!below.empty()) {
+            const auto& p = below[0];
+            rows.emplace_back(nc), cells.emplace_back();
+            for (size_t c = 0; c < p.a; ++c) cells.back().push_back({"", 1, 1, true});
+            cells.back().push_back({p.text, 1, static_cast<int>(p.b - p.a + 1), true}), rows.back()[p.a] = p.text;
+            for (size_t c = p.b + 1; c < nc; ++c) cells.back().push_back({"", 1, 1, true});
+        }
         R.insert(R.begin(), rows.begin(), rows.end()), C.insert(C.begin(), cells.begin(), cells.end());
         for (const auto& l : taken) {
             DocLine d;

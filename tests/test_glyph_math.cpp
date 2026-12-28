@@ -82,6 +82,54 @@ int main() {
             w.push_back({50.f + 270 * c + 30 * i, 100.f + 12 * l, 77.f + 270 * c + 30 * i, 110.f + 12 * l, "words"});
         expect(std::to_string(build_aligned_tables(w, {}, 600, {}).size()), "0", "prose columns");
     }
+    // Tables of numbers with one or the other fault of their region.
+    auto table = [](const std::vector<TWord>& w, float x0, float y0, float x1, float y1) { BuiltTable t; build_table_region(w, {}, x0, y0, x1, y1, t); return t; };
+    auto row = [](const BuiltTable& t, size_t r) { std::string o; for (const auto& c : t.block.table_rows.at(r)) o += (o.empty() ? "" : "|") + (c.empty() ? "." : c); return o; };
+    {   // headings in two lines above the table belong to it, the title above them does not
+        std::vector<TWord> w = {{150, 60, 190, 70, "Results"}, {195, 60, 205, 70, "of"}, {210, 60, 260, 70, "2024"},
+                                {130, 88, 160, 98, "Written"}, {210, 88, 240, 98, "Earned"}, {290, 88, 320, 98, "Paid"},
+                                {130, 100, 165, 110, "Premium"}, {210, 100, 245, 110, "Premium"}, {290, 100, 320, 110, "Losses"}};
+        const char* n[4] = {"alpha", "beta", "gamma", "delta"};
+        for (int r = 0; r < 4; ++r) {
+            const float y = 114.f + 14 * r;
+            w.push_back({60, y, 90, y + 10, n[r]});
+            for (int c = 0; c < 3; ++c) w.push_back({130.f + 80 * c, y, 160.f + 80 * c, y + 10, std::to_string(100 * (r + 1) + c) + ".5"});
+        }
+        std::vector<BuiltTable> t = {table(w, 58, 113, 322, 168)};
+        expect(row(t[0], 0), "alpha|100.5|101.5|102.5", "table without headings");
+        add_headings(t, w, {});
+        expect(row(t[0], 0), ".|Written Premium|Earned Premium|Paid Losses", "headings taken in");
+        expect(row(t[0], 1), "alpha|100.5|101.5|102.5", "first row stays");
+        expect(std::string(t[0].block.table_cells[0][0].header ? "head" : "body") + (t[0].block.table_cells[1][0].header ? " head" : " body"), "head body", "header rows");
+    }
+    {   // two halves whose rows line up are one table; row names beside a table of numbers belong to it
+        std::vector<TWord> w;
+        const char* n[6] = {"alpha", "beta", "gamma", "delta", "kappa", "omega"};
+        for (int r = 0; r < 6; ++r) {
+            const float y = 114.f + 14 * r;
+            w.push_back({60, y, 90, y + 10, n[r]});
+            for (int c = 0; c < 4; ++c) w.push_back({130.f + 60 * c, y, 160.f + 60 * c, y + 10, std::to_string(100 * (r + 1) + c) + ".5"});
+        }
+        std::vector<BuiltTable> t = {table(w, 58, 113, 222, 196), table(w, 248, 113, 342, 196)};
+        join_beside(t, w, {});
+        expect(std::to_string(t.size()) + " " + row(t[0], 5), "1 omega|600.5|601.5|602.5|603.5", "halves joined");
+        t = {table(w, 128, 113, 342, 196)};
+        join_beside(t, w, {});
+        expect(row(t[0], 0), "alpha|100.5|101.5|102.5|103.5", "row names taken in");
+    }
+    {   // an arrow between two terms is a drawn line with a head
+        Dump d;
+        d.g(100, 100, 9.7f, 10, 0, "M", 'M'); d.g(143, 100, 8, 10, 0, "N", 'N'); d.g(153, 100, 7.8f, 10, 2, "circleplus", 0x2295); d.g(163, 100, 6.4f, 10, 0, "P", 'P');
+        d.r(114.7f, 97.3f, 138, 97.7f);
+        d.s += "L\t000000\t0.40\t136.10,95.10;136.90,96.70;138.20,97.50;136.90,98.30;136.10,99.90\n";
+        expect(d.tex(), "M\\to N\\oplus P", "drawn arrow");
+    }
+    {   // "op" above "k" behind a word
+        std::string x = "<page width=\"600\" height=\"800\">\n<word xMin=\"60\" yMin=\"100\" xMax=\"100\" yMax=\"110\">(Vect</word>\n<word xMin=\"100.1\" yMin=\"97.4\" xMax=\"108.4\" yMax=\"104.4\">op</word>\n"
+                        "<word xMin=\"100.1\" yMin=\"105.5\" xMax=\"104.3\" yMax=\"112\">k</word>\n</page>";
+        set_stacked_scripts(x);
+        expect(x.find("$\\mathrm{Vect}^{op}_{k}$") != std::string::npos && x.find(">k<") == std::string::npos ? "yes" : x, "yes", "stacked scripts");
+    }
     {
         auto j = [](std::string a, const std::string& b) { join_hyphen(a, b); return a + b; };
         expect(j("1726-", "1728"), "1726-1728", "number range");

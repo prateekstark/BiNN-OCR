@@ -651,3 +651,25 @@ still use the confidence as it comes from the network. The curve belongs to v18 
 
 **Next round, running on the laptop** (800,000 lines, from v18): lines of 566 real receipts of the SROIE training part (`research/prepare_receipts.py`; its transcripts are all in capitals, the true case is the spelling the recognizer finds most likely), drawn till-printer lines, and lines
 rich in joined letters of Indian scripts (`prepare_indic_lines.py --joined`), because most errors in Odia and Sanskrit are joined letters. The limits for every language are now those of v18.
+
+## 28. Table grids without training (28 December)
+
+On the tuning half of ParseBench-2, pages with at least 98 % of the words right still lost 18 points of the table score. The shared causes, and what was done:
+
+- **Headings left above the table** (149 pages): `add_headings` takes them in, over several lines, with groups spread over their columns by the line drawn under them or by equal parts. A single phrase over many columns is a title and stays outside.
+- **Tables cut from top to bottom:** `join_beside` joins two parts whose rows line up when the right one has no row names; it also takes in row names on the left of a table of numbers.
+- **Two numbers in one cell** in most rows become two columns (`part_number_pairs`); "24 211" and codes such as "01 15" stay whole.
+- **Second heading rows** above columns of numbers are marked as headings (`mark_heading_rows`), and "$100" over 10 %, 20 %, 30 % spans the three (`spread_groups`).
+
+| | before | after |
+|---|---:|---:|
+| ParseBench-2 tables, tuning half | 66.38 | 67.52 |
+| same, untouched half | 64.16 | 64.94 |
+| olmOCR tables, dev | 78.7 | 79.2 |
+| olmOCR dev, all tests | | 5 won, 0 lost |
+
+Before means recognizer v18 with the old rules. On the untouched half 43 pages are better and 16 worse.
+
+**Formulas, found on the comparison page:** drawn arrows of exact sequences and diagrams are read (`0 \to M \to N \to P \to 0`), a tilde over an equals sign from another font is `\cong`, a word with a superscript right above a subscript is one formula instead of a broken line, and the sign at the end of a proof stays in the text.
+
+**Open:** tables with one label for several rows of staggered text, forms with cells of running text, several small tables in one frame, tables of two text columns (term and definition), and pictures of tables, which are a matter of reading.
