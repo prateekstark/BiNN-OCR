@@ -744,3 +744,6 @@ Counted again with 0.3.0: 129 of 893 tuning pages score below 0.1. The table sco
 | olmOCR development tables | 80.7 | 81.1 (2 won, 0 lost) |
 
 **The pages near zero hardly change** (129 -> 128, untouched half 158 -> 156): most of them have several faults at once. On 33 of the 129 fewer than 80 % of the words are right, which is a matter of reading. Among the others are tables side by side, one label for several rows, and forms.
+
+**Would a network that finds the tables help?** Tested with perfect regions: on 601 of the 893 tuning pages the true region follows from the words of the expected table, and the parser was given exactly these (no heading or joining rules). The table score goes from 68.64 to 71.34 (179 pages better, 80 worse), pages below 0.1 on the 601 pages from 47 to 38.
+So a perfect finder is worth 2.7 points of the table score on two thirds of the pages, less than half a point of ParseBench-2 overall, and a real one less. Most pages near zero stay there. Not worth 0.3 to 0.5 MB and the time per page now.
