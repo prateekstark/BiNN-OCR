@@ -125,7 +125,8 @@ void TableNet::Bits::run(const float* x, int rows, float* y) const {
     std::vector<float> lo(static_cast<size_t>(rows)), step(static_cast<size_t>(rows));
     std::vector<int32_t> acc(static_cast<size_t>(rows) * static_cast<size_t>(w.m));
     quantize_minmax_u8(x, rows, w.n, stride, q.data(), lo.data(), step.data());
-    w1a8(w, q.data(), stride, rows, acc.data(), 1);
+    if (wide.n) w1a8_lut(wide, q.data(), stride, rows, acc.data());
+    else w1a8(w, q.data(), stride, rows, acc.data(), 1);
     for (int r = 0; r < rows; ++r) {
         const int32_t* a = acc.data() + r * w.m;
         float* o = y + r * w.m;
@@ -177,6 +178,7 @@ bool TableNet::load(const std::string& path) {
         signs(v, out, in);
         vec(l.scale, out), vec(l.bias, out);
         l.w = pack_bytes(v.data(), out, in);
+        if (out >= 384) l.wide = pack_bits(v.data(), out, in), std::vector<int8_t>().swap(l.w.w);  // looked up
         l.sum.assign(static_cast<size_t>(out), 0.f);
         for (int r = 0; r < out; ++r) for (int k = 0; k < in; ++k) l.sum[static_cast<size_t>(r)] += v[static_cast<size_t>(r * in + k)];
     };

@@ -117,6 +117,7 @@ AVX2 void w1a8_tile4(const int8_t* w, int g, const uint8_t* x, size_t stride, in
     for (int i = 0; i < g;) {
         const int end = std::min(g, i + 64);  // 64 * 510 <= 32767
         __m256i a0 = zero, b0 = zero, a1 = zero, b1 = zero, a2 = zero, b2 = zero, a3 = zero, b3 = zero;
+        #pragma GCC unroll 4
         for (; i < end; ++i) {
             const __m256i u = _mm256_loadu_si256((const __m256i*)(w + size_t(i) * 64)), v = _mm256_loadu_si256((const __m256i*)(w + size_t(i) * 64 + 32));
             int32_t q0, q1, q2, q3;
@@ -307,58 +308,111 @@ AVX2 void packed_w1_avx2(const PackedW1Panels& b, const uint8_t* x, size_t strid
     }
 }
 
+// W1A8 by table lookup. The 16 possible sums of every four inputs are laid down as low and high bytes; the weight bits of 32 outputs
+// pick them with one shuffle. Two positions at a time share the work on the weights.
+AVX2 int32_t lut_tables(const uint8_t* q, int g, size_t stride, uint8_t* tab) {  // 64 bytes for every eight inputs; returns the sum of the row
+    // Four products with 0 or 1 for each of the 16 sums, in the order in which the horizontal additions leave them.
+    alignas(32) static const auto mask = [] {
+        struct { uint8_t b[64]; } m{};
+        const int first[4] = {0, 8, 4, 12};
+        for (int l = 0; l < 4; ++l) for (int e = 0; e < 4; ++e) for (int j = 0; j < 4; ++j) m.b[l * 16 + e * 4 + j] = static_cast<uint8_t>(((first[l] + e) >> j) & 1);
+        return m;
+    }();
+    const __m256i m0 = _mm256_loadu_si256((const __m256i*)mask.b), m1 = _mm256_loadu_si256((const __m256i*)(mask.b + 32));
+    const __m256i low8 = _mm256_set1_epi16(255), zero = _mm256_setzero_si256();
+    const int full = std::min(2 * g, static_cast<int>(stride / 4));
+    int i = 0;
+    for (; i < full; ++i) {
+        int32_t v;
+        std::memcpy(&v, q + size_t(i) * 4, 4);
+        const __m256i x = _mm256_set1_epi32(v), t = _mm256_hadd_epi16(_mm256_maddubs_epi16(x, m0), _mm256_maddubs_epi16(x, m1));
+        const __m256i two = _mm256_packus_epi16(_mm256_and_si256(t, low8), _mm256_srli_epi16(t, 8));
+        _mm256_store_si256((__m256i*)(tab + size_t(i) * 32), _mm256_permute4x64_epi64(two, 0xD8));
+    }
+    for (; i < 2 * g; ++i) _mm256_store_si256((__m256i*)(tab + size_t(i) * 32), zero);
+    __m256i sum = zero;
+    int k = 0;
+    for (; k + 32 <= full * 4; k += 32) sum = _mm256_add_epi64(sum, _mm256_sad_epu8(_mm256_loadu_si256((const __m256i*)(q + k)), zero));
+    alignas(32) int64_t s[4];
+    _mm256_store_si256((__m256i*)s, sum);
+    int64_t total = s[0] + s[1] + s[2] + s[3];
+    for (; k < full * 4; ++k) total += q[k];
+    return static_cast<int32_t>(total);
+}
+
+struct LutSums { __m256i even[2], odd[2]; };  // sums of the outputs 0, 2, 4, ... and 1, 3, 5, ..., as 32-bit numbers
+
+AVX2 inline void lut_widen(__m256i* s, __m256i v) {
+    s[0] = _mm256_add_epi32(s[0], _mm256_cvtepu16_epi32(_mm256_castsi256_si128(v)));
+    s[1] = _mm256_add_epi32(s[1], _mm256_cvtepu16_epi32(_mm256_extracti128_si256(v, 1)));
+}
+
+struct LutPart { __m256i all, odd, high; };  // `all` holds even + 256 * odd bytes, modulo 2^16
+
+AVX2 inline __attribute__((always_inline)) void lut_step(LutPart& s, const uint8_t* tab, __m256i a, __m256i c) {
+    const __m128i* t = (const __m128i*)tab;
+    const __m256i l0 = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t)), a);
+    const __m256i l1 = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t + 2)), c);
+    s.high = _mm256_add_epi8(s.high, _mm256_add_epi8(_mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t + 1)), a),
+                                                     _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t + 3)), c)));
+    s.all = _mm256_add_epi16(s.all, _mm256_add_epi16(l0, l1));
+    s.odd = _mm256_add_epi16(s.odd, _mm256_add_epi16(_mm256_srli_epi16(l0, 8), _mm256_srli_epi16(l1, 8)));
+}
+
+template <int R>
+AVX2 void lut_block(const uint8_t* w, int g, const uint8_t* const* tab, LutSums* out) {
+    const __m256i low4 = _mm256_set1_epi8(15), zero = _mm256_setzero_si256();
+    for (int r = 0; r < R; ++r) out[r] = {{zero, zero}, {zero, zero}};
+    for (int i = 0; i < g;) {
+        const int end = std::min(g, i + 40);  // the high bytes are at most 3, twice per group: 40 * 6 <= 255
+        LutPart p0{zero, zero, zero}, p1{zero, zero, zero};
+        for (; i < end; ++i) {
+            const __m256i v = _mm256_loadu_si256((const __m256i*)(w + size_t(i) * 32));
+            const __m256i a = _mm256_and_si256(v, low4), c = _mm256_and_si256(_mm256_srli_epi16(v, 4), low4);
+            lut_step(p0, tab[0] + size_t(i) * 64, a, c);
+            if constexpr (R == 2) lut_step(p1, tab[1] + size_t(i) * 64, a, c);
+        }
+        const LutPart* part[2] = {&p0, &p1};
+        for (int r = 0; r < R; ++r) {
+            const LutPart& p = *part[r];
+            lut_widen(out[r].even, _mm256_sub_epi16(p.all, _mm256_slli_epi16(p.odd, 8)));
+            lut_widen(out[r].even, _mm256_slli_epi16(p.high, 8));
+            lut_widen(out[r].odd, p.odd);
+            lut_widen(out[r].odd, _mm256_andnot_si256(_mm256_set1_epi16(255), p.high));
+        }
+    }
+}
+
+// Inputs with weight +1 were summed: the sum over all with their signs is twice that, less the sum of the row.
+AVX2 void lut_store(int32_t* out, int m, const LutSums& s, int32_t total) {
+    const __m256i t = _mm256_set1_epi32(total);
+    alignas(32) int32_t tmp[32];
+    int32_t* to = m >= 32 ? out : tmp;
+    for (int h = 0; h < 2; ++h) {
+        const __m256i a = _mm256_sub_epi32(_mm256_slli_epi32(s.even[h], 1), t), b = _mm256_sub_epi32(_mm256_slli_epi32(s.odd[h], 1), t);
+        const __m256i l = _mm256_unpacklo_epi32(a, b), u = _mm256_unpackhi_epi32(a, b);
+        _mm256_storeu_si256((__m256i*)(to + 16 * h), _mm256_permute2x128_si256(l, u, 0x20));
+        _mm256_storeu_si256((__m256i*)(to + 16 * h + 8), _mm256_permute2x128_si256(l, u, 0x31));
+    }
+    if (m < 32) std::memcpy(out, tmp, size_t(m) * 4);
+}
+
 AVX2 void w1a8_lut_avx2(const BitPanels& b, const uint8_t* x, size_t stride, int positions, int32_t* y) {
     const int g = up(b.n, 8), n_panels = up(b.m, 32);
-    // Tables of a group of 8 inputs: low and high bytes of the 16 sums of inputs 0-3, then the same of inputs 4-7.
+    const size_t one = size_t(g) * 64;
     thread_local std::vector<uint8_t> store;
-    if (store.size() < size_t(g) * 64 + 32) store.resize(size_t(g) * 64 + 32);
-    uint8_t* tab = store.data() + (32 - reinterpret_cast<uintptr_t>(store.data()) % 32) % 32;
-    const __m256i idx = _mm256_setr_epi16(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15);
-    __m256i bit[4];
-    for (int j = 0; j < 4; ++j) bit[j] = _mm256_cmpeq_epi16(_mm256_and_si256(idx, _mm256_set1_epi16(int16_t(1 << j))), _mm256_set1_epi16(int16_t(1 << j)));
-    const __m256i low8 = _mm256_set1_epi16(255), low4 = _mm256_set1_epi8(15), zero = _mm256_setzero_si256();
-    for (int p = 0; p < positions; ++p) {
-        const uint8_t* q = x + size_t(p) * stride;
-        int32_t total = 0;
-        for (int i = 0; i < 2 * g; ++i) {
-            __m256i t = zero;
-            if (size_t(i) * 4 < stride)
-                for (int j = 0; j < 4; ++j) {
-                    const int v = q[i * 4 + j];
-                    total += v;
-                    t = _mm256_add_epi16(t, _mm256_and_si256(bit[j], _mm256_set1_epi16(int16_t(v))));
-                }
-            const __m256i two = _mm256_packus_epi16(_mm256_and_si256(t, low8), _mm256_srli_epi16(t, 8));
-            _mm256_store_si256((__m256i*)(tab + size_t(i) * 32), _mm256_permute4x64_epi64(two, 0xD8));
-        }
+    if (store.size() < 2 * one + 32) store.resize(2 * one + 32);
+    uint8_t* base = store.data() + (32 - reinterpret_cast<uintptr_t>(store.data()) % 32) % 32;
+    const uint8_t* tab[2] = {base, base + one};
+    for (int p = 0; p < positions; p += 2) {
+        const int rows = std::min(2, positions - p);
+        int32_t total[2] = {};
+        for (int r = 0; r < rows; ++r) total[r] = lut_tables(x + size_t(p + r) * stride, g, stride, base + one * size_t(r));
         for (int ob = 0; ob < n_panels; ++ob) {
             const uint8_t* w = b.w.data() + size_t(ob) * g * 32;
-            alignas(32) int32_t s[32] = {};
-            for (int i = 0; i < g;) {
-                const int end = std::min(g, i + 40);  // the high bytes are at most 3, twice per group: 40 * 6 <= 255
-                __m256i all = zero, odd = zero, high = zero;
-                for (; i < end; ++i) {
-                    const __m256i v = _mm256_loadu_si256((const __m256i*)(w + size_t(i) * 32));
-                    const __m256i a = _mm256_and_si256(v, low4), c = _mm256_and_si256(_mm256_srli_epi16(v, 4), low4);
-                    const __m128i* t = (const __m128i*)(tab + size_t(i) * 64);
-                    const __m256i l0 = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t)), a);
-                    const __m256i l1 = _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t + 2)), c);
-                    high = _mm256_add_epi8(high, _mm256_add_epi8(_mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t + 1)), a),
-                                                                 _mm256_shuffle_epi8(_mm256_broadcastsi128_si256(_mm_load_si128(t + 3)), c)));
-                    // Two sums of 16 bits hold the even and the odd bytes: `all` is even + 256 * odd, modulo 2^16.
-                    all = _mm256_add_epi16(all, _mm256_add_epi16(l0, l1));
-                    odd = _mm256_add_epi16(odd, _mm256_add_epi16(_mm256_srli_epi16(l0, 8), _mm256_srli_epi16(l1, 8)));
-                }
-                const __m256i even = _mm256_sub_epi16(all, _mm256_slli_epi16(odd, 8));
-                alignas(32) uint16_t e[16], o[16];
-                alignas(32) uint8_t hi[32];
-                _mm256_store_si256((__m256i*)e, even);
-                _mm256_store_si256((__m256i*)o, odd);
-                _mm256_store_si256((__m256i*)hi, high);
-                for (int k = 0; k < 16; ++k) s[2 * k] += e[k] + 256 * hi[2 * k], s[2 * k + 1] += o[k] + 256 * hi[2 * k + 1];
-            }
-            int32_t* out = y + size_t(p) * b.m + ob * 32;
-            for (int k = 0, m = std::min(32, b.m - ob * 32); k < m; ++k) out[k] = 2 * s[k] - total;
+            LutSums s[2];
+            rows == 2 ? lut_block<2>(w, g, tab, s) : lut_block<1>(w, g, tab, s);
+            for (int r = 0; r < rows; ++r) lut_store(y + size_t(p + r) * b.m + ob * 32, std::min(32, b.m - ob * 32), s[r], total[r]);
         }
     }
 }

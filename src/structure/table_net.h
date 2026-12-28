@@ -35,7 +35,7 @@ public:
 
 private:
     struct Linear { int in = 0, out = 0; std::vector<float> w, b; };
-    struct Bits { BytePanels w; std::vector<float> sum, scale, bias; void run(const float* x, int rows, float* y) const; };  // 1-bit weights, 8-bit input
+    struct Bits { BytePanels w; BitPanels wide; std::vector<float> sum, scale, bias; void run(const float* x, int rows, float* y) const; };  // 1-bit weights, 8-bit input
     struct Layer { Bits qkv, proj, up, down; std::vector<float> n[4], b[4]; };
     int d_ = 0, heads_ = 4;
     Linear word_, bin_, line_, wave_, col_, new_, ask_, at_, upq_, top_;
