@@ -1061,6 +1061,8 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
     for (const auto& [l, n] : script) if (n * 10 >= chars * 6) main_lang = l;
     struct Cell { LineBox box; std::string text; bool read; std::string lang; float sure; };
     std::vector<Cell> cells;
+    struct Split { size_t first, count, line; };  // the cells of a line
+    std::vector<Split> split;
     size_t multi = 0;
     // Underlined words and links are no table rules: such a line begins or ends in the middle of running text.
     {
@@ -1095,7 +1097,10 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         multi += parts.size() >= 2;
         const std::string& lang = main_lang.empty() ? lines[i].lang : main_lang;
         if (parts.size() < 2) cells.push_back({boxes[i], lines[i].text, lang == lines[i].lang, lang, lines[i].confidence});
-        else for (auto& b : parts) cells.push_back({std::move(b), "", false, lang, 0.f});
+        else {
+            split.push_back({cells.size(), parts.size(), i});
+            for (auto& b : parts) cells.push_back({std::move(b), "", false, lang, 0.f});
+        }
     }
     if (rules.size() < 2 && multi < 3 && !whole) return {};
     // Beside formulas, short rules are fraction bars, roots and brackets.
@@ -1119,6 +1124,49 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
     }
     // The rows of formulas have wide spaces, too, but no ruling lines: nothing to look for, and every cell would be read again.
     if (borders < 4 && formulas >= 3) return {};
+    // The builder works in points: scale the long side to a letter page.
+    const float k = 792.f / static_cast<float>(std::max(img.w, img.h));
+    const float W = static_cast<float>(img.w) * k, H = static_cast<float>(img.h) * k;
+    std::vector<TRule> tr;
+    for (const auto& q : rules) tr.push_back({q.x0 * k, q.y0 * k, q.x1 * k, q.y1 * k});
+    auto add_words = [&](const LineBox& box, const std::string& t, std::vector<TWord>& to) {
+        const float per = (box.x1 - box.x0) / static_cast<float>(std::max<size_t>(1, t.size()));
+        for (size_t a = 0; a < t.size();) {
+            if (t[a] == ' ') { ++a; continue; }
+            size_t b = t.find(' ', a);
+            if (b == std::string::npos) b = t.size();
+            to.push_back({(box.x0 + per * static_cast<float>(a)) * k, box.y0 * k, (box.x0 + per * static_cast<float>(b)) * k, box.y1 * k, t.substr(a, b - a)});
+            a = b;
+        }
+    };
+    // Reading the cells is most of the work, and most scans have no table: try first with the words of the lines, dealt out to the
+    // cells by width, and with a number in every cell. Without a table in either there is nothing to read.
+    if (!whole) {
+        auto promising = [&](bool numbers) {
+            std::vector<std::string> text;
+            for (const auto& c : cells) text.push_back(c.text);
+            for (const auto& s : split) {
+                std::vector<std::string> w;
+                size_t all = 0;
+                std::istringstream in(lines[s.line].text);
+                for (std::string t; in >> t;) all += t.size() + 1, w.push_back(std::move(t));
+                float wide = 0.f, x = 0.f;
+                for (size_t c = s.first; c < s.first + s.count; ++c) wide += cells[c].box.x1 - cells[c].box.x0;
+                size_t next = 0, used = 0;
+                for (size_t c = s.first; c < s.first + s.count; ++c) {
+                    std::string& t = text[c];
+                    t.clear(), x += cells[c].box.x1 - cells[c].box.x0;
+                    for (; next < w.size() && (c + 1 == s.first + s.count || static_cast<float>(used) + 0.5f * static_cast<float>(w[next].size()) < x / wide * static_cast<float>(all)); ++next) t += (t.empty() ? "" : " ") + w[next], used += w[next].size() + 1;
+                    if (numbers || t.empty()) t = "12.5";
+                }
+            }
+            std::vector<TWord> words;
+            for (size_t c = 0; c < cells.size(); ++c) add_words(cells[c].box, text[c], words);
+            const auto ruled = build_ruled_tables(words, tr, W, H);
+            return !ruled.empty() || (!ruled_only && !build_aligned_tables(words, tr, W, ruled).empty());
+        };
+        if (!promising(false) && !promising(true)) return {};
+    }
     parallel_for(static_cast<int>(cells.size()), workers, [&](int k) {
         Cell& c = cells[static_cast<size_t>(k)];
         if (c.read) return;
@@ -1148,24 +1196,9 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         }
         if (hit.size() >= 2) for (size_t i : hit) cells[i].text = "$";
     }
-    // The builder works in points: scale the long side to a letter page.
-    const float k = 792.f / static_cast<float>(std::max(img.w, img.h));
     std::vector<TWord> words;
     std::vector<float> sure;  // for every word
-    for (const auto& c : cells) {
-        const std::string& t = c.text;
-        const float per = (c.box.x1 - c.box.x0) / static_cast<float>(std::max<size_t>(1, t.size()));
-        for (size_t a = 0; a < t.size();) {
-            if (t[a] == ' ') { ++a; continue; }
-            size_t b = t.find(' ', a);
-            if (b == std::string::npos) b = t.size();
-            words.push_back({(c.box.x0 + per * static_cast<float>(a)) * k, c.box.y0 * k, (c.box.x0 + per * static_cast<float>(b)) * k, c.box.y1 * k, t.substr(a, b - a)}), sure.push_back(c.sure);
-            a = b;
-        }
-    }
-    std::vector<TRule> tr;
-    for (const auto& q : rules) tr.push_back({q.x0 * k, q.y0 * k, q.x1 * k, q.y1 * k});
-    const float W = static_cast<float>(img.w) * k, H = static_cast<float>(img.h) * k;
+    for (const auto& c : cells) add_words(c.box, c.text, words), sure.resize(words.size(), c.sure);
     auto built = build_ruled_tables(words, tr, W, H);
     if (!ruled_only) for (auto& t : build_aligned_tables(words, tr, W, built)) built.push_back(std::move(t));
     std::erase_if(built, [](const BuiltTable& t) {
@@ -1436,7 +1469,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
 
         // Helper: process one page image (auto-rotate 90/270 -> deskew -> detect -> recognize). If line_workers > 1, parallelize lines!
         std::function<void(int, GrayImage&, int, bool)> process_page_image = [&](int pi, GrayImage& img, int line_workers, bool small_print) {  // small_print: a picture, not a page
-            orient_page(img, *rec);
+            orient_page(img, *rec, line_workers);
             deskew_image(img, line_workers, page_outs[pi].leaning ? 20.f : 3.5f);
             // The page network waits for memory most of the time, so it runs beside the line finder and the first readings.
             const bool use_net = page_net && page_net->loaded() && page_net->num_channels() >= 8;
@@ -1489,7 +1522,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     std::vector<std::array<float, 2>> sure(longest.size());
                     parallel_for(static_cast<int>(longest.size()), line_workers, [&](int k) {
                         GrayImage cr = crop_line(img, longest[static_cast<size_t>(k)], 3);
-                        sure[static_cast<size_t>(k)][0] = rec->recognize(cr.px.data(), cr.w, cr.h).confidence;
+                        const auto known = already_read.find(crop_key(longest[static_cast<size_t>(k)]));
+                        sure[static_cast<size_t>(k)][0] = known != already_read.end() ? known->second.confidence : rec->recognize(cr.px.data(), cr.w, cr.h).confidence;
                         for (int y = 0; y < cr.h; ++y) std::reverse(cr.px.begin() + static_cast<long>(y) * cr.w, cr.px.begin() + static_cast<long>(y + 1) * cr.w);
                         sure[static_cast<size_t>(k)][1] = rec->recognize(cr.px.data(), cr.w, cr.h).confidence;
                     });
@@ -1521,20 +1555,22 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 std::sort(longest.begin(), longest.end(), [](const LineBox& a, const LineBox& b) { return a.x1 - a.x0 > b.x1 - b.x0; });
                 longest.resize(std::min<size_t>(longest.size(), 6));
                 std::vector<std::array<int, 2>> count(longest.size());
+                std::vector<RecResult> fresh(longest.size());
+                std::vector<char> is_fresh(longest.size(), 0);
                 parallel_for(static_cast<int>(longest.size()), line_workers, [&](int k) {
                     const auto it = already_read.find(crop_key(longest[static_cast<size_t>(k)]));
-                    std::string t;
-                    if (it != already_read.end()) t = it->second.text;
-                    else {
+                    if (it == already_read.end()) {
                         const GrayImage cr = crop_line(img, longest[static_cast<size_t>(k)], 3);
-                        t = rec->recognize(cr.px.data(), cr.w, cr.h).text;
+                        fresh[static_cast<size_t>(k)] = rec->recognize(cr.px.data(), cr.w, cr.h), is_fresh[static_cast<size_t>(k)] = 1;
                     }
+                    const std::string& t = is_fresh[static_cast<size_t>(k)] ? fresh[static_cast<size_t>(k)].text : it->second.text;
                     for (size_t i = 0; i + 1 < t.size(); ++i) {
                         const auto a = static_cast<unsigned char>(t[i]), b = static_cast<unsigned char>(t[i + 1]);
                         count[static_cast<size_t>(k)][0] += a == 0xE0 && b >= 0xA4 && b <= 0xB5;  // U+0900 to U+0D7F
                         count[static_cast<size_t>(k)][1] += std::isalpha(a) != 0;
                     }
                 });
+                for (size_t k = 0; k < longest.size(); ++k) if (is_fresh[k]) already_read.emplace(crop_key(longest[k]), std::move(fresh[k]));
                 int indic = 0, latin = 0;
                 for (const auto& [i, l] : count) indic += i, latin += l;
                 const bool cutout = page_outs[pi].letter > 0.f;
@@ -3593,6 +3629,7 @@ void handle_client(int fd, ServerState* st) {
 }  // namespace
 
 int main(int argc, char** argv) {
+    ::setenv("OPJ_NUM_THREADS", "4", 0);  // for pdftoppm: OpenJPEG decodes the pictures of archive scans on several cores
     ::setenv("OPJ_NUM_THREADS", "4", 0);  // for pdftoppm: JPEG 2000 pages are half of the time of a scan
 #if defined(__GLIBC__)
     // Keep freed memory for the next page: fetching the large feature maps from the system anew costs more than some layers.
