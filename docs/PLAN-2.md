@@ -672,4 +672,6 @@ Before means recognizer v18 with the old rules. On the untouched half 43 pages a
 
 **Formulas, found on the comparison page:** drawn arrows of exact sequences and diagrams are read (`0 \to M \to N \to P \to 0`), a tilde over an equals sign from another font is `\cong`, a word with a superscript right above a subscript is one formula instead of a broken line, and the sign at the end of a proof stays in the text.
 
+Large signs such as a sum hang from a point that may lie in a word of the line above; the word was cut there ("comu ltiplication"). 63 such words on 38 of the development pages from arXiv are whole again; no test changes.
+
 **Open:** tables with one label for several rows of staggered text, forms with cells of running text, several small tables in one frame, tables of two text columns (term and definition), and pictures of tables, which are a matter of reading.

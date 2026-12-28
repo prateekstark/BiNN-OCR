@@ -2294,6 +2294,20 @@ std::string splice_glyph_math(const std::string& xml, const std::vector<GlyphPag
                 hit = hit || owner[g] >= 0 || (q.flags & 2) || up[g];
             }
             std::sort(in.begin(), in.end());
+            // Large signs hang from a point high above them, which may lie in a word of the line before. A word that its other letters spell in full is left whole.
+            if (hit) {
+                std::vector<int> own;
+                for (int g : in) if (owner[static_cast<size_t>(g)] < 0) own.push_back(g);
+                if (!own.empty() && own.size() < in.size()) {
+                    std::sort(own.begin(), own.end(), [&](int l, int r) { return pg.glyphs[static_cast<size_t>(l)].x < pg.glyphs[static_cast<size_t>(r)].x; });
+                    std::string t;
+                    for (int g : own) t += pg.glyphs[static_cast<size_t>(g)].text;
+                    if (xml_escape(t) == xml.substr(te + 1, we - 7 - te - 1)) {
+                        in = own;
+                        hit = std::any_of(in.begin(), in.end(), [&](int g) { return (pg.glyphs[static_cast<size_t>(g)].flags & 2) || up[static_cast<size_t>(g)]; });
+                    }
+                }
+            }
             out.append(xml, cur, ws - cur);
             bool sideways = false;
             if (drop_rotated && in.empty())

@@ -124,6 +124,14 @@ int main() {
         d.s += "L\t000000\t0.40\t136.10,95.10;136.90,96.70;138.20,97.50;136.90,98.30;136.10,99.90\n";
         expect(d.tex(), "M\\to N\\oplus P", "drawn arrow");
     }
+    {   // a sum of the next line hangs from a point inside this word
+        Dump d;
+        const char* w = "words";
+        for (int i = 0; i < 5; ++i) d.g(100 + 5.f * i, 100, 5, 10, 1, std::string(1, w[i]).c_str(), static_cast<unsigned>(w[i]));
+        d.g(107, 101, 10.5f, 10, 3, "summationtext", 0x2211); d.g(119, 109, 5.7f, 10, 0, "x", 'x'); d.g(127, 109, 7.8f, 10, 2, "circleplus", 0x2295); d.g(137, 109, 5, 10, 0, "y", 'y');
+        const std::string x = splice_glyph_math("<page width=\"600\" height=\"800\">\n<word xMin=\"100\" yMin=\"92\" xMax=\"125\" yMax=\"102\">words</word>\n</page>", parse_glyph_dump(d.s));
+        expect(x.find(">words<") != std::string::npos && x.find("\\sum") != std::string::npos ? "yes" : x, "yes", "word above a sum");
+    }
     {   // "op" above "k" behind a word
         std::string x = "<page width=\"600\" height=\"800\">\n<word xMin=\"60\" yMin=\"100\" xMax=\"100\" yMax=\"110\">(Vect</word>\n<word xMin=\"100.1\" yMin=\"97.4\" xMax=\"108.4\" yMax=\"104.4\">op</word>\n"
                         "<word xMin=\"100.1\" yMin=\"105.5\" xMax=\"104.3\" yMax=\"112\">k</word>\n</page>";
