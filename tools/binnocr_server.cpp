@@ -1140,8 +1140,9 @@ std::vector<BuiltTable> image_tables(const GrayImage& img, const std::vector<Lin
         }
     };
     // Reading the cells is most of the work, and most scans have no table: try first with the words of the lines, dealt out to the
-    // cells by width, and with a number in every cell. Without a table in either there is nothing to read.
-    if (!whole) {
+    // cells by width, and with a number in every cell. Without a table in either there is nothing to read. A few cells are always
+    // read: on receipts the guess can miss a table, and they cost little.
+    if (!whole && std::count_if(cells.begin(), cells.end(), [](const Cell& c) { return !c.read; }) > 40) {
         auto promising = [&](bool numbers) {
             std::vector<std::string> text;
             for (const auto& c : cells) text.push_back(c.text);
