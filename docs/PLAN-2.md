@@ -783,3 +783,16 @@ Measured page by page, all builds running side by side and taking turns in chang
 **Tried without gain:** fewer threads, half-byte lookup tables, 1-bit weights unpacked on the fly, rendering the first page before its text layer is read, rendering colours beside the grey page, keeping freed memory. Exact repeats are only 3 % of all readings.
 
 **Where the time goes now:** about a tenth is `pdftoppm`, mostly for JPEG 2000 pictures; the rest is reading lines.
+
+## 35. Notes in the margin of scans (29 December, not released)
+
+Law reports print the names of the parties, the judge and the letters A to H beside the text. On more than half of the scanned pages these ended up between the lines of a sentence or were read as one line with it. The old check for margin notes switched itself off as soon as one such joined line made the page look wider.
+
+- **Edges of the text** (`src/vision/margin_notes.cpp`): the straight line that most long rows share on either side; it may lean. Rows cut into pieces are put together first, a quotation that is set in does not count as the edge, and a gap at the same place in half of the rows means columns, which are left alone.
+- **Before reading**, lines that reach across the edge are cut at the gap next to it. Notes stay out of tables and formulas and follow at the end of the page, in the JSON with the role `margin`.
+- **After reading**, pieces of one line are joined again on pages with one justified column.
+- Citations such as "(2) [1917] 2 K.B. 433." are no longer read as formulas.
+
+**Result:** 428 scanned pages from 1950 to 2015: pages with something in the wrong place went from 213 to 33 (what is left is mostly stray marks and pages with quotations that the measure miscounts), blocks of text from 8,011 to 3,589, no words lost. olmOCR dev: all groups unchanged, tables as before.
+
+**Tried without gain:** filling in lost footnote numbers, "()" for "(1)", from their neighbours is right only half of the time. They need a second look at the picture.

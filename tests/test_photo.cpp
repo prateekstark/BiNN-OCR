@@ -2,6 +2,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "vision/margin_notes.h"
 #include "vision/photo.h"
 
 using namespace binnocr;
@@ -89,6 +90,42 @@ int main() {
     for (int y = 0; y < 1800; ++y) for (int x = 0; x < 200; ++x) slip.px[static_cast<size_t>(y) * 800 + static_cast<size_t>(x)] = 2;
     for (int i = 0; i < 5; ++i) for (int y = 300; y < 318; ++y) for (int x = 400 + 14 * i; x < 410 + 14 * i; ++x) slip.px[static_cast<size_t>(y) * 800 + static_cast<size_t>(x)] = 60;
     check(set_on_page(slip).letter == 0.f && slip.w == 800 && slip.h == 1800, "the ground beside a receipt is no letter");
+
+    // A page of a law report: names in the margin, one of them joined to a line of the text.
+    {
+        GrayImage sheet;
+        sheet.w = 1100, sheet.h = 1600, sheet.px.assign(1100u * 1600u, 245);
+        auto words = [&](int x0, int x1, int y) { for (int x = x0; x < x1; ++x) if ((x - x0) % 70 < 60) for (int r = y + 4; r < y + 22; ++r) sheet.px[static_cast<size_t>(r) * 1100 + static_cast<size_t>(x)] = 20; };
+        auto at = [&](int x0, int x1, int y) { words(x0, x1, y); return box(static_cast<float>(x0), static_cast<float>(y), static_cast<float>(x1), static_cast<float>(y) + 26.f); };
+        std::vector<LineBox> text;
+        for (int i = 0; i < 20; ++i) if (i != 3) text.push_back(at(250 - i, 1000 - i, 200 + 40 * i));
+        words(60, 200, 320), words(247, 997, 320);
+        text.push_back(box(60, 320, 997, 346));
+        text.push_back(at(80, 200, 280)), text.push_back(at(90, 190, 365));
+        std::vector<LineBox> quote = text;
+        mark_margin_notes(sheet, text);
+        size_t notes = 0;
+        bool cut = false, whole_text = true;
+        for (const auto& b : text) {
+            notes += b.role == "margin";
+            if (b.role == "margin" && b.y0 == 320.f) cut = b.x1 > 199.f && b.x1 < 248.f;
+            if (b.role != "margin" && b.x1 - b.x0 < 740.f) whole_text = false;
+        }
+        check(notes == 3 && cut && whole_text && text.size() == 23, "margin notes are cut off");
+        // Half of the page is a quotation, set in: the other lines still belong to the text.
+        quote.clear();
+        for (int i = 0; i < 24; ++i) quote.push_back(at(i % 24 < 14 ? 250 : 180, 1000, 100 + 40 * i));
+        const TextEdges e = find_text_edges(quote, 1100.f);
+        check(e.found && std::abs(e.left(500.f) - 180.f) < 12.f && std::abs(e.right(500.f) - 1000.f) < 12.f, "a quotation is not the edge of the text");
+        mark_margin_notes(sheet, quote);
+        check(quote.size() == 24, "lines beside a quotation stay whole");
+        // Two columns have no common edges.
+        std::vector<LineBox> columns;
+        for (int i = 0; i < 20; ++i) columns.push_back(at(80, 520, 100 + 40 * i)), columns.push_back(at(580, 1020, 100 + 40 * i));
+        check(!find_text_edges(columns, 1100.f).found, "two columns are left alone");
+        for (auto& b : columns) if (b.x0 > 500.f) b.x0 = 545.f;  // hardly wider apart than words
+        check(!find_text_edges(columns, 1100.f).found, "two columns close together are left alone");
+    }
 
     std::printf("%s\n", fails ? "photo: FAILED" : "photo: ok");
     return fails != 0;

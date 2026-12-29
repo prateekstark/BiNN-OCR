@@ -58,6 +58,7 @@
 #include "vision/page_net.h"
 #include "vision/picture_find.h"
 #include "vision/label_read.h"
+#include "vision/margin_notes.h"
 #include "vision/recognizer.h"
 
 namespace fs = std::filesystem;
@@ -569,6 +570,10 @@ void rejoin_lines(PdfBboxPage& page) {
             const bool first = a.text.find(' ') == std::string::npos && b.x0 - a.x1 < 1.6f * h
                 && std::count_if(v.begin(), v.end(), [&](const DocLine& l) { return &l != &a && std::abs(l.x0 - a.x0) < 0.7f * h && l.x1 > b.x0 + 3.f * h; }) >= 2;
             if (!first && (b.x0 - a.x1 < 0.9f * h ? gutter >= 4 && gutter > 3 * text : text < 2 || text < 2 * gutter)) break;
+            if (a.confidence >= 0.f && b.confidence >= 0.f && !a.text.empty() && !b.text.empty()) {
+                const auto na = static_cast<float>(a.text.size()), nb = static_cast<float>(b.text.size());
+                a.confidence = (a.confidence * na + b.confidence * nb) / (na + nb);
+            }
             a.text += " " + b.text;
             a.x1 = std::max(a.x1, b.x1), a.y0 = std::min(a.y0, b.y0), a.y1 = std::max(a.y1, b.y1);
             for (auto& q : page.boxes) if (q.id == a.id) q.x1 = a.x1, q.y0 = a.y0, q.y1 = a.y1;
@@ -640,6 +645,24 @@ void take_margin_notes(std::vector<LineBox>& p_boxes, std::vector<DocLine>& p_li
             p_boxes = std::move(mb), p_lines = std::move(ml);
         }
     }
+}
+
+// Marks that the note finder left because there was only one: a letter or digit alone, outside of the text.
+void take_margin_letters(std::vector<LineBox>& p_boxes, std::vector<DocLine>& p_lines, float width, std::vector<LineBox>& n_boxes, std::vector<DocLine>& n_lines) {
+    if (p_boxes.size() != p_lines.size()) return;
+    const TextEdges e = find_text_edges(p_boxes, width);
+    if (!e.found) return;
+    size_t w = 0;
+    for (size_t i = 0; i < p_boxes.size(); ++i) {
+        const LineBox& b = p_boxes[i];
+        if (p_lines[i].text.size() == 1 && std::isalnum(static_cast<unsigned char>(p_lines[i].text[0])) && (b.x1 < e.left(b.cy()) - 0.3f * e.h || b.x0 > e.right(b.cy()) + 0.3f * e.h)) {
+            n_boxes.push_back(std::move(p_boxes[i])), n_lines.push_back(std::move(p_lines[i]));
+            continue;
+        }
+        if (w != i) p_boxes[w] = std::move(p_boxes[i]), p_lines[w] = std::move(p_lines[i]);
+        ++w;
+    }
+    p_boxes.resize(w), p_lines.resize(w);
 }
 
 // On an English page, accents inside of English words and single letters of other scripts are misreadings of worn print.
@@ -952,6 +975,10 @@ bool formula_like(const std::string& t) {
         else if (c < 128 ? std::strchr("+<>/^|{}[]()", static_cast<int>(c)) != nullptr : (c >= 0x370 && c < 0x400) || (c >= 0x2190 && c < 0x2300) || c == 0x2014 || c == 0x2212 || c == 0xB1 || c == 0xD7) ++ops;
     }
     if (n < 4 || letters + digits < 2 || letters == 0) return false;
+    // "(2) [1917] 2 K.B. 433." is a law report, not a formula.
+    for (size_t i = 0; eq == 0 && i + 5 < t.size(); ++i)
+        if ((t[i] == '[' || t[i] == '(') && (t[i + 5] == ']' || t[i + 5] == ')') && (t[i + 1] == '1' || t[i + 1] == '2') && std::all_of(t.begin() + static_cast<long>(i) + 1, t.begin() + static_cast<long>(i) + 5, [](char c) { return c >= '0' && c <= '9'; })
+            && std::any_of(t.begin() + static_cast<long>(i) + 6, t.end(), [](char c) { return c >= 'A' && c <= 'Z'; })) return false;
     return words <= 1 && (eq >= 1 || ops * 5 >= n) && eq + ops >= 1 && !(eq == 0 && ops < 3);
 }
 
@@ -1458,6 +1485,8 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             float width = 0.f, height = 0.f;
             std::vector<LineBox> boxes;
             std::vector<DocLine> lines;
+            std::vector<LineBox> note_boxes;   // in the margin, beside the text
+            std::vector<DocLine> note_lines;
             std::vector<BuiltTable> tables;
             std::vector<PdfRule> pictures;  // only for JSON, which reports the layout
             bool mirrored = false;          // the scan showed the page from behind and was turned over
@@ -1661,6 +1690,13 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                     boxes.push_back(h);
                     already_read.emplace(crop_key(h), std::move(read[k]));
                 }
+            }
+            // Notes in the margin keep out of what follows: they are no tables, formulas or headings.
+            std::vector<LineBox> notes;
+            if (!hand && !small_print) {
+                mark_margin_notes(img, boxes);
+                for (auto& b : boxes) if (b.role == "margin") notes.push_back(std::move(b));
+                std::erase_if(boxes, [](const LineBox& b) { return b.role == "margin"; });
             }
             // 8-head BiPageUNet-Multi neural layout:
             //   ch 7 (gutter): split lines that accidentally bridged a column gutter
@@ -2028,6 +2064,18 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
                 neural_math.assign(boxes.size(), false);
                 neural_table.assign(boxes.size(), false);
             }
+            if (!notes.empty()) {
+                // The cells of a table region are found anew, and so the notes beside it.
+                size_t w = 0;
+                for (size_t i = 0; i < boxes.size(); ++i) {
+                    const float cx = boxes[i].cx(), cy = boxes[i].cy();
+                    if (std::any_of(notes.begin(), notes.end(), [&](const LineBox& n) { return cx > n.x0 && cx < n.x1 && cy > n.y0 && cy < n.y1; })) continue;
+                    if (w != i) boxes[w] = std::move(boxes[i]), neural_math[w] = neural_math[i], neural_table[w] = neural_table[i];
+                    ++w;
+                }
+                boxes.resize(w), neural_math.resize(w), neural_table.resize(w);
+                for (auto& n : notes) boxes.push_back(std::move(n)), neural_math.push_back(false), neural_table.push_back(false);
+            }
             size_t nl = boxes.size();
             std::vector<DocLine> dlines(nl);
             float med_h = 20.f;
@@ -2107,7 +2155,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             auto do_line = [&](size_t i) {
                 const auto& b = boxes[i];
                 RecResult r = std::move(reading[i]);
-                const bool done = !has_formulas || r.text.compare(0, 2, "$$") == 0;
+                const bool done = !has_formulas || b.role == "margin" || r.text.compare(0, 2, "$$") == 0;
                 // Adaptive math gate on scanned pages:
                 // - On math book pages (>=2 neural math boxes), catch medium-height equations (>=1.15*med_h)
                 // - On plain prose/letter pages (0 neural math boxes), suppress spurious letterhead/signature triggers
@@ -2243,7 +2291,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             // On pages with formulas the line finder cuts rows at the wide spaces around operators: join them again.
             if (is_math_page && math_rec && math_rec->loaded()) {
                 std::vector<char> prose(nl, 0), keep, grown;
-                for (size_t i = 0; i < nl; ++i) prose[i] = running_text(reading[i].text) || neural_table[i];
+                for (size_t i = 0; i < nl; ++i) prose[i] = running_text(reading[i].text) || neural_table[i] || boxes[i].role == "margin";
                 merge_row_pieces(boxes, prose, med_h, keep, grown);
                 size_t w = 0;
                 for (size_t i = 0; i < nl; ++i) {
@@ -2330,7 +2378,7 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             // Display formulas are cut into pieces by the line finder: find them again by their ink and read each as one.
             if (has_formulas && math_rec && math_rec->loaded() && nl >= 3) {
                 std::vector<char> prose(nl, 0);
-                for (size_t i = 0; i < nl; ++i) prose[i] = running_text(reading[i].text);
+                for (size_t i = 0; i < nl; ++i) prose[i] = running_text(reading[i].text) || boxes[i].role == "margin";
                 auto found = find_display_formulas(img, boxes, prose, med_h);
                 for (auto& e : exercises)  // fractions reach above and below the line of the number
                     for (const auto& q : found) {
@@ -2489,6 +2537,19 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             }
             page_outs[pi].width = static_cast<float>(img.w);
             page_outs[pi].height = static_cast<float>(img.h);
+            // Notes in the margin are no part of tables or of the running text.
+            if (std::any_of(boxes.begin(), boxes.end(), [](const LineBox& b) { return b.role == "margin"; })) {
+                std::vector<LineBox> kb;
+                std::vector<DocLine> kl;
+                for (size_t i = 0; i < nl; ++i) {
+                    const bool note = boxes[i].role == "margin";
+                    if (note) dlines[i].role = "margin";
+                    (note ? page_outs[pi].note_boxes : kb).push_back(std::move(boxes[i]));
+                    (note ? page_outs[pi].note_lines : kl).push_back(std::move(dlines[i]));
+                }
+                boxes = std::move(kb), dlines = std::move(kl);
+                nl = boxes.size();
+            }
             {
                 std::vector<char> taken;
                 page_outs[pi].tables = image_tables(img, boxes, dlines, *rec, line_workers, false, taken, table_net.get(), small_print);
@@ -2559,13 +2620,23 @@ void run_parse_job(std::shared_ptr<ParseJob> job, fs::path tdir, fs::path upload
             std::vector<LineBox> n_boxes;
             std::vector<DocLine> n_lines;
             take_margin_notes(p_boxes, p_lines, page_outs[pi].width, n_boxes, n_lines);
+            take_margin_letters(p_boxes, p_lines, page_outs[pi].width, n_boxes, n_lines);
+            // Pieces of one line, cut at its wide word spaces, belong together. Only where the page is one column of justified text.
+            if (p_boxes.size() == p_lines.size() && find_text_edges(p_boxes, page_outs[pi].width).found) {
+                PdfBboxPage bp;
+                bp.boxes = std::move(p_boxes), bp.lines = std::move(p_lines);
+                rejoin_lines(bp);
+                p_boxes = std::move(bp.boxes), p_lines = std::move(bp.lines);
+            }
+            for (auto& b : page_outs[pi].note_boxes) b.role = "text", n_boxes.push_back(std::move(b));  // the order is found for text only
+            for (auto& l : page_outs[pi].note_lines) l.role = "text", n_lines.push_back(std::move(l));
             auto plinks = flow_link_order(p_boxes);
             Document pdoc = assemble_document(p_lines, plinks, 1);
             interleave_page_tables(pdoc.blocks, split.tables, split.table_y0, page_outs[pi].width);
             add_figures(pdoc, page_outs[pi].pictures, pi, page_outs[pi].width);
             if (!n_lines.empty()) {
                 Document notes = assemble_document(n_lines, flow_link_order(n_boxes), 1);
-                for (auto& blk : notes.blocks) pdoc.blocks.push_back(std::move(blk));
+                for (auto& blk : notes.blocks) blk.role = "margin", pdoc.blocks.push_back(std::move(blk));
             }
             if (job->keep_furniture) add_page_furniture(pdoc, p_lines);
             doc.page_sizes.emplace_back(page_outs[pi].width, page_outs[pi].height);

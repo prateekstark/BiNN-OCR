@@ -33,7 +33,7 @@ add_library(binnocr_structure src/structure/reading_order.cpp src/structure/tabl
 target_link_libraries(binnocr_structure PUBLIC binnocr_text binnocr_core)
 target_include_directories(binnocr_structure PUBLIC src)
 set_source_files_properties(src/structure/table_net.cpp PROPERTIES COMPILE_OPTIONS "-O3;-mavx2;-mfma;-ffast-math")
-add_library(binnocr_vision src/vision/recognizer.cpp src/vision/line_detect.cpp src/vision/hand_lines.cpp src/vision/orient.cpp src/vision/photo.cpp src/vision/page_net.cpp src/vision/math_rec.cpp src/vision/image_rules.cpp src/vision/formula_find.cpp src/vision/picture_find.cpp src/vision/label_read.cpp)
+add_library(binnocr_vision src/vision/recognizer.cpp src/vision/line_detect.cpp src/vision/hand_lines.cpp src/vision/orient.cpp src/vision/photo.cpp src/vision/page_net.cpp src/vision/math_rec.cpp src/vision/image_rules.cpp src/vision/formula_find.cpp src/vision/picture_find.cpp src/vision/label_read.cpp src/vision/margin_notes.cpp)
 target_link_libraries(binnocr_vision PUBLIC binnocr_core binnocr_text binnocr_structure PNG::PNG)
 set_source_files_properties(src/vision/recognizer.cpp src/vision/page_net.cpp src/vision/math_rec.cpp PROPERTIES COMPILE_OPTIONS "-O3;-mavx2;-mfma;-mf16c")
 find_package(JPEG)
